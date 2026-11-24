@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Sidebar panels">
+  <rect x="5" y="9" width="54" height="46" rx="11" fill="#2f6bff" opacity="0.12"/>
+  <rect x="9.5" y="13.5" width="45" height="37" rx="7.5" fill="none" stroke="#2f6bff" stroke-width="2.5" opacity="0.55"/>
+  <g fill="#2f6bff">
+    <rect x="17" y="21" width="16" height="4" rx="2"/>
+    <rect x="37" y="21" width="10" height="4" rx="2" opacity="0.5"/>
+    <rect x="17" y="30" width="24" height="4" rx="2"/>
+    <rect x="17" y="39" width="12" height="4" rx="2" opacity="0.7"/>
+    <circle cx="45" cy="33" r="2.4"/>
+    <circle cx="45" cy="41" r="2.4" opacity="0.55"/>
+  </g>
+</svg>

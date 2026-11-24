@@ -1,0 +1,11 @@
+# 素材架：给输入框加一个「素材」按钮，浏览你指定的根目录并插入 @引用。
+# roots：预设的起始目录（可写多个，面板里也能用「选择文件夹」临时换）。
+# allowAnyRoot：true 时允许面板里挑 roots 之外的目录；改成 false 就只认 roots。
+- insert:
+    - id: media-shelf
+      name: '@local/media-shelf'
+      config:
+        roots:
+          - 'E:\DeepSeek'
+        maxEntries: 500
+        allowAnyRoot: true

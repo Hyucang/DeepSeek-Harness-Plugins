@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Session dispatcher",
+    "description": "Open the panel from the sidebar, say what you need, and it finds the right session and sends your own words there; if none exists it opens one.",
+    "detail": "docs/DETAIL.md"
+  }
+}

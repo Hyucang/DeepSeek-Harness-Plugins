@@ -1,0 +1,34 @@
+{
+  "name": "@local/three-head-six-arms",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Three Heads Six Arms: MCP servers, skills and tools with one promise — switched-off things leave the context but stay callable by name. The sidebar entry is global; the composer entry applies the same switches, plus an absolute compaction threshold in K, to the current session only.",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}

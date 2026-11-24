@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="任务面板与 Token 统计">
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="#1d4ed8"/>
+  <rect x="14" y="15" width="14" height="14" rx="3" fill="none" stroke="#e8efff" stroke-width="2.4"/>
+  <path d="M17.5 22.5l2.4 2.4 4-4.6" fill="none" stroke="#e8efff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="33" y="19" width="17" height="3" rx="1.5" fill="#e8efff"/>
+  <rect x="33" y="26" width="11" height="3" rx="1.5" fill="#9db8ff"/>
+  <rect x="19" y="46" width="5" height="8" rx="1.5" fill="#e8efff"/>
+  <rect x="28" y="41" width="5" height="13" rx="1.5" fill="#e8efff"/>
+  <rect x="37" y="43" width="5" height="11" rx="1.5" fill="#9db8ff"/>
+  <rect x="46" y="36" width="5" height="18" rx="1.5" fill="#e8efff"/>
+</svg>

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "提醒",
+    "description": "任务结束、需要你授权或需要你选择时，播放提示音并弹出系统通知。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

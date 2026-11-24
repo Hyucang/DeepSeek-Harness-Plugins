@@ -1,0 +1,8 @@
+{
+  "meta": {
+    "title": "Bagua Disk",
+    "description": "Every session on one disk: running ones glow, ones waiting on you pulse, finished-but-unread ones show a green dot. Click a cell to open it; the centre sends a one-line task.",
+    "detail": "docs/DETAIL.md"
+  },
+  "noDispatcher": "The dispatcher plugin is not installed, so the centre cannot dispatch yet"
+}

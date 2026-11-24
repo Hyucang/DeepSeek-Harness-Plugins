@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Task Board & Token Usage",
+    "description": "A local task board (todo / doing / done) plus token usage analytics: daily bars, per-model split, and per-session details with range filters and interactive charts."
+  }
+}

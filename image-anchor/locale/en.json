@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Image Anchor",
+    "description": "A pasted or dropped image leaves a small 「图1」 tag in the sentence you are writing, so the model knows which picture you mean; the image also keeps its own copy, so it is still there after you switch away, switch back, or reload.",
+    "detail": "docs/DETAIL.md"
+  }
+}

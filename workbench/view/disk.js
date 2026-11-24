@@ -1,0 +1,3101 @@
+/**
+ * 八卦盘 · 盘组件（v5「涡吸·双盘」，DSH 插件内嵌版）
+ *
+ * 零依赖、单文件、Shadow DOM。宿主只喂数据：
+ *
+ *   const disk = mountDisk(el, {
+ *     sessions: [{ id, status, task, meta, unread }],
+ *     tools:    [{ kind, name, id }],       // 二十八宿入口，可省
+ *     workspaces: [{ id, name, quadrant }], // 四象上的工作区，可省
+ *     labels:   { top, left, right, bottom },// 盘外四方文案，可省
+ *     settingsMode: false,                  // true = 这块是「易」里那块设置盘
+ *     onHover, onLeave, onPick, onMenu      // 交互回调，可省
+ *   });
+ *   disk.update({ sessions, tools, labels, workspaces });   // 数据变了就走它
+ *   disk.setStatus(id, s);   disk.snapshot();
+ *   disk.pause(); disk.resume(); disk.ripple(); disk.destroy();
+ *
+ * 绘图与动效照 v5 规格：六态（live/wait/done+unread/done/idle/void）、
+ * 六秒主时钟的充能→发射→被吞、三层差速旋转、盘外四方文案。
+ */
+(function (root, factory) {
+  var api = factory();
+  if (typeof module === 'object' && module && module.exports) {
+    module.exports = api;
+    module.exports.default = api.mountDisk;
+  }
+  if (root) root.DshDisk = api;
+})(typeof window !== 'undefined' ? window : this, function () {
+  'use strict';
+
+  var CSS = "\n  :host{\n    /* 全部继承 DSH 语义变量，不另立底色 —— 嵌回插件即同一块底 */\n    --bg:    var(--dsw-alias-bg-base, #ffffff);\n    --ink:   var(--dsw-alias-label-primary, #16171a);\n    --ink2:  var(--dsw-alias-label-secondary, #7b7c81);\n    --brand: var(--live, #6E97F0);\n    --warn:  var(--dsw-alias-state-warn-primary, #c9882f);\n\n    --hair:  color-mix(in oklab, var(--ink) 12%, transparent);\n    --hair2: color-mix(in oklab, var(--ink) 7%, transparent);\n\n    /* 四象之色，取矿物颜料，也是「工作区」之色：\n       石青（东·青龙）、朱砂（南·朱雀）、月白（西·白虎）、玄靛（北·玄武）。\n       白虎本是白色，在白纸上不可见，故以月白当之 ——\n       冷银一线，方显「白」而非「脏」。原来那格暖灰褐（#716E67）\n       与空位的浅暖灰同族，看着像「还没上色」，故弃之。 */\n    --s-qing: #35A87E;\n    --s-xuan: #4A3C63;\n    --s-su:   #C9A227;\n    --s-zhu:  #C63A26;\n\n    /* 会话四色：一卦一席，席以色言其状。\n       空者浅灰、有者深灰；运行取浅蓝、待确认取浅棕黄 ——\n       后二者会呼吸，而棕黄的呼吸更深更急：它在等你。 */\n    --live:   #6E97F0;\n    --live2:  #A8C2F9;\n    --live3:  #4A72DE;   /* 充能那道短线：比运行蓝再深一档 */\n    --waitc:  #C39A5E;\n    --g-empty:#D8D5CC;\n    --g-idle: #8A8780;\n    --g-void: #BDB9AD;   /* 浅灰：这一位空着 */\n    --g-stale:#57534D;   /* 深灰：跑完且已读，仍占着卦位 */\n\n    --sans: -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\",\n            \"Microsoft YaHei\", \"Hiragino Sans GB\", sans-serif;\n    --serif: \"Songti SC\", \"Source Han Serif SC\", \"Noto Serif SC\",\n             \"STSong\", \"SimSun\", serif;\n    --mono: \"JetBrains Mono\", ui-monospace, SFMono-Regular,\n            \"Cascadia Code\", Consolas, monospace;\n  }\n\n  *{ margin:0; padding:0; box-sizing:border-box; }\n  html,body{ height:100%; }\n  body{\n    background: var(--bg);\n    color: var(--ink);\n    font-family: var(--sans);\n    -webkit-font-smoothing: antialiased;\n    text-rendering: optimizeLegibility;\n    overflow: hidden;\n  }\n\n  .wb{\n    position: relative;\n    height: 100%;\n    display: flex;\n    flex-direction: column;\n    background: var(--bg);\n  }\n\n  /* 极淡点阵 —— 延续原插件的 grid 语言，压到几乎看不见 */\n  .wb::before{\n    content: \"\";\n    position: absolute; inset: 0; z-index: 0;\n    pointer-events: none;\n    background-image: radial-gradient(var(--hair2) .55px, transparent .55px);\n    background-size: 23px 23px;\n    background-position: -1px -1px;\n    -webkit-mask-image: radial-gradient(66% 62% at 50% 48%, #000 6%, transparent 82%);\n            mask-image: radial-gradient(66% 62% at 50% 48%, #000 6%, transparent 82%);\n  }\n\n  /* ───────────────────────── 顶栏 ───────────────────────── */\n  .hd{\n    position: relative; z-index: 3; flex: none;\n    height: 56px; padding: 0 30px;\n    display: flex; align-items: center; justify-content: space-between;\n  }\n  .hd::after{\n    content: \"\"; position: absolute; left: 30px; right: 30px; bottom: 0;\n    height: 1px;\n    background: linear-gradient(90deg, transparent, var(--hair), transparent);\n  }\n  .hd-l{ display: flex; align-items: baseline; gap: 11px; }\n\n  .mark{\n    align-self: center;\n    width: 17px; height: 17px;\n    border: 1px solid color-mix(in oklab, var(--ink) 38%, transparent);\n    display: grid; place-items: center;\n  }\n  .mark i{\n    width: 5px; height: 5px;\n    background: var(--ink);\n    transform: rotate(45deg);\n  }\n\n  .hd-t{ font-size: 13px; font-weight: 600; letter-spacing: .18em; }\n  .hd-e{\n    font-family: var(--mono); font-size: 9px;\n    letter-spacing: .3em; color: var(--ink2); opacity: .68;\n  }\n\n  .stats{ display: flex; align-items: center; gap: 20px; }\n  .st{\n    display: inline-flex; align-items: center; gap: 7px;\n    font-family: var(--sans);\n    font-size: 11px; letter-spacing: .06em;\n    color: var(--ink2);\n    background: none; border: 0; padding: 0;\n    cursor: default;\n  }\n  .st i{\n    width: 5px; height: 5px;\n    background: currentColor;\n    transform: rotate(45deg);\n    opacity: .38;\n  }\n  .st b{\n    font-family: var(--mono); font-size: 11px; font-weight: 500;\n    letter-spacing: .04em; color: var(--ink);\n  }\n  .st.live{ color: var(--brand); }\n  .st.live i{\n    opacity: 1;\n    animation: dotPulse 2.4s ease-in-out infinite;\n  }\n  .st.live b{ color: var(--brand); }\n  .st.wait{ color: var(--warn); }\n  .st.wait i{ opacity: .9; animation: dotPulse 3.2s ease-in-out infinite; }\n  .st.wait b{ color: var(--warn); }\n\n  button.st.tg{ cursor: pointer; }\n  button.st.tg:hover b{ opacity: .6; }\n  button.st.tg:focus-visible{ outline: 2px solid var(--brand); outline-offset: 4px; }\n\n  @keyframes dotPulse{\n    0%,100%{ box-shadow: 0 0 0 3px color-mix(in oklab, currentColor 16%, transparent); }\n    50%    { box-shadow: 0 0 0 5px color-mix(in oklab, currentColor 4%, transparent); }\n  }\n\n  /* ───────────────────────── 主盘 ───────────────────────── */\n  /* 派发时的雷达扫描与太极红闪：单独一层盖在盘上，\n     不参与主 SVG 的重绘 —— 否则每次轮询重画，波纹就断了节拍。 */\n  .scan-layer{\n    /* 位置与大小由 JS 跟着 #disk 现量，见 fitScanLayer()。\n       早先写的是 inset:0 —— 那是内边距盒，比盘那块 svg 大一圈（960 对 912），\n       于是扫描层的 272 和盘上的 272 差出十几个像素，蓝光跑到刻度线外面去。 */\n    position: absolute; pointer-events: none; z-index: 3; display: none;\n  }\n  .wb.is-scan .scan-layer, .wb.is-fail .scan-layer{ display: block; }\n  .wb.is-fail .scan-wave{ display: none; }\n  .wb.is-fail .scan-fail{ animation: failFlash .46s steps(1, end) 5; }\n  @keyframes failFlash{\n    0%, 100%{ opacity: 0; }\n    50%     { opacity: 1; }\n  }\n\n  /* 上弦：各盘先定住，再由 JS 分头拧 —— 方向、圈数、时长各不相同，\n     转够了各自缓停。定住是为了收尾不跳：停摆时相位不动，\n     接回来还是那一个角度。 */\n  .wb.is-launch .ring-out,\n  .wb.is-launch .ring28,\n  .wb.is-launch .ring64,\n\n  /* 设置：点右下角「易」印开出来的一层。纸色、细线，与盘同一套语言。 */\n  .seal{ cursor: pointer; }\n  .seal:hover{ opacity: .75; }\n  .set-veil{\n    position: fixed; inset: 0; z-index: 40;\n    display: flex; align-items: center; justify-content: center;\n    background: color-mix(in oklab, var(--bg) 74%, transparent);\n  }\n  .set-veil[hidden]{ display: none; }\n  .set-box{\n    width: min(460px, calc(100vw - 48px)); max-height: min(72vh, 560px);\n    display: flex; flex-direction: column;\n    background: var(--bg); color: var(--ink);\n    border: 1px solid var(--hair2); border-radius: 10px;\n    box-shadow: 0 18px 48px rgba(0, 0, 0, .14);\n    overflow: hidden; position: relative;\n  }\n  .set-head{\n    display: flex; align-items: center; justify-content: space-between;\n    padding: 12px 14px 10px; border-bottom: 1px solid var(--hair2);\n    font-family: var(--serif); font-size: 14px; letter-spacing: .08em;\n  }\n  .set-x{ border: 0; background: transparent; color: inherit; font-size: 18px;\n    line-height: 1; cursor: pointer; opacity: .55; padding: 0 4px; }\n  .set-x:hover{ opacity: 1; }\n  .set-note{ padding: 10px 14px 0; font-size: 11.5px; line-height: 1.65; opacity: .55; }\n  .set-list{ padding: 8px 10px 12px; overflow: auto; }\n  .set-row{\n    display: grid; grid-template-columns: 1fr auto auto auto auto;\n    gap: 6px; align-items: center; padding: 7px 6px; border-radius: 6px;\n  }\n  .set-row:hover{ background: color-mix(in oklab, var(--ink) 4%, transparent); }\n  .set-name{ font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n  .set-pos{ font-size: 11.5px; opacity: .5; white-space: nowrap; }\n  .set-btn{ border: 1px solid var(--hair2); background: transparent; color: inherit;\n    font-size: 11px; padding: 2px 7px; border-radius: 5px; cursor: pointer; }\n  .set-btn:hover{ border-color: color-mix(in oklab, var(--ink) 35%, transparent); }\n  .set-reset{ opacity: .6; }\n\n  .set-empty{ padding: 14px; font-size: 12px; opacity: .5; }\n  .set-foot{ display: flex; align-items: center; gap: 10px;\n    padding: 9px 14px; border-top: 1px solid var(--hair2); }\n  .set-msg{ flex: 1 1 auto; min-width: 0; font-size: 11.5px; opacity: .62;\n    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n  .set-btn.is-primary{ border-color: color-mix(in oklab, var(--ink) 42%, transparent);\n    padding: 3px 14px; }\n  .set-row[data-pick]{ cursor: pointer; }\n  .set-row-motion{ display: flex; align-items: center; gap: 5px; padding: 5px 8px; }\n  .set-row-motion .set-name{ flex: 1 1 auto; }\n  .set-row-motion .set-btn{ flex: none; padding: 2px 9px; }\n  .set-row-motion .set-pos{ flex: none; min-width: 46px; text-align: center;\n    font-variant-numeric: tabular-nums; }\n\n  /* 盘在静时是全停的 —— 改转速当场看不出变化，故先转两秒给人看 */\n  .wb.is-preview .ring-out, .wb.is-preview .ring28, .wb.is-preview .ring64,\n  .wb.is-preview .ring64 text{ animation-play-state: running !important; }\n\n  /* flex 里的可滚区域必须给 min-height:0，否则它不肯缩，整块被盒子的 overflow:hidden 裁掉 */\n  .set-body{ padding: 4px 10px 12px; overflow: auto; flex: 1 1 auto; min-height: 0; }\n  .set-sec{ font-family: var(--serif); font-size: 12px; letter-spacing: .1em;\n    opacity: .62; padding: 12px 6px 4px; border-top: 1px solid var(--hair2); margin-top: 6px; }\n  .set-body > .set-sec:first-child{ border-top: 0; margin-top: 0; padding-top: 8px; }\n  .set-tip{ font-size: 10.5px; letter-spacing: 0; opacity: .85; margin-left: 8px; }\n  .set-row-color{ grid-template-columns: 1fr auto auto auto auto auto; }\n  .set-swatches{ display: inline-flex; gap: 4px; }\n  .set-sw{ width: 15px; height: 15px; padding: 0; border-radius: 3px; border: 1px solid var(--hair2); cursor: pointer; }\n  .set-sw:hover{ transform: scale(1.15); }\n  .set-diag{ margin: 0; padding: 6px 4px; white-space: pre-wrap; font-family: var(--mono); font-size: 10.5px; line-height: 1.7; opacity: .82; }\n  .set-color{ width: 34px; height: 22px; padding: 0; border: 1px solid var(--hair2);\n    border-radius: 4px; background: transparent; cursor: pointer; }\n  .set-btn.is-on{ border-color: color-mix(in oklab, var(--ink) 46%, transparent); opacity: 1; }\n  /* 拾取层：就在盒子里浮起来，不另开一窗 */\n  .set-pick{ position: absolute; left: 10px; right: 10px; bottom: 10px; max-height: 64%;\n    background: var(--bg); border: 1px solid var(--hair2); border-radius: 8px;\n    box-shadow: 0 -8px 28px rgba(0, 0, 0, .10); padding: 10px; overflow: auto; }\n  .set-pick[hidden]{ display: none; }\n  .pick-cells{ display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }\n  .pick-cell{ display: grid; place-items: center; height: 42px; padding: 0;\n    border: 1px solid var(--hair2); border-radius: 7px; background: none;\n    color: var(--ink2); cursor: pointer; transition: opacity .15s, border-color .15s; }\n  .pick-cell:hover{ color: var(--ink); border-color: color-mix(in oklab, var(--ink) 30%, transparent); }\n  .pick-cell.is-taken{ opacity: .30; }\n  .pick-cell.is-taken:hover{ opacity: .62; border-color: var(--warn); }\n  .xiu-shape{ display: block; }\n  .xiu-shape line{ stroke: currentColor; stroke-width: 1; opacity: .45; }\n  .xiu-shape circle{ fill: currentColor; }\n  .pick-gname{ font-size: 10.5px; opacity: .48; letter-spacing: .12em; margin: 7px 0 3px; }\n  .pick-q i{ display: block; font-size: 10px; opacity: .6; font-style: normal; margin-top: 2px; }\n  .pick-q.is-taken{ opacity: .34; }\n  .pick-q.is-taken:hover{ opacity: .62; border-color: var(--warn); }\n  .pick-ask{ display: flex; align-items: center; gap: 8px; margin-top: 8px;\n    padding: 7px 10px; border-top: 1px solid var(--hair2); font-size: 11.5px; }\n  .pick-ask span{ flex: 1 1 auto; }\n\n  /* ───────────────── 设置盘与浮层 ───────────────── */\n  .sdk-veil{ position:fixed; inset:0; z-index:60; display:grid; place-items:center;\n    pointer-events:auto;\n    background: color-mix(in oklab, var(--bg) 80%, transparent); }\n  .sdk-veil[hidden], .sdk-pop[hidden]{ display: none; }\n  .sdk{ position:relative; width:min(820px, 96%); height:min(690px, 94%);\n    display:flex; flex-direction:column; background:var(--bg);\n    border:1px solid var(--hair); border-radius:16px; overflow:hidden;\n    box-shadow:0 18px 60px color-mix(in oklab, var(--ink) 14%, transparent); }\n  .sdk-head{ flex:none; display:flex; align-items:baseline; gap:10px;\n    padding:10px 14px; border-bottom:1px solid var(--hair2); }\n  .sdk-t{ font-size:12.5px; letter-spacing:.14em; font-weight:600; }\n  .sdk-hint{ font-size:11px; color:var(--ink2); opacity:.8; flex:1 1 auto; }\n  .sdk-stage{ position:relative; flex:1 1 auto; min-height:0; }\n  .sdk-pop{ position:absolute; z-index:5; max-height:72%; overflow:auto;\n    padding:8px 10px 10px; font-size:11.5px; background:var(--bg);\n    border:1px solid var(--hair); border-radius:11px;\n    box-shadow:0 10px 30px color-mix(in oklab, var(--ink) 13%, transparent); }\n  .pk-h{ display:flex; align-items:baseline; gap:8px; padding-bottom:6px; }\n  .pk-h b{ font-size:12px; letter-spacing:.06em; }\n  .pk-x{ margin-left:auto; background:none; border:0; color:var(--ink2);\n    font-size:15px; line-height:1; cursor:pointer; }\n  .pk-sub{ font-size:10.5px; color:var(--ink2); opacity:.8; padding-bottom:5px; }\n  .pk-list{ display:flex; flex-direction:column; gap:2px; max-height:230px; overflow:auto; }\n  .pk-pick{ display:flex; align-items:center; gap:7px; width:100%; text-align:left;\n    background:none; border:0; border-radius:7px; padding:5px 7px;\n    color:inherit; font-size:11.5px; cursor:pointer; }\n  .pk-pick:hover{ background: color-mix(in oklab, var(--ink) 6%, transparent); }\n  .pk-pick.is-on{ background: color-mix(in oklab, var(--ink) 9%, transparent); }\n  .pk-dot{ width:6px; height:6px; border-radius:50%; flex:none; background:var(--c, var(--ink2)); }\n  .pk-t{ flex:1 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }\n  .pk-pick em{ font-style:normal; font-size:10px; color:var(--ink2); opacity:.85; }\n  .pk-pick em.pk-else{ opacity:.5; }\n  .pk-row{ display:flex; align-items:center; gap:5px; padding:5px 0; }\n  .pk-lb{ width:38px; flex:none; font-size:10.5px; color:var(--ink2); }\n  .pk-motion{ margin-top:6px; padding-top:7px; border-top:1px solid var(--hair2); }\n  /* 一组里的第二行不再画线：提醒色与提醒线是同一件事 */\n  .pk-group{ margin-top:6px; padding-top:7px; border-top:1px solid var(--hair2); }\n  .pk-motion.pk-flat{ margin-top:0; padding-top:0; border-top:0; }\n\n  .pk-b{ padding:2px 6px; font-size:11px; color:var(--ink2); cursor:pointer;\n    background:none; border:1px solid var(--hair2); border-radius:6px; }\n  .pk-b:hover{ color:var(--ink); border-color: color-mix(in oklab, var(--ink) 26%, transparent); }\n  .pk-b.is-on{ color:var(--ink); border-color: color-mix(in oklab, var(--ink) 34%, transparent); }\n  .pk-num{ min-width:38px; text-align:center; font-size:11px; font-variant-numeric:tabular-nums; }\n  .pk-hint{ font-size:10px; color:var(--ink2); opacity:.7; }\n  .pk-sws{ display:flex; gap:3px; flex:1 1 auto; }\n  .pk-sw{ width:14px; height:14px; border-radius:4px; cursor:pointer;\n    background:var(--c); border:1px solid var(--hair2); }\n  .pk-sw.is-on{ outline:1.5px solid color-mix(in oklab, var(--ink) 55%, transparent); outline-offset:1px; }\n  .pk-cin{ width:20px; height:16px; padding:0; background:none;\n    border:1px solid var(--hair2); border-radius:4px; }\n  .pk-wide{ width:100%; margin-top:5px; padding:4px; font-size:11px; color:var(--ink2);\n    background:none; border:1px solid var(--hair2); border-radius:6px; cursor:pointer; }\n  .pk-foot{ margin-top:8px; padding-top:8px; border-top:1px solid var(--hair2); }\n  .pk-ok{ width:100%; padding:6px; font-size:11.5px; letter-spacing:.1em; cursor:pointer;\n    color:var(--ink); background: color-mix(in oklab, var(--ink) 8%, transparent);\n    border:1px solid color-mix(in oklab, var(--ink) 22%, transparent); border-radius:7px; }\n  .pk-ok:hover{ background: color-mix(in oklab, var(--ink) 13%, transparent); }\n  .pk-save{ font-size:10px; color: var(--s-qing); opacity:.9; }\n  .pk-empty{ padding:6px 2px; font-size:11px; color:var(--ink2); opacity:.75; }\n  .pick-head{ display: flex; align-items: center; justify-content: space-between;\n    gap: 8px; font-size: 12px; opacity: .78; padding-bottom: 8px; }\n  .pick-head span{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n  .pick-wrap{ display: flex; flex-wrap: wrap; gap: 6px; }\n  .pick-group{ display: flex; flex-wrap: wrap; gap: 4px; align-items: center;\n    width: 100%; padding: 5px 0; border-top: 1px dashed var(--hair2); }\n  .pick-group:first-child{ border-top: 0; }\n  .pick-qname, .pick-q{ font-family: var(--serif); font-size: 11.5px; letter-spacing: .06em;\n    border: 1px solid var(--hair2); background: transparent; color: inherit;\n    padding: 3px 9px; border-radius: 999px; cursor: pointer; opacity: .82; }\n  .pick-qname:hover, .pick-q:hover{ opacity: 1;\n    border-color: color-mix(in oklab, var(--ink) 40%, transparent); }\n  .pick-chip{ font-size: 12px; border: 1px solid var(--hair2); background: transparent;\n    color: inherit; padding: 3px 8px; border-radius: 6px; cursor: pointer; }\n  .pick-chip:hover{ background: color-mix(in oklab, var(--ink) 6%, transparent); }\n  /* 搜会话：盘外双击叫出来 */\n  .find-veil{ position: fixed; inset: 0; z-index: 45; display: flex;\n    align-items: flex-start; justify-content: center; padding-top: 15vh;\n    background: color-mix(in oklab, var(--bg) 60%, transparent); }\n  .find-veil[hidden]{ display: none; }\n  .find-box{ width: min(520px, calc(100vw - 60px)); background: var(--bg);\n    border: 1px solid var(--hair2); border-radius: 10px;\n    box-shadow: 0 18px 48px rgba(0, 0, 0, .16); overflow: hidden; }\n  .find-input{ width: 100%; box-sizing: border-box; border: 0;\n    border-bottom: 1px solid var(--hair2); background: transparent; color: inherit;\n    font-size: 14px; padding: 12px 14px; outline: none; }\n  .find-input::placeholder{ opacity: .4; }\n  .find-list{ max-height: 46vh; overflow: auto; padding: 6px; }\n  .find-hit{ display: block; width: 100%; text-align: left; border: 0;\n    background: transparent; color: inherit; font-size: 13px; padding: 8px 10px;\n    border-radius: 6px; cursor: pointer; }\n  .find-hit:hover, .find-hit.is-first{ background: color-mix(in oklab, var(--ink) 6%, transparent); }\n  .find-title{ display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n  .find-empty{ padding: 12px; font-size: 12px; opacity: .5; }\n  .wb.is-launch .ring64 text,\n  .wb.is-launch .ur,\n  .wb.is-launch .gua{ animation-play-state: paused; }\n  /* 设置盘：一切静止，鼠标点哪儿都不动 */\n  .wb.is-set .ring-out, .wb.is-set .ring28, .wb.is-set .ring64,\n  .wb.is-set .ring64 text, .wb.is-set .g64, .wb.is-set .gua,\n  .wb.is-set .ur, .wb.is-set .spoke-flow-b, .wb.is-set .spoke-flow{ animation: none !important; }\n  .wb.is-set [data-scale], .wb.is-set .scale-hit{ cursor: pointer; }\n  .stage{\n    position: relative; z-index: 1; flex: 1; min-height: 0;\n    display: flex; align-items: center; justify-content: center;\n    padding: 8px 24px 6px;\n  }\n  #disk{\n    display: block;\n    width: 100%; height: 100%;\n    max-width: 100%; max-height: 100%;\n    color: var(--ink);\n    overflow: visible;\n  }\n\n  /* 各层运动：不同周期，叠出机关感 */\n  /* 盘本身不动。刻度自转、点环逆行、太极运转，各依其速即已足；\n     整盘一摆，机关的精密感反而散了 —— 机关之动在齿，不在盘。 */\n  .ring-out{ transform-box: view-box; transform-origin: 480px 380px;\n             animation: spin 130s linear infinite;\n             will-change: transform; backface-visibility: hidden; }\n\n  @keyframes spin{ to{ transform: rotate(360deg); } } @keyframes spinR{ to{ transform: rotate(-360deg); } }\n\n  /* 卦位三爻 —— 切向直棒，传统卦象 */\n  .gua{ transform-box: view-box; transform-origin: 480px 380px; }\n  /* 太极在 translate 里画，局部原点即盘心，故原点写 0 0 */\n  .taiji{ transform-box: view-box; transform-origin: 0 0; }\n  .gua line{\n    stroke: currentColor;\n    stroke-width: 7;\n    stroke-linecap: butt;\n  }\n  /* 八位皆在：分别只在「有无会话」的浓淡与颜色上，\n     不能淡到读不出卦象——残缺和留白是两回事 */\n  /* 卦位只言「此位有无会话、会话在做什么」，色与六十四卦同规 */\n  .gua.void{ color: var(--g-void); opacity: .9; }\n  .gua.idle{ color: var(--g-void); }\n  .gua.live{ color: var(--live);   }\n  .gua.wait{ color: var(--waitc);  }\n  .gua.void line{ opacity: .85; }\n  .gua.idle line{ opacity: .9;  }\n  .gua.live line{ opacity: 1;   }\n  .gua.wait line{ opacity: 1;   }\n\n  /* 运行中的卦位只换色，不位移。\n     爻一摆，读起来像整圈在摇，机关的精密感全无 ——\n     机关之动在齿（刻度、点环、流光），不在卦本身。 */\n\n  /* 呼吸：运行缓，待确认急。同一口气，深浅不同 ——\n     运行是「在跑」，待确认是「停下等你」，后者要跳出来。 */\n  /* 八位各错半拍：整圈一起明灭，看着像盘在闪烁；\n     错开了才像各自在呼吸。幅度也不再压到 .22 —— 淡到快没了，就不是呼吸是闪断。 */\n  .wb.is-live .gua.live{ animation: seatBreathe 2.4s ease-in-out infinite; }\n  .wb.is-live .gua.wait{ animation: waitBreathe 2s ease-in-out infinite; }\n  @keyframes liveBreathe{\n    0%,100%{ opacity: .52; }\n    50%    { opacity: 1;   }\n  }\n  @keyframes waitBreathe{\n    0%,100%{ opacity: var(--breath-w, .46); }\n    50%    { opacity: 1;   }\n  }\n\n  /* 辐条：八位各一根轴，皆自卦位直通中心秒轨 ——\n     轴是位的骨，位空着，轴也在。机关的样子是「齿都在，只几处转」，\n     不是「空的地方连轴都没有」。\n     故空位之轴取浅灰，通到中心而无光；有会话者深一档；\n     运行与候旨才染色，才有流光。 */\n  /* 轴与圆同一支笔：同为 currentColor、同 .65 之细、同在 .15~.3 之浓淡。\n     盘上的线只有一个笔法，轴才不像后来贴上去的。\n     状态不靠粗细区分（一粗一细，整盘就花了），只靠色与浓淡。 */\n  .spoke{ stroke: currentColor; stroke-width: .65; opacity: .2;  }\n  .spoke-idle{ stroke: currentColor; stroke-width: .65; opacity: .38; }\n  .spoke-wait{ stroke: var(--waitc); stroke-width: .65; opacity: .62; }\n  .spoke-live{ stroke: var(--live);   stroke-width: .65; opacity: .62; }\n\n  /* ── 动线：流 ──\n     一粒光走完整条道：自卦位里滑出来，进到秒轨上变成一个点，\n     再沿轨慢慢地往前挪，走到针脚下那一瞬被收走。\n     不是「射」—— 射有爆发、有击中的一瞬；这里要的是「流」，\n     所以全程匀速，不加速、不闪、不炸。\n     针六秒一周，故这粒光也六秒一轮：它走完那一刻，针正好转到它身上。 */\n\n  /* 底流：通道常在。极淡极慢的一道。\n     七秒二周而不用六 —— 与针同为六秒就会锁相，两样东西永远同步，反而假。 */\n  .spoke-flow-b{\n    stroke: var(--live); stroke-width: 1.35;\n    stroke-linecap: round;\n    stroke-dasharray: 9 31;\n    opacity: .4;\n  }\n  .wb.is-live .spoke-flow-b{ animation: sinkB 7.2s linear infinite; }\n  .wb:not(.is-live) .spoke-flow-b{ display: none; }\n  @keyframes sinkB{\n    from{ stroke-dashoffset: 0;   }\n    to  { stroke-dashoffset: -40; }\n  }\n\n  /* 轨上那粒光：位置全由 SMIL 给（径向 cx + 绕心 rotate），\n     CSS 不参与 —— SVG 组上的 transform-origin 靠不住，这是老账。 */\n  .mt{ pointer-events: none; }\n\n  /* 尾巴：跟在光后头的一小段弧。没有它，光点看着是「浮」在环上的；\n     有了它，才看得出它是在轨道上「走」。 */\n  .mt-tail{\n    fill: none; stroke: var(--live); stroke-width: 2.4;\n    stroke-linecap: round; opacity: 0;\n  }\n\n  /* 秒针：六秒一周的一枚笔锋。\n     等粗的一段弧读作虚线，只有锥形才读作「正在指」——\n     故不做线，做一块柳叶形的实心锋：锋收成一点，腰最丰，尾化开；\n     外沿多出、内沿少入（零点七二对零点二八），针是「伏在轨上」，不是「就是轨」。\n     锋身用一道沿针轴的渐变，由尾部的水色收到锋头的墨色。 */\n  .wb:not(.is-live) .needle{ opacity: 1; }\n  .needle .st0{ stop-color: var(--live2); stop-opacity: 0;   }\n  .needle .st1{ stop-color: var(--brand); stop-opacity: .5;  }\n  .needle .st2{ stop-color: var(--brand); stop-opacity: .9;  }\n  .needle .st3{ stop-color: var(--brand); stop-opacity: 1;   }\n\n  /* 停摆时：机关归静。色不动（色是状态，不是动作），\n     动的只有呼吸与流光 —— 那些才是「在跑」的证据 */\n  .wb:not(.is-turn) .ring-out,\n  .wb:not(.is-turn) .ring28,\n  .wb:not(.is-turn) .ring64,\n  .wb:not(.is-turn) .ring64 text{ animation-play-state: paused; }\n  .wb:not(.is-live) .gua,\n  .wb:not(.is-live) .g64, .wb:not(.is-live) .ur{ animation: none; }\n  .wb:not(.is-live) .gua.live,\n  .wb:not(.is-live) .gua.wait{ opacity: 1; }\n\n  /* 字 */\n  .gua-name{\n    font-family: var(--serif);\n    font-size: 13.5px;\n    letter-spacing: .1em;\n    fill: var(--ink);\n  }\n  .gua-name.void{ fill: var(--g-void); opacity: .85; }\n  .gua-name.idle{ fill: var(--g-void); opacity: .85; }\n  .gua-name.live{ fill: var(--live);   opacity: .95; }\n  .gua-name.wait{ fill: var(--waitc);  opacity: .95; }\n\n  /* 六十四卦：八卦两两相重而来。\n     内三爻为下卦、外三爻为上卦，中间留一道窄缝 ——\n     那道缝就是「重」这件事本身，两个三爻卦叠成一卦。 */\n  .g64.live line{ stroke-width: 2.8; }\n  .g64 line{\n    stroke: currentColor;\n    stroke-width: 2;\n    stroke-linecap: butt;\n  }\n  .g64 text{\n    font-family: var(--serif);\n    font-size: 8.4px;\n    letter-spacing: 0;\n    fill: currentColor;\n  }\n\n  /* 二十八宿：不作字，作星官图。一宿即一小片星野，\n     以点标星、以线连象，连法依《仪象考成》诸图 ——\n     认得出来的才是星图，随手折线只是纹样。\n     左青龙、上朱雀、右白虎、下玄武，各居一正。 */\n  .xiu line{\n    stroke: currentColor;\n    stroke-width: 1;\n    stroke-linecap: round;\n    opacity: .62;\n  }\n  /* 星点三层：外晕、近晕、实核。\n     纸上的辉光不是亮色堆出来的，是深色往四周化开 ——\n     同色三层由淡至浓，才像一颗星在发亮，而不是一颗色点被描了圈。 */\n  .xiu .halo{ fill: currentColor; opacity: .19; }\n  .xiu .halo2{ fill: currentColor; opacity: .1; }\n  .xiu .star{ fill: currentColor; opacity: 1; }\n  /* 近宿：四象之首（角斗奎井）处星野自深一档 */\n  .xiu .xbound{ stroke: currentColor; stroke-width: .5; opacity: .26; }\n  .xiu .xbound.is-q{ stroke-width: .8; opacity: .36; }\n\n  /* 宿即入口：一宿一器（插件、MCP、技能）。\n     悬停时浮起一圈淡光与一道细框，不作按钮，只作「此处可入」。 */\n  .xiu .xs.entry{ cursor: pointer; }\n  .xiu .ent-pool{ fill: currentColor; opacity: 0;\n                  transition: opacity .18s ease; }\n  .xiu .ent-ring{ fill: none; stroke: currentColor; stroke-width: .5;\n                  opacity: 0; transition: opacity .18s ease; }\n  .xiu .xs.entry:hover .ent-pool{ opacity: .07; }\n  .xiu .xs.entry:hover .ent-ring{ opacity: .45; }\n\n  /* 四象之名：点环之外、经卦之内，一线之地，四正各一。\n     不作兽形 —— 寸许之内画龙虎，只会画出四团墨；\n     也不悬于盘外 —— 盘外本是留白，放字则夺其静。\n     名在此，形在星野（二十八宿即是四象之形），字与星互为表里。 */\n  .si-name[data-workspace]{ cursor: pointer; } .g64.seat, .gua{ cursor: pointer; } .g64 text, .gua-name{ pointer-events: none; } .gua[data-empty]{ cursor: default; } .si-name{\n    font-family: var(--serif);\n    font-size: 11.5px;\n    letter-spacing: 0;\n    fill: currentColor;\n    opacity: .62;\n  }\n\n  .xs.qing{ color: var(--s-qing); }\n  .xs.xuan{ color: var(--s-xuan); }\n  .xs.su  { color: var(--s-su);   }\n  .xs.zhu { color: var(--s-zhu);  }\n  /* 六爻恒为墨色：外圈是经卷，不是灯带。\n     状态只染卦名 —— 否则一整区四十五度都被着色，压过中段的星野 */\n  /* 一卦一席，席以色言其状。六爻与卦名同色，\n     因为它们是同一件事：这个位上坐着一个会话。 */\n  /* 席之「色相」不在此定：色相归工作区（四象），由行内 style 给。\n     此处只管一席「有没有人、人在做什么」——\n     空者淡到只剩一道影，有者半浓，运行与候旨交给呼吸去说。\n     色相一套、浓淡一套，两套并行，才不会一种颜色兼两种意思。 */\n  .g64{ opacity: .56; }\n  .g64.void{ opacity: .2; }\n  .g64.wait{ }\n\n  /* 蓄：整个卦位在充能时，那三根爻本身由浅转深。\n     不另外在爻底下垫一层淡蓝 —— 爻本来就是蓝的，垫了也看不出；\n     而是把同一块再描一遍，蓄能时由透明升到实。\n     宽比原爻多 0.4，故读作「变粗加深」，不是「边缘露白」。 */\n  .chg-bar{ pointer-events: none; } .chg-bar line{\n    stroke: var(--brand); stroke-width: 7.4;\n    stroke-linecap: butt; fill: none;\n  }\n\n  /* 候旨之席另有一圈光垫：静态也看得出「这处等你」。\n     运行只是一个呼吸，候旨是呼吸加一圈托底的光 —— 一虚一实。 */\n  .g64 line.h{\n    stroke: currentColor; stroke-width: 5.2;\n    stroke-linecap: butt; opacity: .17;\n    display: none;\n  }\n  .g64.wait line.h{ display: inline; }\n  @keyframes seatBreathe{\n    0%,100%{ opacity: var(--breath, .42); }\n    50%    { opacity: 1;   }\n  }\n\n  .wb.is-live .g64.live{ animation: seatBreathe 2.4s ease-in-out infinite; }\n  .wb.is-live .g64.wait{ animation: waitBreathe 2s ease-in-out infinite; }\n\n  .ws-l{ font-family: var(--mono); font-size: 8px;\n         letter-spacing: .14em; fill: var(--ink2); opacity: .62; }\n  .ws-t{ font-family: var(--sans); font-size: 11.5px;\n         letter-spacing: .04em; fill: var(--ink); opacity: .92; }\n  .ws-m{ font-family: var(--mono); font-size: 8.5px;\n         letter-spacing: .08em; fill: var(--ink2); opacity: .68; }\n  .ws-m.is-wait{ fill: var(--warn); opacity: .88; }\n\n  /* 窄面板：只留卦名与爻，文字收起 */\n  .wb.compact .ws-t,\n  .wb.compact .ws-m{ display: none; }\n  /* 窄面板把舞台边距收窄，盘才占得满 */\n  .wb.compact .stage{ padding: 4px 10px; }\n\n  /* ───────────────────────── 底栏 ───────────────────────── */\n  .ft{\n    position: relative; z-index: 3; flex: none;\n    height: 44px; padding: 0 30px;\n    display: flex; align-items: center; justify-content: space-between;\n    font-size: 10.5px; letter-spacing: .11em; color: var(--ink2);\n  }\n  .ft::before{\n    content: \"\"; position: absolute; left: 30px; right: 30px; top: 0;\n    height: 1px;\n    background: linear-gradient(90deg, transparent, var(--hair), transparent);\n  }\n  .ft-r{ display: inline-flex; align-items: center; gap: 8px; flex: none; }\n  /* 窄面板下长句宁可截断，也不许折行——一行说明是这条底栏的底线 */\n  .ft \u003e span:first-child{\n    min-width: 0; overflow: hidden; white-space: nowrap;\n    text-overflow: ellipsis;\n  }\n  .ft-dot{\n    width: 4px; height: 4px; border-radius: 50%;\n    background: var(--ink2); opacity: .5;\n  }\n  .wb.is-live .ft-dot{\n    background: var(--brand); opacity: 1;\n    animation: deadPulse 2s ease-in-out infinite;\n  }\n  @keyframes deadPulse{\n    0%,100%{ transform: scale(1); opacity: 1; }\n    50%    { transform: scale(.55); opacity: .35; }\n  }\n  #ts{ font-family: var(--mono); font-size: 10px; letter-spacing: .1em; }\n\n  @media (prefers-reduced-motion: reduce){\n    .ring-out,.ring28,.ring64,.ring64 text,\n    .gua,.g64,.spoke-flow-b,.mt,\n    .st i,.ft-dot{ animation: none !important; }\n  }\n\n  /* ───────────── 三层差速：机关之动在齿 ─────────────\n     外圈刻度已是二百一十秒一周；再给两层，一逆一顺、一快一慢。\n     同向同速只会像一张图在平移；差速才有「咬合」——\n     而且最内的星官环最快、最外的刻度居中、中间六十四卦最慢，\n     内快外慢，读作一套减速齿轮。\n\n     六十四卦的字必须反补：环转过去，字不能跟着躺下。\n     父层 spin、子层 spinR，同一时长同时起步，净旋转为零，\n     字的位置随环走，字身始终正着。 */\n  .ring28{\n    transform-box: view-box; transform-origin: 480px 380px;\n    animation: spin 450s linear infinite;\n    will-change: transform; backface-visibility: hidden;\n  }\n  /* 六十四卦逆时针：与星盘相反。两层反向，才读得出「咬合」；\n     若同向，只是整张图在平移。 */\n  .ring64{\n    transform-box: view-box; transform-origin: 480px 380px;\n    animation: spinR 620s linear infinite;\n    will-change: transform; backface-visibility: hidden;\n  }\n  /* 卦名反补：父层逆时针、子层顺时针，同一时长，净旋转为零 ——\n     环转过去，字身始终正立。方向必须与父层相反，同向会越补越歪。 */\n  .ring64 text{\n    transform-box: fill-box; transform-origin: 50% 50%;\n    animation: spin 620s linear infinite;\n  }\n\n  /* 背景点阵：原样留着，只把它从「看不见」提到「看得见」。\n     百分之七的墨落在白纸上、直径半像素，屏幕上就是一片纯白 ——\n     那不是去掉了，是被压没了。提到百分之十二、直径零点七。 */\n  .wb::before{\n    background-image: radial-gradient(\n      color-mix(in oklab, var(--ink) 12%, transparent) .7px, transparent .7px);\n    background-size: 23px 23px;\n  }\n\n  /* 停摆：三环原地冻结，停在哪儿就留在哪儿。判据是 is-turn 不是 is-live：\n     跑完亮绿点时 is-live 还在，但机关该停了 */\n  .wb:not(.is-turn) .ring28,\n  .wb:not(.is-turn) .ring64,\n  .wb:not(.is-turn) .ring64 text{ animation-play-state: paused; }\n\n  :host{ --edge: color-mix(in oklab, var(--ink) 18%, transparent); }\n\n  /* 四角回纹：双线包角，薄薄一笔 —— 是「页」的边，不是「框」的边 */\n  .rtl{\n    position: absolute; width: 32px; height: 32px;\n    pointer-events: none; z-index: 3;\n    color: color-mix(in oklab, var(--ink) 24%, transparent);\n  }\n  .rtl.tl{ left: 16px; top: 14px; }\n  .rtl.tr{ right: 16px; top: 14px; }\n  .rtl.bl{ left: 16px; bottom: 12px; }\n  .rtl.br{ right: 16px; bottom: 12px; }\n\n  /* 旁注：竖排右起，一条引线交代它说的是哪一层。\n     字不贴盘边 —— 贴上去就与六十四卦的字抢同一条视觉边界。 */\n  .gloss{\n    position: absolute; z-index: 3; top: 50%; transform: translateY(-50%);\n    display: flex; align-items: center; gap: 9px;\n    pointer-events: none; color: var(--ink2);\n  }\n  .gloss .g-t{\n    writing-mode: vertical-rl;\n    font-family: var(--serif); font-size: 12px;\n    letter-spacing: .2em; line-height: 1;\n    color: color-mix(in oklab, var(--ink) 56%, transparent);\n  }\n  .gloss .g-s{\n    writing-mode: vertical-rl;\n    font-family: var(--serif); font-size: 9.5px;\n    letter-spacing: .16em; line-height: 1;\n    opacity: .62;\n  }\n  .gloss .g-l{\n    display: block; flex: none;\n    width: 38px; height: 1px;\n    background: linear-gradient(90deg, var(--edge), transparent);\n  }\n  /* 左旁注的次序：竖排右起，右列先读 ——\n     故「觀象」须在右、贴引线；「六十四席」在外侧。写反了就成了\n     「六十四席 觀象」，读着不通。 */\n  .gloss.l{ left: 40px; }\n  .gloss.l .g-s{ order: 1; }\n  .gloss.l .g-t{ order: 2; }\n  .gloss.l .g-l{ order: 3; }\n  .gloss.r{ right: 40px; flex-direction: row-reverse; }\n  .gloss.r .g-l{ background: linear-gradient(270deg, var(--edge), transparent); }\n\n  /* 朱印：右下角一枚，朱砂底、纸白字（白文印）。微旋一点，才像盖的 */\n  .seal{\n    position: absolute; z-index: 3; right: 34px; bottom: 30px;\n    width: 28px; height: 28px;\n    display: grid; place-items: center;\n    background: color-mix(in oklab, var(--s-zhu) 88%, transparent);\n    color: var(--bg);\n    font-family: var(--serif); font-size: 17px; line-height: 1;\n    letter-spacing: 0; text-indent: .5px;\n    border-radius: 1.5px;\n    transform: rotate(-1.6deg);\n    opacity: .92;\n    pointer-events: auto;\n    cursor: pointer;\n  }\n\n  /* 底栏时辰：与秒针、与十二时辰 —— 快慢两套钟摆在同一栏里 */\n  .ft-sep{\n    display: inline-block; width: 1px; height: 9px; margin: 0 9px;\n    background: color-mix(in oklab, var(--ink) 20%, transparent);\n    vertical-align: -1px;\n  }\n  .sh{\n    font-family: var(--serif); font-size: 11px; font-weight: 400;\n    letter-spacing: .16em;\n    color: color-mix(in oklab, var(--ink) 78%, transparent);\n  }\n\n  /* 窄面板：旁注与印先撤，盘才不挤 */\n  .wb.compact .gloss, .wb.compact .seal{ display: none; }\n\n  /* ───────────── 完成 · 未读 ───────────── */\n  /* 全盘只有一处绿：充能点上那一点。\n       深灰说的是「做完了、看过了」，绿说的是「做完了、等你」—— 二者不同。\n       绿一旦铺开成片，这一点就不再是「唯一的信号」。 */\n  :host{ --urpulse:#17C079; }\n\n  .spoke-done  { stroke: var(--g-idle); stroke-width: .65; opacity: .34; }\n  .spoke-unread{ stroke: var(--live);   stroke-width: .7;  opacity: .44; }\n  /* 深灰：跑完且已读，仍坐在位上。轴跟着沉下去，但比空位实一分 */\n  .spoke-stale { stroke: var(--g-stale); stroke-width: .7;  opacity: .52; }\n\n  /* 四种状：浅灰空着、蓝在跑、橙候旨、深灰是跑完且已读。\n     深灰不退位 —— 一条会话做完、你也看过了，它仍坐在原处，只是沉下去，不再叫你。\n     八位满了，后来者才顶掉最早的那条深灰；再没有可顶的，就等位。\n     未读仍是运行的那支蓝（刚做完，余温未散），另加充能点上那粒绿 —— 全盘只此一处绿。 */\n  .gua.unread{ color: var(--live); }\n  .gua.done{ color: var(--g-idle); }\n  .gua.stale{ color: var(--g-stale); }\n  .gua-name.unread{ fill: var(--live); opacity: .95; }\n  .gua-name.done{ fill: var(--g-idle); }\n  .gua-name.stale{ fill: var(--g-stale); opacity: .92; }\n\n  /* 六十四卦那一圈：色由 inline 给（要按四象分区），此处只管浓淡。\n     未读的席位不呼吸 —— 一圈里几十席一起明灭是一片噪，\n     会盖过「哪一位前端在亮」。呼吸只留给充能点，一处亮才叫「叫你」。 */\n  /* 席位的色仍归四象（它要按区读），完成只改浓淡：\n     未读更实一点（这一席有东西），已读更淡（看过了）。 */\n  .g64.done  { opacity: .32; }\n  .g64.unread{ opacity: .58; }\n\n  /* 置顶：本色全亮，不压暗，另套一圈同色细环。\n     别的席都淡着，唯它满色 —— 一眼就在人堆里认出来。\n     运行时仍是蓝：环说的是「我把它标住了」，蓝说的是「它正在跑」，\n     两件事各自说各自的，不互相盖。 */\n  .g64.pin{ opacity: 1; }\n\n  /* 绿点：三层同相，3.4 秒一息。\n     用 CSS 而不是 SMIL，两个理由：\n       一、停摆时能跟着 .wb:not(.is-live) 一起停，与盘上其余动静同一套开关；\n       二、负的 animation-delay 能把它冻结到指定相位，验得了。\n     （SMIL 的 r 动画在无头环境里推不动时间，验不出强弱相位。） */\n  .ur{ transform-box: fill-box; transform-origin: center; }\n  /* 起手特效：闪的圈、推的环。环走「固定半径 + 缩放」，\\n     不用动画 r —— SVG 几何属性当 CSS 属性使，各家脾气不一样。 */\\n  .launch-flash, .launch-ring{ transform-box: fill-box; transform-origin: center; }\n  /* 派的推：这两颗要绕自己的圆心放大。不写这两行，SVG 会按 0,0 缩放，圈直接飞出去看不见。 */\n  .scan-push, .scan-push-soft{ transform-box: fill-box; transform-origin: center; }\n  /* 绿点自己呼吸：暗到四成、亮到满，顺带胀一点点。3 秒一息，不催人。 */\n  /* 自动切回时留下的来处：卦上是浅橙，宿位上是它自己那色 */\n  /* 来处一：卦。沿爻棒描一圈橙，只让这圈橙明灭 —— 形状不动。\n     做法是把同一组爻线垫一层加粗的橙线，真爻盖在上面。\n     粗出来的那一圈，就是「轮廓」。 */\n  .origin-bars{ opacity: 0; }\n  /* 选择器要压过 .gua line / .g64 line 自己的颜色，否则这层橙会被涂回本色 */\n  .gua.is-origin .origin-bars line{\n    stroke: var(--origin-c, #C39A5E); stroke-width: var(--origin-w, 11.5px);\n    stroke-linecap: butt;\n  }\n  /* 重卦那六根爻细，描边按比例收，否则六十四格会糊成一片 */\n  .g64.is-origin .origin-bars line{\n    stroke: var(--seat-origin-c, #C39A5E);\n    stroke-width: var(--seat-origin-w, 4.8px);\n    stroke-linecap: butt;\n  }\n  .gua .origin-bars{ filter: drop-shadow(0 0 2px color-mix(in oklab, var(--origin-c, #C39A5E) 70%, transparent)); }\n  .g64 .origin-bars{ filter: drop-shadow(0 0 2px color-mix(in oklab, var(--seat-origin-c, #C39A5E) 70%, transparent)); }\n  .gua.is-origin .origin-bars, .g64.is-origin .origin-bars{\n    animation: originBreath 2.4s ease-in-out infinite;\n  }\n  @keyframes originBreath{\n    0%,100%{ opacity: .45; }\n    50%    { opacity: 1;   }\n  }\n  /* 来处二：星宿。不加外框，让点与线自己发光 —— 星点是主体，连线跟着微亮。 */\n  .xs.is-origin .star{ animation: starGlow 2.4s ease-in-out infinite; }\n  .xs.is-origin .halo{ animation: starHalo 2.4s ease-in-out infinite; }\n  .xs.is-origin .halo2{ animation: starHalo2 2.4s ease-in-out infinite; }\n  .xs.is-origin line{ animation: xiuLineGlow 2.4s ease-in-out infinite; }\n  @keyframes starGlow{\n    0%,100%{ opacity: .5; filter: none; }\n    50%    { opacity: 1; filter: drop-shadow(0 0 2.4px currentColor) drop-shadow(0 0 5px currentColor); }\n  }\n  @keyframes starHalo{\n    0%,100%{ opacity: .1; }\n    50%    { opacity: .62; }\n  }\n  @keyframes starHalo2{\n    0%,100%{ opacity: .06; }\n    50%    { opacity: .34; }\n  }\n  @keyframes xiuLineGlow{\n    0%,100%{ opacity: .35; }\n    50%    { opacity: .95; }\n  }\n  /* 调度台没有宿位，它的来处在太极那一圈上（本来就是圆的，描一圈正合适） */\n  .taiji .taiji-origin{ stroke: var(--origin-c, #C39A5E); }\n  .taiji.is-origin .taiji-origin{ animation: originBreath 2.4s ease-in-out infinite; }\n  .wb.is-arrive{ animation: arriveIn .52s ease-out both; }\n  @keyframes arriveIn{\n    0%  { opacity: 0; }\n    100%{ opacity: 1; }\n  }\n  .ur-core{\n    animation: urBreathe 3s ease-in-out infinite;\n    transform-box: fill-box; transform-origin: center;\n  }\n  @keyframes urBreathe{\n    0%,100%{ opacity: .42; transform: scale(.88); }\n    50%    { opacity: 1;   transform: scale(1.12); }\n  }\n\n  /* 顶栏那一格：与盘上同一个节拍 */\n  .st.done{ color: var(--urpulse); }\n  .st.done i{ opacity: .9; animation: unreadDot 3.4s ease-in-out infinite; }\n  .st.done b{ color: var(--urpulse); }\n  @keyframes unreadDot{\n    0%,100%{ opacity: .34; transform: scale(.82); }\n    50%    { opacity: 1;   transform: scale(1);   }\n  }\n";
+  var TPL = "\u003cdiv class=\"wb is-live\"\u003e\u003cmain class=\"stage\"\u003e\u003csvg class=\"rtl tl\" viewBox=\"0 0 34 34\" aria-hidden=\"true\"\u003e\u003cpath d=\"M2 32 L2 2 L32 2 M9.5 32 L9.5 9.5 L32 9.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1\"/\u003e\u003c/svg\u003e\u003csvg class=\"rtl tr\" viewBox=\"0 0 34 34\" aria-hidden=\"true\"\u003e\u003cpath d=\"M32 32 L32 2 L2 2 M24.5 32 L24.5 9.5 L2 9.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1\"/\u003e\u003c/svg\u003e\u003csvg class=\"rtl bl\" viewBox=\"0 0 34 34\" aria-hidden=\"true\"\u003e\u003cpath d=\"M2 2 L2 32 L32 32 M9.5 2 L9.5 24.5 L32 24.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1\"/\u003e\u003c/svg\u003e\u003csvg class=\"rtl br\" viewBox=\"0 0 34 34\" aria-hidden=\"true\"\u003e\u003cpath d=\"M32 2 L32 32 L2 32 M24.5 2 L24.5 24.5 L2 24.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1\"/\u003e\u003c/svg\u003e\u003cdiv class=\"gloss l\" aria-hidden=\"true\"\u003e\u003cspan class=\"g-t\"\u003e觀象\u003c/span\u003e\u003cspan class=\"g-s\"\u003e六十四席\u003c/span\u003e\u003cspan class=\"g-l\"\u003e\u003c/span\u003e\u003c/div\u003e\u003cdiv class=\"gloss r\" aria-hidden=\"true\"\u003e\u003cspan class=\"g-t\"\u003e制器\u003c/span\u003e\u003cspan class=\"g-s\"\u003e二十八宿\u003c/span\u003e\u003cspan class=\"g-l\"\u003e\u003c/span\u003e\u003c/div\u003e\u003cdiv class=\"seal\" role=\"button\" tabindex=\"0\" data-setting=\"1\" title=\"盘设置\"\u003e易\u003c/div\u003e\u003csvg id=\"disk\" viewBox=\"0 0 960 760\" role=\"img\" aria-label=\"八卦盘：六十四卦每卦一席，八经卦纳运行，二十八宿为入口\"\u003e\u003c/svg\u003e\u003c/main\u003e\u003c/div\u003e";
+
+  /* ── 相位账本（模块级，跨「重挂载」保留）──
+     面板切走再切回来、页面重整，都会新建一次盘；
+     账本要活在盘外面，否则每次重建都从 0 开始 —— 那就是「停一会儿又归位」。 */
+  var PHASE = { acc: 0, since: null, last: 0 };
+  /* 太极的钟（SMIL）单独记：它不走 CSS，负延时那套管不着它。
+     不记的话，每次面板重挂它都从 0 起 —— 中心一回原位，整张盘看着就像「重置了」。 */
+  var SMIL_T = 0;
+  var PHASE_KEY = "dsh-wb-phase-v1";
+  /* 换这一串就等于「让盘归零」。它跟 client.js 的 DISK_REV 同步：
+     改盘面（发版本）才改它，平时重启、切面板都不该回原位。 */
+  var PHASE_EPOCH = "disk-2026-11-24h";
+  (function restorePhase() {
+    try {
+      if (typeof window === "undefined" || !window.localStorage) return;
+      var raw = window.localStorage.getItem(PHASE_KEY);
+      if (raw) {
+        var o = JSON.parse(raw);
+        if (o && o.epoch === PHASE_EPOCH) {
+          if (typeof o.phase === "number" && isFinite(o.phase) && o.phase >= 0) PHASE.acc = o.phase;
+          if (typeof o.smil === "number" && isFinite(o.smil) && o.smil >= 0) SMIL_T = o.smil;
+          return;
+        }
+      }
+      /* 旧账本在 sessionStorage 里：搬一次，别让升级白丢位置 */
+      var legacy = window.sessionStorage && window.sessionStorage.getItem("dsh-wb-phase");
+      if (legacy) {
+        var lo = JSON.parse(legacy);
+        if (lo && typeof lo.phase === "number" && isFinite(lo.phase) && lo.phase >= 0) PHASE.acc = lo.phase;
+      }
+    } catch (e) {}
+  })();
+  function savePhase(v) {
+    try {
+      if (typeof window === "undefined" || !window.localStorage) return;
+      /* 门槛从 5 秒降到 0.5 秒：重启后最多差半秒，外环也就差 1.4° */
+      if (Math.abs(v - PHASE.last) < 500) return;
+      PHASE.last = v;
+      window.localStorage.setItem(PHASE_KEY, JSON.stringify({
+        phase: Math.round(v),
+        smil: SMIL_T,
+        epoch: PHASE_EPOCH,
+        t: Date.now(),
+      }));
+    } catch (e) {}
+  }
+  /* 设置是两块盘共用的：外盘改一下，设置盘里那本旧账立刻作废。
+     用世代号作废缓存，比每次都去读 localStorage 便宜得多。 */
+  var SET_GEN = 0;
+
+  function mountDisk(host, opts) {
+    if (!host || host.nodeType !== 1) throw new Error('mountDisk: 需要一个容器元素');
+    opts = opts || {};
+    var shadow = host.shadowRoot || host.attachShadow({ mode: 'open' });
+    shadow.innerHTML = '<style>' + CSS + '</style>' + TPL;
+
+    /* 开机时刻：重绘时按墙钟把旋转拨回去，机关才不会走一会儿又回到原点 */
+    var BOOT = (typeof performance !== 'undefined' && typeof performance.now === 'function')
+      ? performance.now() : Date.now();
+    /* 本次挂载从「账本」接着走；上一个盘留下的 since 已经不可比，作废 */
+    PHASE.since = null;
+    var destroyed = false;
+    var userPaused = false;      /* 手动暂停：重建不许自作主张把它放开 */
+    /* 结算一次账本：把「从上次结算到现在」这段加进去。停摆时 since 为 0，不计数。 */
+    function settlePhase(clock){
+      if (PHASE.since === null) return PHASE.acc;
+      PHASE.acc += Math.max(0, clock - PHASE.since);
+      PHASE.since = clock;
+      savePhase(PHASE.acc);
+      return PHASE.acc;
+    }
+    function nowClock(){
+      return ((typeof performance !== 'undefined' ? performance.now() : Date.now()) - BOOT);
+    }
+    var wbEl = shadow.querySelector('.wb');
+  /* 从别的面板切回来时，这里没有全屏遮罩可用（那块纸只能在盘上建），
+     于是改成「落地淡入」：一进来先浅浅地浮上来，不是硬切。 */
+  try {
+    wbEl.classList.add('is-arrive');
+    setTimeout(function(){ try { wbEl.classList.remove('is-arrive'); } catch (e) {} }, 560);
+  } catch (e) {}
+    var diskEl = shadow.querySelector('#disk');
+    function q(id){ return shadow.querySelector('#' + id); }
+
+    /* ══════════ 盘设置 ══════════
+     三段：入口与工作区的落位、颜色、转速与方向。
+     全存本地（dsh-wb-settings-v1），换版本不丢。 */
+  var COLOR_DEF = { qing: '#35A87E', zhu: '#C63A26', su: '#C9A227', xuan: '#4A3C63' };
+  var COLOR_NAME = { qing: '青龙', zhu: '朱雀', su: '白虎', xuan: '玄武' };
+  var QUAD = ['qing', 'xuan', 'su', 'zhu'];          /* 与 SI4 同序：宿 0-6 青龙、7-13 玄武、14-20 白虎、21-27 朱雀 */
+  var MOTION_DEF = { out: { dur: 130, dir: 1 }, r28: { dur: 450, dir: 1 }, r64: { dur: 620, dir: -1 }, taiji: { dur: 96, dir: -1 } };
+  /* 现成的几档色，省得非得开系统取色器 */
+  var PALETTE = {
+    qing: ['#35A87E', '#4C9E8A', '#3E8F7B', '#5B8C6E'],
+    zhu:  ['#C63A26', '#D2694A', '#B3473C', '#A83A2B'],
+    su:   ['#C9A227', '#D9B44A', '#B08D1F', '#8C7118'],
+    xuan: ['#4A3C63', '#5C4E7A', '#3E3352', '#6B5C8C']
+  };
+  /* 四态各备几档，省得为一点色差去开取色器 */
+  var STATE_PAL = {
+    live:   ['#6E97F0', '#4C7BD9', '#8FB2FF', '#2F5FB8'],
+    wait:   ['#C39A5E', '#D9B37A', '#A8813F', '#8C6A32'],
+    unread: ['#17C079', '#2FA46E', '#0F9E5F', '#46C595'],
+    done:   ['#57534D', '#8A8780', '#3B3833', '#BDB9AD']
+  };
+  var SET_KEY = 'dsh-wb-settings-v1';
+  var SETTINGS = null;
+  var SET_SEEN = -1;          /* 这实例读到的是第几代设置 */
+
+  var XS = [
+    /* ── 东方苍龙：正左 ── */
+    { n:"角", k:.92, p:[[-0.14,-0.84],[0.16,0.80]], l:[[0,1]] },
+    { n:"亢", p:[[-0.36,-0.84],[-0.10,-0.28],[0.06,0.26],[0.34,0.82]],
+               l:[[0,1],[1,2],[2,3]] },
+    { n:"氐", p:[[-0.74,-0.40],[0.02,-0.50],[0.56,-0.04],[0.26,0.76]],
+               l:[[0,1],[1,2],[2,3]] },
+    { n:"房", p:[[-0.80,-0.26],[-0.24,-0.10],[0.26,0.06],[0.70,0.34]],
+               l:[[0,1],[1,2],[2,3]] },
+    { n:"心", k:.95, b:1, p:[[-0.74,0.34],[-0.02,-0.18],[0.72,0.28]],
+               l:[[0,1],[1,2]] },
+    { n:"尾", p:[[-0.88,-0.54],[-0.64,-0.84],[-0.22,-0.92],[0.20,-0.80],
+                 [0.54,-0.52],[0.76,-0.10],[0.70,0.34],[0.34,0.52],[-0.04,0.30]],
+               l:[[0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,7],[7,8]] },
+    { n:"箕", p:[[-0.66,-0.62],[0.54,-0.68],[0.64,0.48],[-0.56,0.56]],
+               l:[[0,1],[1,2],[2,3]] },
+
+    /* ── 北方玄武：正下 ── */
+    { n:"斗", b:2, p:[[-0.74,-0.44],[-0.26,-0.76],[0.10,-0.30],[-0.46,0.06],
+                      [0.34,-0.04],[0.82,-0.44]],
+               l:[[0,1],[1,2],[2,3],[3,0],[2,4],[4,5]] },
+    { n:"牛", p:[[-0.88,0.40],[-0.62,-0.12],[-0.20,-0.44],[0.18,-0.44],
+                 [0.52,-0.12],[0.80,0.42]],
+               l:[[0,1],[1,2],[2,3],[3,4],[4,5]] },
+    { n:"女", p:[[0,-0.64],[-0.58,0.46],[0.56,0.44],[0,0.04]],
+               l:[[0,1],[1,2],[2,0]] },
+    { n:"虚", k:.96, p:[[-0.86,0.12],[0.86,-0.10]], l:[[0,1]] },
+    { n:"危", p:[[-0.60,-0.44],[0.60,-0.34],[0.04,0.62]],
+               l:[[0,1],[1,2],[2,0]] },
+    { n:"室", p:[[-0.18,-0.62],[0.16,0.58]], l:[[0,1]] },
+    { n:"壁", k:.9, p:[[-0.24,-0.54],[0.26,0.52]], l:[[0,1]] },
+
+    /* ── 西方白虎：正右 ── */
+    { n:"奎", b:5, p:[[-0.90,-0.56],[-1.00,-0.14],[-0.90,0.34],[-0.66,0.68],[-0.34,0.78],
+                      [0.04,-0.78],[0.38,-0.72],[0.66,-0.50],[0.86,-0.12],[0.78,0.34]],
+               l:[[0,1],[1,2],[2,3],[3,4],[5,6],[6,7],[7,8],[8,9],[0,5],[4,9]] },
+    { n:"娄", k:.80, p:[[-0.54,0.34],[0.54,0.38],[0.02,-0.54]],
+               l:[[0,1],[1,2],[2,0]] },
+    { n:"胃", k:.74, p:[[-0.36,-0.70],[-0.16,0.02],[0.32,0.70]],
+               l:[[0,1],[1,2]] },
+    /* 昴宿为星团，古图亦不连线：聚而不连，正是它认得出来的样子 */
+    { n:"昴", k:.74, b:0, p:[[0,-0.04],[-0.44,-0.34],[-0.10,-0.58],[0.36,-0.48],
+                             [0.52,-0.02],[0.24,0.42],[-0.34,0.34]], l:[] },
+    { n:"毕", b:4, p:[[-0.86,-0.38],[-0.44,-0.24],[0,-0.16],[0.44,-0.22],[0.86,-0.36],
+                      [0,0.30],[-0.34,0.68],[0.34,0.62]],
+               l:[[0,1],[1,2],[2,3],[3,4],[2,5],[5,6],[5,7]] },
+    { n:"觜", k:.55, p:[[-0.30,0.24],[0.30,0.20],[0.02,-0.26]],
+               l:[[0,1],[1,2],[2,0]] },
+    { n:"参", b:0, p:[[-0.64,-0.68],[0.58,-0.64],[-0.24,-0.04],[0.06,0.02],[0.36,-0.02],
+                      [-0.62,0.70],[0.56,0.66]],
+               l:[[0,2],[1,4],[2,3],[3,4],[2,5],[4,6]] },
+
+    /* ── 南方朱雀：正上 ── */
+    { n:"井", b:0, p:[[-0.70,-0.70],[0,-0.70],[0.70,-0.70],[0.70,0],
+                      [0.70,0.70],[0,0.70],[-0.70,0.70],[-0.70,0]],
+               l:[[0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,7],[7,0],[1,5],[3,7]] },
+    /* 鬼宿四星成方，中有一团积尸气 */
+    { n:"鬼", k:.86, p:[[-0.34,-0.30],[0.32,-0.34],[0.36,0.28],[-0.30,0.32]],
+               l:[[0,1],[1,2],[2,3],[3,0]], cl:[0.02,0,0.26] },
+    { n:"柳", p:[[-0.84,-0.22],[-0.62,-0.56],[-0.24,-0.78],[0.18,-0.76],
+                 [0.54,-0.54],[0.74,-0.16],[0.66,0.28],[0.38,0.62]],
+               l:[[0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,7]] },
+    { n:"星", b:3, p:[[-0.86,0.44],[-0.56,0.06],[-0.24,-0.34],[0.02,-0.56],
+                      [0.30,-0.28],[0.58,0.10],[0.86,0.42]],
+               l:[[0,1],[1,2],[2,3],[3,4],[4,5],[5,6]] },
+    { n:"张", k:.95, p:[[-0.74,-0.34],[-0.34,-0.62],[0.14,-0.64],[0.54,-0.40],
+                        [0.70,0.06],[0.28,0.48]],
+               l:[[0,1],[1,2],[2,3],[3,4],[4,5]] },
+    /* 翼宿二十二星，成两行如双翼 */
+    { n:"翼", p:[[-0.70,-0.54],[-0.36,-0.62],[0.00,-0.64],[0.36,-0.60],[0.68,-0.52],
+                 [-0.88,0.40],[-0.52,0.50],[-0.12,0.56],[0.30,0.56],[0.68,0.48],[0.90,0.38]],
+               l:[[0,1],[1,2],[2,3],[3,4],[5,6],[6,7],[7,8],[8,9],[9,10]] },
+    { n:"轸", k:.88, p:[[-0.46,-0.40],[0.42,-0.46],[0.50,0.36],[-0.38,0.46]],
+               l:[[0,1],[1,2],[2,3],[3,0]] }
+  ];
+var CX = 480, CY = 380;
+  var D2R = Math.PI / 180;
+  var f = function(n){ return Math.round(n * 100) / 100; };
+  var P = function(r, a){
+    return [CX + r * Math.cos(a * D2R), CY + r * Math.sin(a * D2R)];
+  };
+  /* 动画起点一律取「负的等价相位」。
+     begin 写成正数时，页面刚开的那几秒它还没开始跑，盘上会是空的；
+     写成 -x 秒，SMIL 认为它早就在循环里，第一帧就已在中途。 */
+  function nb(t){
+    return f(((t % 6) + 6) % 6 - 6) + 's';
+  }
+
+  /* 扇环：以圆心为原点、自 -deg 到 +deg、内 r1 外 r2 的一片。
+     用于「整个卦位」的底光 —— 一片盖住三爻的扇形，而非一个小圆。 */
+  function fanPath(r1, r2, deg){
+    var a = deg * D2R, c = Math.cos(a), sn = Math.sin(a);
+    return "M" + f(r1 * c) + " " + f(-r1 * sn) +
+           "A" + r1 + " " + r1 + " 0 0 1 " + f(r1 * c) + " " + f(r1 * sn) +
+           "L" + f(r2 * c) + " " + f(r2 * sn) +
+           "A" + r2 + " " + r2 + " 0 0 0 " + f(r2 * c) + " " + f(-r2 * sn) + "Z";
+  }
+  function arcRel(r, a1, a2){
+    var x1 = r * Math.cos(a1 * D2R), y1 = r * Math.sin(a1 * D2R);
+    var x2 = r * Math.cos(a2 * D2R), y2 = r * Math.sin(a2 * D2R);
+    return "M" + f(x1) + " " + f(y1) +
+           "A" + r + " " + r + " 0 0 1 " + f(x2) + " " + f(y2);
+  }
+
+  /* 1=阳 0=阴，自初爻（内）至上爻（外） */
+  var YAO = {
+    "乾":[1,1,1], "兑":[1,1,0], "离":[1,0,1], "震":[1,0,0],
+    "巽":[0,1,1], "坎":[0,1,0], "艮":[0,0,1], "坤":[0,0,0]
+  };
+
+  /* 先天八卦序：一区一上卦，区内八重轮下卦 */
+  var ORDER8 = ["乾","兑","离","震","巽","坎","艮","坤"];
+
+  /* 四象即四工作区：各领两个卦位，八方正好分尽 ——
+     东震巽属青龙、南离坤属朱雀、西兑乾属白虎、北坎艮属玄武。
+     六十四卦环本就「八区各主一上卦」，故一区一色，天然对得上；
+     二十八宿的星点早分了四象之色，今卦位同色，四象便成了盘上纵横经纬：
+     天区按星野著色，席按工作区分色。 */
+  var SX_OF  = { 震:"qing", 巽:"qing", 离:"zhu", 坤:"zhu",
+                 兑:"su",   乾:"su",   坎:"xuan", 艮:"xuan" };
+  var SX_VAR = { qing:"--s-qing", zhu:"--s-zhu", su:"--s-su", xuan:"--s-xuan" };
+
+  /* 六十四卦名：上卦（行）× 下卦（列）。
+     鼎＝离上巽下，恒＝震上巽下，井＝坎上巽下，升＝坤上巽下，皆在其中 */
+  var G64 = {
+    "乾":{ "乾":"乾","兑":"履","离":"同人","震":"无妄","巽":"姤","坎":"讼","艮":"遁","坤":"否" },
+    "兑":{ "乾":"夬","兑":"兑","离":"革","震":"随","巽":"大过","坎":"困","艮":"咸","坤":"萃" },
+    "离":{ "乾":"大有","兑":"睽","离":"离","震":"噬嗑","巽":"鼎","坎":"未济","艮":"旅","坤":"晋" },
+    "震":{ "乾":"大壮","兑":"归妹","离":"丰","震":"震","巽":"恒","坎":"解","艮":"小过","坤":"豫" },
+    "巽":{ "乾":"小畜","兑":"中孚","离":"家人","震":"益","巽":"巽","坎":"涣","艮":"渐","坤":"观" },
+    "坎":{ "乾":"需","兑":"节","离":"既济","震":"屯","巽":"井","坎":"坎","艮":"蹇","坤":"比" },
+    "艮":{ "乾":"大畜","兑":"损","离":"贲","震":"颐","巽":"蛊","坎":"蒙","艮":"艮","坤":"剥" },
+    "坤":{ "乾":"泰","兑":"临","离":"明夷","震":"复","巽":"升","坎":"师","艮":"谦","坤":"坤" }
+  };
+
+  /* 后天八卦：南上北下、左东右西 —— 依古图方位，不依地图形。
+     八位只定方位，位上坐什么由会话表说了算。 */
+  var SEATS = [
+    { g:"离", a: -90 }, { g:"坤", a: -45 },
+    { g:"兑", a:   0 }, { g:"乾", a:  45 },
+    { g:"坎", a:  90 }, { g:"艮", a: 135 },
+    { g:"震", a: 180 }, { g:"巽", a: 225 }
+  ];
+  var G2A = {};
+  SEATS.forEach(function(x){ G2A[x.g] = x.a; });
+
+  /* ── 会话 ──
+     六十四卦即六十四席：一卦一席，席上可坐一会话，空着便是空着。
+     up 是上卦 —— 它决定这条会话落在哪一区；
+     low 是下卦 —— 决定它在区内第几重。
+     一位可容八条（八重），所以八卦位只言「此方在忙什么」，
+     真正的一对一，发生在六十四卦那一圈。
+     s：live 运行 · wait 候旨 · done 完成 · idle 静 · （无记录即空）
+     unread：done 之上再加一个「尚未查看」。有它才呼吸，没有则静。
+     pin：是否在盘外挂注记（只挂四则以省目） */
+  /* ── 数据 ──
+     以下只是开机时的样子。宿主（DSH 插件）调 Workbench.update({...}) 整批替换即可，
+     不必改动本文件任何一处绘图代码。 */
+  var DATA = { sessions: [
+    { up:"离", low:"乾", s:"live", pin:1, task:"八卦盘界面重构", meta:"12 步 · 3m24s" },
+    { up:"兑", low:"巽", s:"live", pin:1, task:"重构路由系统",   meta:"27 步 · 8m41s" },
+    { up:"震", low:"坎", s:"wait", pin:1, task:"等待你的确认",   meta:"4 步 · 待复" },
+    { up:"坎", low:"坤", s:"idle", pin:1, task:"空闲待命",       meta:"0 步 · 静" },
+    { up:"离", low:"坤", s:"idle",       task:"核对配色基线",   meta:"9 步 · 6m02s" },
+    { up:"兑", low:"艮", s:"idle",       task:"整理插件清单",   meta:"5 步 · 2m11s" },
+    { up:"离", low:"震", s:"idle",       task:"重构导出链路",   meta:"18 步 · 31m" },
+    { up:"兑", low:"离", s:"idle",       task:"读《仪象考成》", meta:"3 步 · 48s" },
+    { up:"乾", low:"离", s:"done", unread:1, task:"导出链路已就绪", meta:"18 步 · 31m" },
+    { up:"坤", low:"兑", s:"done", unread:1, task:"配色基线已核",   meta:"9 步 · 6m02s" },
+    { up:"巽", low:"震", s:"done",          task:"插件清单已整",   meta:"5 步 · 2m11s" }
+  ], tools: null };
+
+  /* ── 绘制 ──
+     整盘由一张字符串重建，故每次更新即整盘重绘：
+     不做差量，也不会有半旧半新的状态 —— 一共六十四个席位，重建不过毫秒之事。 */
+  /* 一宿一器：二十八宿即二十八处入口 —— 插件、MCP、技能。
+     悬停可辨其名（原生 title），点则入。 */
+  var XKIND = ["插件", "MCP", "技能"];
+  var XTOOL = [
+    "auth-session","audit-log","db-schema","router-conf","fs-read","queue","cron",
+    "object-store","metric","lint","cache","env-vars","docs","search",
+    "git","shell","http","mail","tts","ocr","vision",
+    "sql","index","chart","fetch","render","pdf","archive"
+  ];
+
+  var pendingBuild = false;
+  var LAST_SLOTS = null;
+  var RAW_SESSIONS = null;
+  var LAST_UPDATE_SIG = '';
+  var LAST_HTML = null;      /* 上次画出来的那一版：一样就不再动 DOM */   /* 宿主喂来的原样数据，换象要重排时用 */
+
+  function build(){
+    if (destroyed) return;
+    if (!shadow.querySelector('#disk')) return;
+  /* 上弦的那几秒不重画：环一旦被重建，正在拧的动画就没了。
+     期间来的更新先记下，收尾时补一次。 */
+  if (wbEl && wbEl.classList.contains('is-launch')) { pendingBuild = true; return; }
+  var SESS = DATA.sessions;
+
+  /* 来处提醒的颜色与粗细：写成变量，样式里只认这两个。
+     挂在宿主元素上（不是 .wb）：整盘每次重建都换一个 .wb，
+     写在它身上，下一帧就没了。自定义属性会从宿主一路继承进影子树。 */
+  try {
+    var varsHost = (shadow && shadow.host) ? shadow.host : wbEl;
+    if (varsHost && varsHost.style){
+      varsHost.style.setProperty('--origin-c', originColorNow('gua'));
+      varsHost.style.setProperty('--origin-w', originWidthNow('gua') + 'px');
+      varsHost.style.setProperty('--seat-origin-c', originColorNow('seat'));
+      varsHost.style.setProperty('--seat-origin-w', originWidthNow('seat') + 'px');
+    }
+  } catch (error) {}
+
+  /* 四方文案要的数：先数，后画 */
+  var COUNT = { live: 0, wait: 0, idle: 0, done: 0, unread: 0 };
+  SESS.forEach(function(x){
+    if (x.s === "done" && x.unread) COUNT.unread++;
+    else if (COUNT[x.s] != null) COUNT[x.s]++;
+  });
+  /* 有没有活在跑：决定那一秒要不要去问调度台「忙不忙」 */
+  BUSY_SEATS = (COUNT.live + COUNT.wait) > 0;
+
+  /* 席位索引：卦名二字（上+下）即键 */
+  var CELL = {};
+  SESS.forEach(function(x){ CELL[x.up + x.low] = x; });
+
+  /* 卦位之状：一位一条会话，看的就是这一条 ——
+     浅灰无会话、蓝在跑、橙候旨、绿点未读、深灰是跑完且已读。
+     深灰不退位，八位满了才由后来者顶掉最早的那条深灰。 */
+  var SEAT_ST = {};
+  SEATS.forEach(function(seat){ SEAT_ST[seat.g] = "void"; });
+  SESS.forEach(function(x){
+    if (!x.seat) return;
+    var xs = (x.s === "done" && x.unread) ? "unread" : x.s;
+    SEAT_ST[x.seat] = (xs === "done") ? "stale" : xs;
+  });
+
+  var R_TAIJI = 48, R_SEC = 60;
+  /* 四象名之径：60（秒轨）与 82（辐条起点圆）两道圆的中线。
+     蒙版挖洞与落字同用此值，故置于绘图之前。 */
+  var R_SI = 71.2;
+  var R_SPOKE_IN = 82, R_SPOKE_OUT = 141;   /* 轴止于卦外，不穿卦名与星宿 */
+  var R_YAO = [103, 120, 137];
+  var YAO_HALF = 22;          /* 阳爻半长 */
+  var YAO_GAP  = 5.4;         /* 阴爻断口半宽 */
+  var R_NAME = 153;           /* 经卦名：紧贴爻外 */
+
+  /* 二十八宿环：纳于经卦与重卦之间那一带。
+     宿不作字，作星图 —— 一带之内二十八片小星野，故须留足厚度 */
+  var R_ZHOU_IN = 166, R_ZHOU = 190, R_ZHOU_OUT = 215;
+
+  /* 六十四卦环：一圈八区，区主上卦；区内八重，各统下卦。
+     六爻由内而外，初爻贴内、上爻抵缘；三四爻之间留缝即「重」 */
+  var R64 = [219, 224, 229, 234, 239, 244];
+  var R64_HALF = 8.6, R64_GAP = 2.2, R64_NAME = 258;
+
+  var R_RING = 272;
+
+  var s = [];
+
+  /* 四象名处的「桥洞」：四根正位之轴要穿过名字，故在蒙版上挖四个洞。
+     只挖轴、不挖圆 —— 若用白色底片去盖，竖排的底片会把 60 与 82
+     两道圆一并切出白口；蒙版只作用于辐条那一组，圆便毫发无伤。 */
+  /* 洞须沿「放射方向」贯穿整条名带（58 至 82），不可只罩住字本身 ——
+     否则字与太极之间会留下一小截游离的线头，看着像画漏了。
+     径向贯穿之后，正位之轴一律止于名带外沿；运行者的连接，由 60 处的光核与涟漪交代。 */
+  var KN_HOLE = [{ d: "L" }, { d: "R" }, { d: "T" }, { d: "B" }];
+  var holes = "";
+  KN_HOLE.forEach(function(k){
+    if (k.d === "L") holes += '<rect x="' + f(CX - 82) + '" y="' + f(CY - 15.5) +
+                              '" width="24" height="31" rx="3" fill="#000"/>';
+    if (k.d === "R") holes += '<rect x="' + f(CX + 58) + '" y="' + f(CY - 15.5) +
+                              '" width="24" height="31" rx="3" fill="#000"/>';
+    if (k.d === "T") holes += '<rect x="' + f(CX - 15.5) + '" y="' + f(CY - 82) +
+                              '" width="31" height="24" rx="3" fill="#000"/>';
+    if (k.d === "B") holes += '<rect x="' + f(CX - 15.5) + '" y="' + f(CY + 58) +
+                              '" width="31" height="24" rx="3" fill="#000"/>';
+  });
+  s.push('<defs><mask id="mSpoke" maskUnits="userSpaceOnUse" ' +
+         'x="0" y="0" width="960" height="760">' +
+         '<rect x="0" y="0" width="960" height="760" fill="#fff"/>' +
+         holes + '</mask></defs>');
+
+  /* ── 外环：细圆 + 48 刻度（自转） ── */
+  s.push('<circle cx="' + CX + '" cy="' + CY + '" r="' + R_RING +
+         '" fill="none" stroke="currentColor" stroke-width=".9" opacity=".5"/>');
+  /* 内一道细线：盘缘成双，边才立得住 */
+  s.push('<circle cx="' + CX + '" cy="' + CY + '" r="' + (R_RING - 3.6) +
+         '" fill="none" stroke="currentColor" stroke-width=".6" opacity=".18"/>');
+
+  s.push('<g class="ring-out">');
+  for (var i = 0; i < 48; i++){
+    var a = i * 7.5;
+    var major = (i % 4 === 0);
+    var len = major ? 14 : 8;
+    var p1 = P(R_RING, a), p2 = P(R_RING + len, a);
+    s.push('<line x1="' + f(p1[0]) + '" y1="' + f(p1[1]) +
+           '" x2="' + f(p2[0]) + '" y2="' + f(p2[1]) +
+           '" stroke="currentColor" stroke-width="' + (major ? .9 : .6) +
+           '" opacity="' + (major ? .62 : .3) + '"/>');
+  }
+  s.push('</g>');
+
+  /* 界圈：星宿环的外界，与重卦相隔 */
+  s.push('<circle cx="' + CX + '" cy="' + CY + '" r="' + R_ZHOU_OUT +
+         '" fill="none" stroke="currentColor" stroke-width=".7" opacity=".22"/>');
+
+  s.push('<circle cx="' + CX + '" cy="' + CY + '" r="' + R_SPOKE_IN +
+         '" fill="none" stroke="currentColor" stroke-width=".7" opacity=".13"/>');
+
+  /* 刻度盘：最外一圈也能点，用来调它的转速与方向 */
+  s.push('<circle class="scale-hit" data-scale="1" cx="' + CX + '" cy="' + CY +
+         '" r="' + (R_RING + 16) + '" fill="transparent" stroke="transparent" ' +
+         'stroke-width="28" style="pointer-events:all"/>');
+
+  /* ── 整盘层 ── */
+  s.push('<g class="plane">');
+
+  /* 八卦外界圈：八根爻棒由此咬合为一个盘，而不是八个孤立的记号 */
+  s.push('<circle cx="' + CX + '" cy="' + CY + '" r="' + (R_YAO[2] + 9) +
+         '" fill="none" stroke="currentColor" stroke-width=".7" opacity=".14"/>');
+  s.push('<circle cx="' + CX + '" cy="' + CY + '" r="' + (R_YAO[0] - 9) +
+         '" fill="none" stroke="currentColor" stroke-width=".7" opacity=".09"/>');
+
+  /* ── 二十八宿 · 星官图 ──
+     不作宿名，作星野：一点为一星，一线连一象，形皆取其名。
+     局部坐标 x 为切向、y 为径向（负向内、正向外）。
+     寸许之地放不下实测星位，故舍其度数而取其形貌 ——
+     星图之用在认得，不在准。
+
+     宿序自角宿起。盘上左东、上南、右西、下北；
+     二十八宿本循东→北→西→南之次，在纸上恰为逆行，故角度递减：
+     角亢氐房心尾箕（苍龙，在左）→ 斗牛女虚危室壁（玄武，在下）→
+     奎娄胃昴毕觜参（白虎，在右）→ 井鬼柳星张翼轸（朱雀，在上）。
+     七宿正合九十度，四象之界因此落在上下左右四正上。
+
+     p[0] 为该宿距星，古以之定宿度，故点略大一分。 */
+  /* 二十八宿 · 星官图
+     不作宿名，作星野：一点为一星，一线连一象。
+     连法依《仪象考成》与苏州石刻天文图 —— 角二星如角、尾九星如钩、
+     参七星如衡、井八星如井、昴七星聚而不连，各还其本来面目。
+     形状之大小略作归一（小宿不放大、大宿不压扁），否则觜宿三点
+     会胀成一片，参宿七星会挤成一团。
+
+     局部坐标 x 为切向、y 为径向（负向内、正向外）。
+     b 为该宿最亮之星（画大一号），k 为整体缩放。
+
+     宿序自角宿起。盘上左东、上南、右西、下北，四象各居一正：
+     苍龙正左、玄武正下、白虎正右、朱雀正上。
+     二十八宿本循东→北→西→南之次，在纸上恰为逆行，故角度递减。 */
+
+
+  var STEP28 = 360 / 28;
+  var SI4 = ["qing", "xuan", "su", "zhu"];   /* 苍龙 · 玄武 · 白虎 · 朱雀 */
+  /* 四象各归一正：苍龙正左、玄武正下、白虎正右、朱雀正上。
+     每象七宿以其中宿（房、虚、昴、星）对准正位，
+     于是四象不再斜挂半个象限，分野落于四隅而四象立于四正。 */
+  var BASE4 = [180, 90, 0, -90];
+  var SC_T = 15.6, SC_R = 16.2;              /* 星野半宽：切向、径向 */
+
+  s.push('<circle cx="' + CX + '" cy="' + CY + '" r="' + R_ZHOU_IN +
+         '" fill="none" stroke="currentColor" stroke-width=".6" opacity=".14"/>');
+
+  /* 入口的落点：默认按序，被挪过的按存下的位置，撞位则依次让开 */
+  var SLOTS = (DATA.tools && DATA.tools.length) ? toolSlots() : null;
+  LAST_SLOTS = SLOTS;
+
+  var xiu = [];
+  for (var xi = 0; xi < 28; xi++){
+    var xd = XS[xi];
+    var si = (xi / 7) | 0;
+    var cen = si * 7 + 3;                    /* 本象第四宿，正当正位 */
+    var xa = BASE4[si] - (xi - cen) * STEP28;
+    var cs = Math.cos(xa * D2R), sn = Math.sin(xa * D2R);
+    var bx = CX + R_ZHOU * cs, by = CY + R_ZHOU * sn;
+    var tX = -sn, tY = cs;                   /* 切向单位向量 */
+    var kk = xd.k || 1;
+    var br = (typeof xd.b === "number") ? xd.b : -1;   /* 该宿最亮之星 */
+
+    /* 星野以自身外接之中心居于宿位，而非以原点 ——
+       各宿星数悬殊，若皆以原点对齐，一宿偏内一宿偏外，环带就成了散沙 */
+    var vxs = [], vys = [];
+    for (var ci = 0; ci < xd.p.length; ci++){
+      vxs.push(xd.p[ci][0]); vys.push(xd.p[ci][1]);
+    }
+    var ox = (Math.min.apply(null, vxs) + Math.max.apply(null, vxs)) / 2;
+    var oy = (Math.min.apply(null, vys) + Math.max.apply(null, vys)) / 2;
+
+    var SP = function(q){
+      return [bx + tX * (q[0] - ox) * SC_T * kk + cs * (q[1] - oy) * SC_R * kk,
+              by + tY * (q[0] - ox) * SC_T * kk + sn * (q[1] - oy) * SC_R * kk];
+    };
+
+    var g = [];
+
+    /* 先铺远晕，再连线，再压近晕与实核 ——
+       次序一颠倒，晕就把星与线一起吃掉 */
+    for (var hi = 0; hi < xd.p.length; hi++){
+      var vh = SP(xd.p[hi]);
+      g.push('<circle class="halo2" cx="' + f(vh[0]) + '" cy="' + f(vh[1]) +
+             '" r="2.9"/>');
+    }
+    if (xd.cl){
+      var vc = SP([xd.cl[0], xd.cl[1]]);
+      g.push('<circle class="halo2" cx="' + f(vc[0]) + '" cy="' + f(vc[1]) +
+             '" r="' + f(xd.cl[2] * SC_T * kk) + '"/>');
+    }
+
+    for (var li = 0; li < xd.l.length; li++){
+      var v1 = SP(xd.p[xd.l[li][0]]), v2 = SP(xd.p[xd.l[li][1]]);
+      g.push('<line x1="' + f(v1[0]) + '" y1="' + f(v1[1]) +
+             '" x2="' + f(v2[0]) + '" y2="' + f(v2[1]) + '"/>');
+    }
+
+    for (var pi = 0; pi < xd.p.length; pi++){
+      var vp = SP(xd.p[pi]);
+      g.push('<circle class="halo" cx="' + f(vp[0]) + '" cy="' + f(vp[1]) +
+             '" r="1.9"/>');
+    }
+    for (var qi = 0; qi < xd.p.length; qi++){
+      var vq = SP(xd.p[qi]);
+      g.push('<circle class="star" cx="' + f(vq[0]) + '" cy="' + f(vq[1]) +
+             '" r="1.3"/>');
+    }
+
+    var slotTool = SLOTS ? SLOTS[xi] : null;
+    var toolName = SLOTS
+      ? (slotTool ? ((slotTool.kind ? slotTool.kind + " · " : "") + (slotTool.name || "")) : "")
+      : toolOf(xi);
+    var toolId = (SLOTS && slotTool && slotTool.id != null) ? String(slotTool.id) : '';
+    var isEntry = toolName !== '';
+    var xiuOrigin = (isEntry && ORIGIN && ORIGIN.kind === "panel"
+      && String(toolId) === String(ORIGIN.id)) ? ' is-origin' : '';
+    xiu.push('<g class="xs ' + SI4[si] + (isEntry ? ' entry' : '') + xiuOrigin + '" data-xiu="' + xd.n + '"' +
+             (opts.settingsMode ? ' data-slot="' + xi + '"' : '') +
+             (isEntry ? ' data-entry="' + esc(toolId) + '" data-title="' + esc(toolName) + '"' : '') + '>' +
+             '<circle class="ent-pool" cx="' + f(bx) + '" cy="' + f(by) + '" r="10"/>' +
+             '<circle class="ent-ring" cx="' + f(bx) + '" cy="' + f(by) + '" r="8.6"/>' +
+             g.join("") + '</g>');
+  }
+
+  /* 宿界：二十八道界石。四象之首那一界更长、更深，分野由此而分。
+     四象居中之后，分野落于四隅，四正处正是各象之中宿。 */
+  for (var xe = 0; xe < 28; xe++){
+    var ea = 225 - xe * STEP28;
+    var qb = (xe % 7 === 0);
+    var b1 = P(R_ZHOU_IN, ea), b2 = P(R_ZHOU_IN + (qb ? 9 : 6), ea);
+    xiu.push('<line class="xbound' + (qb ? ' is-q' : '') +
+             '" x1="' + f(b1[0]) + '" y1="' + f(b1[1]) +
+             '" x2="' + f(b2[0]) + '" y2="' + f(b2[1]) + '"/>');
+  }
+
+  s.push('<g class="xiu ring28">' + xiu.join("") + '</g>');
+
+  /* ── 六十四卦环 ──
+     六十四卦即六十四席：一卦一席，席上或坐一会话，或空着。
+     三爻为经卦，六爻为重卦：八区各主一上卦，区内八重各统一下卦。
+     初爻贴内、上爻抵缘，三四爻之间留一道缝，重卦的结构才看得见。
+     一席一色：空者浅灰、有者深灰、运行浅蓝、候旨浅棕黄；
+     后二者会呼吸，呼吸即「这席是活的」。 */
+  /* 六十四卦环整盘旋转：包一层，凡卦名须反向自转，见 CSS */
+  s.push('<g class="ring64">');
+  for (var qk = 0; qk < 8; qk++){
+    var upG = SEATS[qk].g;              /* 该方位之卦，即本区八重之上卦 */
+    var cen = -90 + qk * 45;
+
+    for (var qj = 0; qj < 8; qj++){
+      var lowG = ORDER8[qj];
+      var qa = cen - 22.5 + (qj + 0.5) * 5.625;
+      var qc = Math.cos(qa * D2R), qs = Math.sin(qa * D2R);
+      var qtx = -qs, qty = qc;          /* 切向 */
+      var bits = YAO[lowG].concat(YAO[upG]);   /* 自初爻至上爻 */
+      var rec = CELL[upG + lowG];
+      var st  = rec ? ((rec.s === "done" && rec.unread) ? "unread" : rec.s) : "void";
+      var seg = [], hl = [];
+
+      /* 一根爻棒同画两遍：实的一根给眼，粗而淡的一根给「候旨」当光垫。
+         光垫要压在下头，故另置 hl，拼的时候摆在 seg 之前。 */
+      var bars = [];
+      function ln(x1, y1, x2, y2){
+        var at = f(x1) + '" y1="' + f(y1) + '" x2="' + f(x2) + '" y2="' + f(y2);
+        var mk = '<line x1="' + at + '"/>';
+        seg.push(mk);
+        bars.push(mk);
+        if (st === "wait") hl.push('<line class="h" x1="' + at + '"/>');
+      }
+
+      for (var qy = 0; qy < 6; qy++){
+        var rq = R64[qy];
+        var bx = CX + rq * qc, by = CY + rq * qs;
+        if (bits[qy]){
+          ln(bx + qtx * R64_HALF, by + qty * R64_HALF,
+             bx - qtx * R64_HALF, by - qty * R64_HALF);
+        } else {
+          ln(bx + qtx * R64_HALF, by + qty * R64_HALF,
+             bx + qtx * R64_GAP,  by + qty * R64_GAP);
+          ln(bx - qtx * R64_GAP,  by - qty * R64_GAP,
+             bx - qtx * R64_HALF, by - qty * R64_HALF);
+        }
+      }
+
+      /* 卦名：同心居中。曾试过按内缘对齐，想让一字名与二字名
+         到六爻的空隙一般宽 —— 但那是把字沿切向推走，
+         字离开了本格的中线，看上去像错位。宁可空隙不齐，不可字不正。
+         故仍取 R64_NAME 为字心，只把六十四卦那一带收窄，
+         让二字名也吃得下：外沿距刻度圈七分，内沿距六爻四分。 */
+      var nx = CX + R64_NAME * qc, ny = CY + R64_NAME * qs;
+
+      seg.push('<text x="' + f(nx) + '" y="' + f(ny) +
+               '" text-anchor="middle" dominant-baseline="central">' +
+               G64[upG][lowG] + '</text>');
+
+      /* 一席之「色相」只由所属工作区决定，与人在不在无关 */
+      var hr = (R64[0] + R64[5]) / 2;
+      var hit = '<circle class="seat-hit" cx="' + f(CX + hr * qc) + '" cy="' + f(CY + hr * qs) + '" r="7.4" fill="transparent"/>';
+      var seatAttr = ' data-cell="1" data-seat="' + upG + lowG + '"' +
+                     (rec ? ' data-session="' + esc(String(rec.id)) + '"' : '');
+      /* 一格的色由三件事定：在跑换蓝，置顶压深，其余仍按所属四象的本色。
+         蓝比深急 —— 状态说的是「此刻」，置顶说的是「我认它」。 */
+      /* 与经卦同一条规矩：跑着的用运行蓝、候旨用候旨色、未读用未读绿；
+         这三样说的是「此刻」，两边必须同色。安静下来的才回到四象本色。 */
+      var colr = !rec ? 'var(--g-empty)'
+               : (st === "live")   ? 'var(--live)'
+               : (st === "wait")   ? 'var(--waitc)'
+               : (st === "unread") ? 'var(--urpulse)'
+               : 'var(' + SX_VAR[SX_OF[upG]] + ')';
+      var isOriginSeat = Boolean(rec) && ORIGIN && ORIGIN.kind === "session"
+        && String(rec.id) === String(ORIGIN.id);
+      var cls2 = 'g64 ' + st + (rec ? ' seat' : '') + (rec && rec.pin ? ' pin' : '')
+        + (isOriginSeat ? ' is-origin' : '');
+      var seatOriginBars = isOriginSeat ? '<g class="origin-bars">' + bars.join("") + '</g>' : '';
+      s.push('<g class="' + cls2 + '"' + seatAttr +
+             ' style="color:' + colr + '">' +
+             hit + seatOriginBars + hl.join("") + seg.join("") + '</g>');
+    }
+  }
+  s.push('</g>');
+
+  /* 辐条先画，爻棒覆其上 —— 传动轴穿过齿条的错觉。
+     运行之轴不终于卦，而直通中心那一圈秒轨：轴到得了的地方，会话就汇得到。
+     轴上有一点流光，自卦位向心而流；抵轨那一瞬炸开一圈涟漪，
+     余光再沿秒轨向两侧化开 —— 三件事同起同落，才是「汇」。 */
+  var li = 0, spokeL = [], chgBars = [], mtL = [];
+  SEATS.forEach(function(seat){
+    var a = seat.a;
+    var st = SEAT_ST[seat.g] || "void";
+    var outer = P(R_SPOKE_OUT, a);
+    var tip = P(R_SEC, a);            /* 八轴同止于秒轨，无一截短 */
+    var cls = (st === "void")   ? "spoke"
+            : (st === "idle")   ? "spoke-idle"
+            : (st === "wait")   ? "spoke-wait"
+            : (st === "unread") ? "spoke-unread"
+            : (st === "stale")  ? "spoke-stale"
+            : (st === "done")   ? "spoke-done" : "spoke-live";
+
+    /* 一粒光走完整条道：蓄 → 发 → 走 → 收。
+       它与针之间有真实的前后关系：针一直在它后头追，追上的那一刻，正是它走完的那一刻。
+       所以「被吸收」不是凭空消失 —— 是追上了。
+
+       上一版出闸是一段 0.78 秒的匀速滑行。匀速没有起止，读作「平移」，不读作「运行」。
+       改成两段：先在卦的内缘聚气一秒，气满了再一息出膛 ——
+       有了「攒」和「放」，那个点才像被什么东西推出去的。
+
+       周期六秒。走到 a + 90° 时被追上，针须正在那里，故 B = (a + 180) / 60 − 5.4。
+       八位算出来各差 0.75 秒，与针天然同步。 */
+    var DRIFT = 90;                        /* 环上要走的角度：四分之一圈 */
+    var SA = .23;                          /* 落轨（1.38 秒） */
+    var SB = .90;                          /* 在轨走完、被收（5.4 秒） */
+    var BK = ((a + 180) / 60 - 5.4 + 12) % 6;
+    var B2 = nb(BK);
+    /* 蓄能自「正上一发发射之时」起算，故整条时间轴后移一拍：
+       每一发落地，卦位即刻重新开始充能，六秒蓄满，再到下一次发射 —— 中间没有空档。 */
+    var CHB2 = nb(BK + SA * 6);
+    var from = P(R_SPOKE_OUT, a);          /* 底流走整条轴：卦位外沿到秒轨 */
+    /* 蓄能之处：卦的内缘（r 92），正在爻棒与四象名之间那条空白带上。
+       曾放在卦外的 R_SPOKE_OUT＝141，那里离卦名只十二单位，环一张开就压住字了。
+       气本来就该从卦的里侧攒起，再从那里被吸向盘心 —— 放在内缘，语义上也更正。 */
+    /* 汇：收在卦位图标**自己的中心** —— 三爻的中线（r 120 = 中爻）。
+       之前放在 92（爻的内缘、朝盘心的那一侧），读起来像「卦位前面浮着一个点」，
+       不像「这一块自己聚成一点」。所以既要挪到 120，也必须画在爻之上 ——
+       爻是实心的，画在下面只会从缝里漏一漏，仍旧看着在外头。 */
+
+    /* 轴：先画，爻棒与卦名覆其上 —— 读作轴从齿间露出 */
+    spokeL.push('<line x1="' + f(outer[0]) + '" y1="' + f(outer[1]) +
+                '" x2="' + f(tip[0]) + '" y2="' + f(tip[1]) +
+                '" class="' + cls + '"/>');
+
+    /* ── 已完成 · 未读：绿光在充能点上呼吸 ──
+       位置与运行时的充能点同处一处（r 95，卦位前端那条轴上）：
+       同一个点，长了两种意思 —— 蓝的在攒，攒满就发；绿的不攒，就在那儿等你。
+
+       只有一点：它自己呼吸 —— 明暗起伏，顺带胀一点点。
+        （从前外面还套着两圈：一道描边、一道晕，都去掉了 ——
+        外圈固定不动地亮着，看着像给点套了个环，不如让点自己呼吸。）
+       相位按方位错开，八位不同步 —— 八团绿光同时亮就是信号灯，不是呼吸。 */
+    if (st === "unread"){
+      var UX = f(R_YAO[0] - 8);
+      var dk = dotSizeNow();
+      var uoff = (Math.round((a + 450) / 45) % 8) * 0.42 - 0.9;
+      var uds = ' data-off="' + f(uoff) + '"';
+      s.push('<g transform="translate(' + CX + ',' + CY + ')">' +
+             '<g transform="rotate(' + a + ')">' +
+               '<circle class="ur ur-core" cx="' + UX + '" cy="0" r="' + f(3 * dk) + '"' +
+                 'fill="var(--urpulse)"' + uds + '/>' +
+             '</g></g>');
+    }
+
+    if (st === "live"){
+      /* 底流：通道常在。两处错开，免得八根齐步走 */
+      var db = (li % 2) ? -3.6 : 0;
+      li++;
+      s.push('<line x1="' + f(from[0]) + '" y1="' + f(from[1]) +
+             '" x2="' + f(tip[0]) + '" y2="' + f(tip[1]) +
+             '" class="spoke-flow-b" style="animation-delay:' + db + 's"/>');
+
+      var FAN = fanPath(R_YAO[0] + 1, R_YAO[2] - 1, 10.5);
+      var CK  = '0;.5;.88;.96;.99;1';
+
+      /* 扇面：只用来填爻之间的缝，故压在爻之下。
+         它不承担「整块在充能」这件事 —— 那是三根爻自己变深做的。 */
+      s.push('<g transform="translate(' + CX + ',' + CY + ')">' +
+        '<g transform="rotate(' + a + ')">' +
+          '<path d="' + FAN + '" fill="var(--live)" opacity="0">' +
+            '<animate attributeName="opacity" values=".01;.04;.07;.11;0;0" ' +
+            'keyTimes="' + CK + '" dur="6s" begin="' + CHB2 + '" repeatCount="indefinite"/></path>' +
+        '</g></g>');
+
+      /* ── 汇：卦心那一点 ──
+         它必须压在三爻之上：爻是实心的，画在下面就被吃掉大半，
+         只剩朝盘心那一侧的缝里露出一点，于是看着像在卦位「前面」。
+         一圈细环由 r 30 缓缓收到 3 —— 这是「气往中心去」的那道动线；
+         环是细线，压在爻上也不遮卦象。 */
+      var hv = '';
+
+      /* ── 充能：五颗粒子，一粒一粒从卦位背后穿到前面来 ──
+         上一版做错了地方：粒子太细、又被描边冲淡，读成一道细线束。
+         这一版只做一件事 —— 让它是「一颗圆点」。
+
+         出发在卦位外沿之外（142），终点是卦位前端那颗充能点（95）：
+         于是它从卦位的「背后」一路穿到「前面」，中间穿过三根爻。
+         沿途被爻盖住的那一瞬不必躲 —— 穿过去再露出来，正好交代了前后。
+
+         五颗，间隔一点二秒，一粒接一粒。
+         要紧的是「间隔绕一圈闭合」：末颗 .85 到下一轮首颗 .05（即 1.05）也是 .20，
+         流里没有缝。上一版末颗 .84、下轮首颗 .20，中间隔了 .36 —— 是别处的两倍，
+         而发射正好落在这段空档里（约 .94），于是读作「粒子停了一下才发射」。
+         每颗落进充能点，就在那儿弹一圈涟漪 —— 那是「这一颗收到了」的回执；
+         攒够五颗，气团最满，才有资格往外发。 */
+      var RC = f(R_YAO[0] - 8);        /* 充能点：95，紧贴内爻外沿 */
+      var RP = f(R_SPOKE_OUT + 1);     /* 出发：142，卦位外沿之外 */
+      var AT = [.05, .25, .45, .65, .85];   /* 五颗抵达，间隔 .20，绕一圈刚好闭合 */
+      var FT = .36;                          /* 每颗飞二点一六秒：是间隔的 1.8 倍，故路上常有两颗 */
+
+      /* 气：随每一颗落下长一档。它是「攒到第几颗」的凭据 */
+      hv += '<circle cx="' + RC + '" cy="0" r="2" fill="var(--brand)" opacity="0">' +
+            '<animate attributeName="r" values="2;2.6;3.2;3.8;4.4;5;3;2" ' +
+            'keyTimes="0;.05;.25;.45;.65;.85;.952;1" dur="6s" begin="' + CHB2 + '" ' +
+            'repeatCount="indefinite"/>' +
+            '<animate attributeName="opacity" values="0;.10;.16;.22;.28;.34;.42;.42;0;0" ' +
+            'keyTimes="0;.05;.25;.45;.65;.85;.90;.94;.955;1" dur="6s" begin="' + CHB2 + '" ' +
+            'repeatCount="indefinite"/></circle>';
+
+      /* 核：攒满五颗才实起来，末了连跳两下 —— 这是交给秒轨的那一点 */
+      hv += '<circle cx="' + RC + '" cy="0" r="2.4" fill="var(--brand)" opacity="0">' +
+            '<animate attributeName="opacity" ' +
+            'values="0;0;0;0;0;.30;.62;.9;.62;1;.7;1;0;0" ' +
+            'keyTimes="0;.05;.25;.45;.65;.85;.88;.915;.928;.938;.948;.958;.970;1" ' +
+            'dur="6s" begin="' + CHB2 + '" repeatCount="indefinite"/>' +
+            '<animate attributeName="r" values="1.7;1.8;1.9;2;2.2;2.6;3.2;4.4;1.9;1.9" ' +
+            'keyTimes="0;.05;.25;.45;.65;.85;.92;.958;.972;1" dur="6s" begin="' + CHB2 + '" ' +
+            'repeatCount="indefinite"/></circle>';
+
+      /* ── 五颗粒子 ──
+         起初一颗粒子飞一点零二秒、间隔零点九六秒，等于「一颗进、下一颗才出」，
+         画面上永远只有一个点。现在每颗飞一点九八秒，比间隔长一倍，
+         于是任何一刻都有两颗在路上 —— 这才读得出「一直在充」，而不是「来一颗算一颗」。
+
+         行程慢下来还有个好处：穿过三根爻的那一段看得清了，
+         「从背后钻进去、从前面出来」这层关系才成立。
+
+         描边去掉了。白边本是为了让它在爻上浮出来，代价是圆点外多了一圈硬边，
+         看着像个珠子。但白边一去，同色的点在深蓝的爻上就彻底隐形了 ——
+         七个单位的行程里有一多半走在爻上，等于大半时间「没有点」。
+         所以改用浅一档的蓝：在爻上是亮的一点，在纸面上是淡的一点，两处都分得开，
+         又没有那圈硬边。 */
+      var PART_LEN = 4, PART_W = 2.2;   /* 短线：长 4、粗 2.2，圆头 */
+      for (var pi = 0; pi < 5; pi++){
+        var t1 = AT[pi], t0 = t1 - FT;
+        /* begin 往前推到这颗的出发时刻：第一颗的出发落在周期起点之前，
+           用负偏移让它在上一轮就已经上路 —— keyTimes 只能在零到一之间。
+
+           注意 CHB2 是 nb() 出来的字符串，末尾带 s。拿它直接做加法，会拼成
+           「-2.52s-0.78」这种非法 begin，整条动画静默失效 —— 点一个都不会出现。
+           所以这里重算一遍数值相位，与 CHB2 同相，但不带单位。 */
+        var ch2 = ((BK + SA * 6) % 6 + 6) % 6 - 6;
+        var bp = f(ch2 + t0 * 6) + 's';
+        var kA = f(FT * .40), kB = f(FT * .72);
+        /* 形状是一根沿轴的短线：细、圆头、颜色取运行蓝（不是浅一档的点）。
+           它在径向上有长度，穿爻那一段才读得出「一段光在往里走」。 */
+        var p1 = [RP, RP, RP + (RC - RP) * .45, RP + (RC - RP) * .80, RC, RC];
+        var p2 = p1.map(function(v){ return v + PART_LEN; });
+        hv += '<line x1="' + f(p1[0]) + '" y1="0" x2="' + f(p2[0]) + '" y2="0" ' +
+              'stroke="var(--live3)" stroke-width="' + PART_W + '" stroke-linecap="round" opacity="0">' +
+              '<animate attributeName="x1" values="' + p1.map(f).join(';') + '" ' +
+                'keyTimes="0;0.001;' + kA + ';' + kB + ';' + f(FT) + ';1" ' +
+                'dur="6s" begin="' + bp + '" repeatCount="indefinite"/>' +
+              '<animate attributeName="x2" values="' + p2.map(f).join(';') + '" ' +
+                'keyTimes="0;0.001;' + kA + ';' + kB + ';' + f(FT) + ';1" ' +
+                'dur="6s" begin="' + bp + '" repeatCount="indefinite"/>' +
+              '<animate attributeName="opacity" values="0;0;1;1;1;0;0" ' +
+                'keyTimes="0;0.001;.02;' + f(FT * .86) + ';' + f(FT - .008) + ';' +
+                f(FT) + ';1" dur="6s" begin="' + bp + '" ' +
+                'repeatCount="indefinite"/></line>';
+      }
+
+      /* ── 五圈涟漪：每颗落进充能点时弹一下 ──
+         这是「收到了」的回执。没有它，粒子只是消失；
+         有了它，才有那一下「叮」—— 你上次指出的，就是这一下没了。 */
+      for (var ri = 0; ri < 5; ri++){
+        var t = AT[ri];
+        var ka = f(t - .004), kb = f(t), kc = f(t + .055);
+        hv += '<circle cx="' + RC + '" cy="0" r="3" fill="none" ' +
+              'stroke="var(--live)" stroke-width="1.5" opacity="0">' +
+              '<animate attributeName="r" values="3;3.6;11.5;13" ' +
+              'keyTimes="0;' + kb + ';' + kc + ';1" dur="6s" begin="' + CHB2 + '" ' +
+              'repeatCount="indefinite"/>' +
+              '<animate attributeName="opacity" values="0;0;.72;.34;0;0" ' +
+              'keyTimes="0;' + ka + ';' + kb + ';' + f(t + .022) + ';' + kc + ';1" ' +
+              'dur="6s" begin="' + CHB2 + '" repeatCount="indefinite"/></circle>';
+      }
+      /* 位置全由 SMIL 给：cx 管「在哪一圈上」，rotate 管「在圆心哪一侧」。
+         出发点是卦心（120），先破三道爻，再冲进秒轨。 */
+      function rideX(){
+        return '<animate attributeName="cx" values="96;96;86;74;64;60;60" ' +
+               'keyTimes="0;.17;.195;.21;.222;.23;1" dur="6s" begin="' + B2 + '" ' +
+               'repeatCount="indefinite"/>';
+      }
+
+      /* 外面这层 translate 不能省：animateTransform 会替换掉 transform 属性，
+         若把 translate 写在 .mt 自己身上，动画一开就被抹掉，点会飞到左上角去。 */
+      mtL.push('<g transform="translate(' + CX + ',' + CY + ')">' +
+        '<g transform="rotate(' + a + ')">' + hv + '</g>' +
+
+        '<g class="mt">' +
+        '<animateTransform attributeName="transform" type="rotate" ' +
+        'values="' + a + ';' + a + ';' + (a + DRIFT) + ';' + (a + DRIFT) + '" ' +
+        'keyTimes="0;' + SA + ';' + SB + ';1" dur="6s" begin="' + B2 + '" repeatCount="indefinite"/>' +
+
+        /* 尾晕：位置故意慢半拍（.02 约 0.12 秒），于是出膛时它落在点后头，
+           拖出一小截光。只有滞后才有「拖」—— 同步的两个圆只是同一个圆。 */
+        '<circle cy="0" r="4.6" fill="var(--live)" opacity="0">' +
+          '<animate attributeName="cx" values="96;96;86;74;64;60;60" ' +
+          'keyTimes="0;.19;.21;.225;.237;.245;1" dur="6s" begin="' + B2 + '" ' +
+          'repeatCount="indefinite"/>' +
+          '<animate attributeName="opacity" values="0;0;.36;0;0" ' +
+          'keyTimes="0;.18;.215;.262;1" dur="6s" begin="' + B2 + '" ' +
+          'repeatCount="indefinite"/></circle>' +
+
+        /* 尾巴：跟着走的一小段弧。有它，点才像在轨道上「走」而不是「浮」 */
+        '<path class="mt-tail" d="' + arcRel(R_SEC, -22, -2) + '">' +
+          '<animate attributeName="opacity" values="0;0;.32;.32;0;0" ' +
+          'keyTimes="0;.24;.29;.86;.90;1" dur="6s" begin="' + B2 + '" ' +
+          'repeatCount="indefinite"/></path>' +
+
+        /* 外晕：让它是一粒光，不是一颗石子。落轨那一瞬略亮，是「到位」的一下 */
+        '<circle cy="0" r="6.4" fill="var(--live)" opacity="0">' + rideX() +
+          '<animate attributeName="opacity" values="0;0;.21;.14;0;0" ' +
+          'keyTimes="0;.18;.24;.28;.885;.92;1" dur="6s" begin="' + B2 + '" ' +
+          'repeatCount="indefinite"/></circle>' +
+
+        /* 被收走那一瞬：一圈极淡的散开。是「收」，所以只有一圈、极短 */
+        '<circle cy="0" r="2.2" fill="none" stroke="var(--live)" stroke-width=".9" opacity="0">' +
+          rideX() +
+          '<animate attributeName="r" values="2;2;9;11.5;13.5" keyTimes="0;.896;.900;.906;.920" ' +
+          'dur="6s" begin="' + B2 + '" repeatCount="indefinite"/>' +
+          '<animate attributeName="opacity" values="0;0;.85;.55;0;0" keyTimes="0;.896;.900;.906;.920;1" ' +
+          'dur="6s" begin="' + B2 + '" repeatCount="indefinite"/></circle>' +
+
+        /* 本体：一粒实的。落轨后一路收到被吸走 —— 是收小的，不是熄掉的 */
+        '<circle cy="0" r="3" fill="var(--live)" opacity="0">' + rideX() +
+          '<animate attributeName="r" values="4.6;3;3;1.2;1.2" ' +
+          'keyTimes="0;.23;.884;.898;1" ' +
+          'dur="6s" begin="' + B2 + '" repeatCount="indefinite"/>' +
+          '<animate attributeName="opacity" values="0;.95;.95;0;0" ' +
+          'keyTimes="0;.17;.884;.898;1" dur="6s" begin="' + B2 + '" ' +
+          'repeatCount="indefinite"/></circle>' +
+        '</g></g>');
+
+      /* ── 蓄的主体：这三根爻本身 ──
+         爻只做一件事：整块转深，走到九成即满 —— 之后亮的是涡与中心。
+         同时亮的东西太多就没有焦点，这一版把「亮」让给了旋进来的光。 */
+      var yb = YAO[seat.g];
+      var ca = Math.cos(a * D2R), sa = Math.sin(a * D2R);
+      var tX = -sa, tY = ca;
+      var gb = '<g class="chg-bar">';
+      gb += '<animate attributeName="opacity" ' +
+            'values="0;.1;.26;.44;.6;.72;.8;.86;0;0" ' +
+            'keyTimes="0;.1;.24;.38;.52;.66;.8;.93;.958;1" dur="6s" ' +
+            'begin="' + CHB2 + '" repeatCount="indefinite"/>';
+      gb += '<g stroke="var(--brand)" stroke-linecap="butt" stroke-width="7.4">' +
+            '<animate attributeName="stroke-width" ' +
+            'values="7.4;7.4;7.6;7.8;8;8.2;8.4;7.4" ' +
+            'keyTimes="0;.2;.4;.56;.7;.82;.93;1" dur="6s" ' +
+            'begin="' + CHB2 + '" repeatCount="indefinite"/>';
+      for (var qy = 0; qy < 3; qy++){
+        var rr = R_YAO[qy];
+        var gx = CX + rr * ca, gy = CY + rr * sa;
+        var sg = yb[qy] ? [[-YAO_HALF, YAO_HALF]]
+                        : [[-YAO_HALF, -YAO_GAP], [YAO_GAP, YAO_HALF]];
+        for (var sj = 0; sj < sg.length; sj++){
+          gb += '<path d="M' + f(gx + tX * sg[sj][0]) + ' ' + f(gy + tY * sg[sj][0]) +
+                'L' + f(gx + tX * sg[sj][1]) + ' ' + f(gy + tY * sg[sj][1]) + '"/>';
+        }
+      }
+      gb += '</g></g>';
+      chgBars.push(gb);
+    }
+  });
+  s.push('<g mask="url(#mSpoke)">' + spokeL.join("") + '</g>');
+
+  /* 八卦：切向直棒 */
+  SEATS.forEach(function(seat){
+    var a = seat.a, st = SEAT_ST[seat.g] || "void";
+    var bits = YAO[seat.g];
+    var cxm = Math.cos(a * D2R), sym = Math.sin(a * D2R);
+    var tx = -sym, ty = cxm;            /* 切向单位向量 */
+
+    var d = "";
+    bits.forEach(function(isYang, k){
+      var r = R_YAO[k];
+      var cx = CX + r * cxm, cy = CY + r * sym;
+
+      function bar(h1, h2){
+        return '<line x1="' + f(cx + tx * h1) + '" y1="' + f(cy + ty * h1) +
+               '" x2="' + f(cx + tx * h2) + '" y2="' + f(cy + ty * h2) + '"/>';
+      }
+
+      if (isYang){
+        d += bar(-YAO_HALF, YAO_HALF);
+      } else {
+        d += bar(-YAO_HALF, -YAO_GAP);
+        d += bar(YAO_GAP, YAO_HALF);
+      }
+    });
+
+    var ids = [];
+    SESS.forEach(function(x){
+      if (x.seat === seat.g) ids.push(String(x.id));
+    });
+    var gp = P(R_YAO[1], seat.a);
+    var hitG = '<circle class="gua-hit" cx="' + f(gp[0]) + '" cy="' + f(gp[1]) + '" r="30" fill="transparent"/>';
+    var guaOrigin = (ORIGIN && ORIGIN.kind === "session" && ids.indexOf(String(ORIGIN.id)) >= 0) ? " is-origin" : "";
+    /* 来处标记：把这三爻原样再画一层，垫在底下、描得粗一点，露出来的就是一圈橙边 */
+    var guaOriginBars = guaOrigin ? '<g class="origin-bars">' + d + '</g>' : '';
+    s.push('<g class="gua ' + st + guaOrigin + '"' +
+           ' data-trigram="' + seat.g + '" data-ids="' + ids.map(esc).join(",") + '"' +
+           (ids.length === 0 ? ' data-empty="1"' : '') + '>' + hitG + guaOriginBars + d + '</g>');
+  });
+
+  /* 蓄的高亮爻压在八卦之后：先有爻，才谈得上「把爻加深」 */
+  if (chgBars.length) s.push(chgBars.join(""));
+  /* 汇点与那粒光在最上层：汇点是卦心的一点，必须盖在爻上才看得见 */
+  if (mtL.length) s.push(mtL.join(""));
+
+  /* 卦名：留在盘内、紧贴爻外，八位同级同距，斜位与正位一视同仁 */
+  SEATS.forEach(function(seat){
+    var pn = P(R_NAME, seat.a);
+    s.push('<text x="' + f(pn[0]) + '" y="' + f(pn[1]) +
+           '" class="gua-name ' + (SEAT_ST[seat.g] || "void") + '" text-anchor="middle" ' +
+           'dominant-baseline="central">' + seat.g + '</text>');
+  });
+
+  /* 盘外四方：上为盘名，左右为两态，下为占位。
+     会话名改由悬停浮层给，此处不再抢位置。 */
+  var LB = (DATA.labels && typeof DATA.labels === "object") ? DATA.labels : {};
+  function lbText(v, fallback){ return (typeof v === "string" && v !== "") ? v : fallback; }
+  function lbTexts(x, y, main, meta, metaCls, metaUp){
+    var out = '<text x="' + f(x) + '" y="' + f(y) + '" class="ws-t" text-anchor="middle" dominant-baseline="central">' + esc(main) + '</text>';
+    if (meta !== ""){
+      var my = metaUp ? (y - 21) : (y + 21);
+      out += '<text x="' + f(x) + '" y="' + f(my) + '" class="ws-m' + (metaCls || '') + '" text-anchor="middle" dominant-baseline="central">' + esc(meta) + '</text>';
+    }
+    return out;
+  }
+  s.push(lbTexts(CX, 76, lbText(LB.top, "八卦盘"), "", "", true));
+  s.push(lbTexts(138, 374, lbText(LB.left, "待确认"), String(COUNT.wait + COUNT.unread), " is-wait", false));
+  s.push(lbTexts(822, 374, lbText(LB.right, "正在运行"), String(COUNT.live), "", false));
+  s.push(lbTexts(CX, 684, lbText(LB.bottom, "待命"), String(COUNT.idle), "", false));
+  /* ── 四象之名 ──
+     苍龙在左、朱雀在上、白虎在右、玄武在下，与盘内星野同方。
+     二十八宿本即四象之形，此处只标其名，不另造形 ——
+     一形一名，各安其位，才不至于图中叠图。 */
+  /* 四象名居 R=60（秒轨）与 R=82（辐条起点圆）之间那一层的中线：
+     (60 + 82) / 2 = 71；中文字墨略高于字身中心，
+     实测墨迹中心比几何中心偏内约一个单位，故取 72。
+     名字该在这一层的正中，不在偏内，也不在偏外。
+     上一版取 77，是以 R=94 的爻内界为外缘；那道圆极淡，
+     实看不成界，82 才成界，于是名字被 82 那道圆从身上穿过。 */
+  var SI_NAMES = [
+    { a: 180, t: "青龙", v: 1, c: "var(--s-qing)", key: "qing" },
+    { a: -90, t: "朱雀", v: 0, c: "var(--s-zhu)",  key: "zhu"  },
+    { a:   0, t: "白虎", v: 1, c: "var(--s-su)",   key: "su"   },
+    { a:  90, t: "玄武", v: 0, c: "var(--s-xuan)", key: "xuan" }
+  ];
+  SI_NAMES.forEach(function(S){
+    var p = P(R_SI, S.a);
+    /* 字随其方：左右两象竖排，上下两象横排 ——
+       这是对联的写法，不是排版的偶然。
+       横排径向只占一字之高，竖排占两字，两者同以 R_SI 为心，
+       故各自到两圆的距离都相等。
+       汉字的墨并不居中于字身，多偏上：横排时上象墨迹因此外浮、
+       下象内坠。统一下移 0.8 抵掉这个偏心，四向才真的一样。 */
+    var dy = -0.8;
+    var g = '<g class="si-name" data-workspace="' + S.key + '" style="color:' + S.c + '">' +
+            '<circle class="si-hit" cx="' + f(p[0]) + '" cy="' + f(p[1]) + '" r="24" fill="transparent"/>';
+    /* 字后不垫任何东西：轴在蒙版里已被挖断，此处只管把字放正 */
+    if (S.v){
+      g += '<text x="' + f(p[0]) + '" y="' + f(p[1] - 6.2 + dy) + '" text-anchor="middle" ' +
+           'dominant-baseline="central">' + S.t[0] + '</text>';
+      g += '<text x="' + f(p[0]) + '" y="' + f(p[1] + 6.2 + dy) + '" text-anchor="middle" ' +
+           'dominant-baseline="central">' + S.t[1] + '</text>';
+    } else {
+      g += '<text x="' + f(p[0] - 6) + '" y="' + f(p[1] + dy) + '" text-anchor="middle" ' +
+           'dominant-baseline="central">' + S.t[0] + '</text>';
+      g += '<text x="' + f(p[0] + 6.2) + '" y="' + f(p[1] + dy) + '" text-anchor="middle" ' +
+           'dominant-baseline="central">' + S.t[1] + '</text>';
+    }
+    s.push(g + '</g>');
+  });
+
+  /* ── 中心：太极 + 秒轨 + 秒弧 ── */
+  s.push('<g transform="translate(' + CX + ',' + CY + ')">');
+
+  /* 秒轨：一道极淡的圆，是四象名这一层的内界。
+     原被撤去，名字便失了地界、浮在半空；今还其位。 */
+  s.push('<circle r="' + R_SEC +
+         '" fill="none" stroke="currentColor" stroke-width=".6" opacity=".2"/>');
+
+  /* ── 秒针：六秒一周 ──
+     一根彗形的笔锋，伏在秒轨上顺时针走。锋在 −78.4°，尾拖到 −134°；
+     锋头另立一粒珠，是针的「尖」。针是这盘唯一的主时钟 ——
+     辐条上的流光、汇处的涟漪、余光，都按它的六秒对齐（见辐条段里 T 的算法）。 */
+  var A_TAIL = -134.0, A_TIP = -78.4, A_BEAD = -74.6;
+
+  /* 沿弧生成彗形：尾收成一点，向锋渐丰，最后百分之十收成圆头。
+     不做柳叶（两头尖）——两头尖读作一道弧；一头圆一头散，才读作「在走」。 */
+  function needleShape(a0, a1, wMax, bias){
+    var N = 48, up = [], dn = [], i, t, a, k, w, c, s, u;
+    for (i = 0; i <= N; i++){
+      t = i / N;
+      a = a0 + (a1 - a0) * t;
+      k = Math.pow(t, 0.62);
+      if (t > 0.9){ u = (t - 0.9) / 0.1; k *= Math.sqrt(Math.max(0, 1 - u * u)); }
+      w = (wMax / 2) * Math.max(0.012, k);
+      c = Math.cos(a * D2R); s = Math.sin(a * D2R);
+      up.push(f((R_SEC + w * bias) * c) + ' ' + f((R_SEC + w * bias) * s));
+      dn.push(f((R_SEC - w * (1 - bias)) * c) + ' ' + f((R_SEC - w * (1 - bias)) * s));
+    }
+    dn.reverse();
+    return 'M' + up.join('L') + 'L' + dn.join('L') + 'Z';
+  }
+
+  var pT = [f(R_SEC * Math.cos(A_TAIL * D2R)), f(R_SEC * Math.sin(A_TAIL * D2R))];
+  var pH = [f(R_SEC * Math.cos(A_TIP  * D2R)), f(R_SEC * Math.sin(A_TIP  * D2R))];
+  var pB = [f(R_SEC * Math.cos(A_BEAD * D2R)), f(R_SEC * Math.sin(A_BEAD * D2R))];
+
+  var ndl = '<g class="needle">' +
+            '<animateTransform attributeName="transform" type="rotate" ' +
+            'from="0" to="360" dur="6s" repeatCount="indefinite"/>' +
+            '<defs><linearGradient id="ndlGrad" gradientUnits="userSpaceOnUse" ' +
+            'x1="' + pT[0] + '" y1="' + pT[1] + '" x2="' + pH[0] + '" y2="' + pH[1] + '">' +
+            '<stop class="st0" offset="0"/>' +
+            '<stop class="st1" offset=".26"/>' +
+            '<stop class="st2" offset=".58"/>' +
+            '<stop class="st3" offset="1"/>' +
+            '</linearGradient></defs>' +
+            /* 余温：同一形状放大三倍，极淡 —— 针过处，纸上有痕 */
+            '<path d="' + needleShape(A_TAIL, A_TIP, 9.6, 0.72) +
+            '" fill="var(--brand)" opacity=".05"/>' +
+            '<path d="' + needleShape(A_TAIL, A_TIP, 4.3, 0.72) +
+            '" fill="url(#ndlGrad)"/>' +
+            /* 锋尖：一粒实心珠，外套一圈细环，再外一圈虚晕 */
+            '<circle cx="' + pB[0] + '" cy="' + pB[1] + '" r="8.8" fill="var(--brand)" opacity=".05"/>' +
+            '<circle cx="' + pB[0] + '" cy="' + pB[1] + '" r="4.6" fill="none" stroke="var(--brand)" stroke-width=".95" opacity=".4"/>' +
+            '<circle cx="' + pB[0] + '" cy="' + pB[1] + '" r="2.8" fill="var(--brand)"/>' +
+            '</g>';
+  s.push(ndl);
+
+  /* 太极本体
+     白鱼就是纸白，不掺灰：两仪不靠色阶区分，靠外廓与 S 线立住。
+     所以那一圈墨线必须实、必须闭，它是白鱼唯一的骨。 */
+  var RT = R_TAIJI, RH = RT / 2, RD = RT / 6;
+
+  var taijiOrigin = (ORIGIN && ORIGIN.kind === "panel" && String(ORIGIN.id) === "dispatcher") ? " is-origin" : "";
+  s.push('<g class="taiji' + taijiOrigin + '" data-taiji="1">');
+  /* 调度台的来处就标在这一圈上（它没有宿位） */
+  s.push('<circle class="taiji-origin" r="' + (RT + 5) + '" fill="none" stroke="var(--brand)" stroke-width="1.4" opacity="0"/>');
+  s.push('<animateTransform attributeName="transform" type="rotate" ' +
+         'from="0 0 0" to="-360 0 0" dur="96s" repeatCount="indefinite"/>');
+
+  s.push('<circle r="' + RT + '" fill="var(--bg)"/>');
+  s.push('<path d="M0,-' + RT +
+         ' A' + RT + ',' + RT + ' 0 0,1 0,' + RT +
+         ' A' + RH + ',' + RH + ' 0 0,0 0,0' +
+         ' A' + RH + ',' + RH + ' 0 0,1 0,-' + RT + ' Z" fill="var(--ink)"/>');
+
+  /* 鱼眼必须反色落位：墨鱼之头沉在下，故下方点取墨；
+     白鱼之头浮在上，故上方点取纸白。同色即隐，这是太极的机关所在。 */
+  s.push('<circle cy="' + RH + '" r="' + (RD * .92) + '" fill="var(--ink)"/>');
+  s.push('<circle cy="-' + RH + '" r="' + (RD * .92) + '" fill="var(--bg)"/>');
+
+  /* 外廓：白鱼与纸同白，全凭这一圈墨线立住 */
+  s.push('<circle r="' + RT + '" fill="none" stroke="var(--ink)" ' +
+         'stroke-width="1.5" stroke-opacity=".92"/>');
+
+  s.push('</g>');
+
+  s.push('</g>');
+
+  /* 派活回执：自中心荡开三圈 */
+  if (DATA.ripple){
+    s.push('<g transform="translate(' + CX + ',' + CY + ')">');
+    for (var rp = 0; rp < 3; rp++){
+      s.push('<circle class="ripple-c" r="6" fill="none" stroke="var(--live)" stroke-width="1.3" ' +
+             'style="animation-delay:' + (rp * 0.14) + 's"/>');
+    }
+    s.push('</g>');
+  }
+
+  /* 重绘前记下动画时间，画完再拨回去 —— 否则每次刷新数据，三层差速都从零开始转 */
+  var prevSmil = 0;
+  try { prevSmil = diskEl.getCurrentTime ? diskEl.getCurrentTime() : 0; } catch (err) { prevSmil = 0; }
+  var htmlNow = s.join("");
+  var sameAsLast = (htmlNow === LAST_HTML);
+  LAST_HTML = htmlNow;
+  if (!sameAsLast) q("disk").innerHTML = htmlNow;
+  try { applyMotion(); } catch (error) { console.error("workbench: motion", error); }
+  try { applyColors(); } catch (error) { console.error("workbench: colors", error); }
+  try { if (!sameAsLast) applyBreath(); } catch (error) { console.error("workbench: breath", error); }
+
+  /* 两件事分开看：
+     is-live 管「有东西值得看」—— 在跑、等确认、跑完没看，都算，呼吸照旧；
+     is-turn 管「机关要不要转」—— 只有真在跑（或等你确认）才转，绿点亮起就停。 */
+  var anyLive = (COUNT.live + COUNT.wait + COUNT.unread) > 0;
+  var liveNow = anyLive && !userPaused;
+  var turnNow = (COUNT.live + COUNT.wait) > 0 && !userPaused;
+  wbEl.classList.toggle("is-live", liveNow);
+  wbEl.classList.toggle("is-turn", turnNow);
+  if (turnNow || DATA.ripple) diskEl.unpauseAnimations(); else diskEl.pauseAnimations();
+
+  try {
+    /* 画面与上次一样：不动 DOM，动画原地接着走，相位也不必再拨 */
+    if (sameAsLast) return;
+    if (diskEl.setCurrentTime && prevSmil > 0) diskEl.setCurrentTime(prevSmil);
+    /* 新挂的一张盘：SMIL 的钟从 0 起，得把它接回上次离开的位置 */
+    else if (diskEl.setCurrentTime && SMIL_T > 0) diskEl.setCurrentTime(SMIL_T);
+    try { if (diskEl.getCurrentTime) SMIL_T = diskEl.getCurrentTime() || 0; } catch (error) {}
+    if (diskEl.getAnimations) {
+      var clock = nowClock();
+      /* 「在转」只看真在跑（或等你确认）的会话。跑完亮着绿点不算 ——
+         那时候盘该停在原地，而不是继续空转。 */
+      var running = (COUNT.live + COUNT.wait) > 0;
+      var phase;
+      if (running) {
+        if (PHASE.since === null) PHASE.since = clock;
+        phase = settlePhase(clock);
+      } else {
+        if (PHASE.since !== null) { settlePhase(clock); PHASE.since = null; }
+        phase = PHASE.acc;
+      }
+      savePhase(phase);
+      /* 相位用「负延时」写进元素自身：元素一建出来就已经转到该转的位置。
+         不依赖浏览器里那些旧动画对象的状态，重建多少次都停在同一角度，
+         空转久了也不会自己滑回去。 */
+      var rings = diskEl.querySelectorAll(".ring-out, .ring28, .ring64, .ring64 text");
+      var off = Math.round(phase) + "ms";
+      for (var ri = 0; ri < rings.length; ri++) {
+        if (rings[ri].style) rings[ri].style.setProperty("animation-delay", "-" + off);
+      }
+    }
+  } catch (err) { /* 力有不逮就算了，别把盘弄停 */ }
+
+  }
+
+  /* ── 对外接口 ──
+     宿主只需喂数据，不必懂卦。
+     一条会话给 id 与 status，落在哪一卦由本盘自行安排：
+     同一 id 每次落同一席（哈希定席），席位占了就顺延，不会两条会话挤一卦。
+     若宿主想自己指定，也可直接给 up（上卦）与 low（下卦）。 */
+  var CARDINAL = { "离":1, "兑":1, "震":1, "坎":1 };   /* 唯四正挂得下盘外注记 */
+  var FLAT = [];
+  Object.keys(G64).forEach(function(u){
+    Object.keys(G64[u]).forEach(function(l){ FLAT.push([u, l]); });
+  });
+
+  function hashStr(t){
+    var h = 0;
+    for (var i = 0; i < t.length; i++){ h = (h * 31 + t.charCodeAt(i)) | 0; }
+    return Math.abs(h);
+  }
+
+  function normSt(v){
+    v = String(v || "").toLowerCase();
+    if (v === "live" || v === "running" || v === "run" || v === "active") return "live";
+    if (v === "wait" || v === "waiting" || v === "confirm" ||
+        v === "ask" || v === "blocked" || v === "pending") return "wait";
+    /* done 不能并进 idle：「跑完了、有结果」与「一直没动」是两件事，
+       前者可能还在等你看，后者不必叫你。 */
+    if (v === "done" || v === "finished" || v === "complete" ||
+        v === "completed" || v === "success" || v === "succeeded") return "done";
+    return "idle";                       /* paused / 其余一律作静 */
+  }
+
+  /* 一宿一器：宿主给了就用宿主的，没给就用内建的示例名录 */
+  function toolOf(i){
+    if (DATA.tools){
+      var t = DATA.tools[i];
+      if (t && t.name) return (t.kind ? t.kind + " · " : "") + t.name;
+      return '';
+    }
+    return XKIND[i % 3] + " · " + XTOOL[i];
+  }
+
+  /* 定席之序：四正先、四隅后 —— 运行的会话若能分居八向，
+     盘上的流光才不会挤在一侧。 */
+  var UPORDER = ["离", "兑", "震", "坎", "艮", "巽", "乾", "坤"];
+  /* 八位呼吸的相：各错开一点，免得整圈一起明灭 */
+  var GUA_PHASE = { 乾: 0, 兑: .3, 离: .6, 震: .9, 巽: 1.2, 坎: 1.5, 艮: 1.8, 坤: 2.1 };
+  /* 四象各领两位：会话先落在本象那十六席；满了再往后借，不把会话挤下盘 */
+  var QX = { qing: ["震", "巽"], zhu: ["离", "坤"], su: ["兑", "乾"], xuan: ["坎", "艮"] };
+  var rr = 0;
+  /* ── 卦位的记性 ──
+     一条会话坐定了哪一卦，就记住它，以后还坐那一卦。
+     不记的话，每次刷新都按「谁在急、谁先挑」重排，正在跑的那条
+     就总往本象第一个位置（震）上跳，跑完又让回去 —— 看着像在挪窝。
+     只存当前还坐着的会话；谁被顶掉了，它的记录一并删掉，故不累积。 */
+  /* ── 入口的落点 ──
+     任务面板这类入口默认按序摆在宿位上，用户挪过的按存下的位置。
+     键是入口 id，值是宿位号。 */
+  var ENTRY_KEY = "dsh-wb-entries-v1";
+  var ENTRY_MAP = null;
+  function entryMap(){
+    if (ENTRY_MAP) return ENTRY_MAP;
+    ENTRY_MAP = {};
+    try {
+      if (typeof window === "undefined" || !window.localStorage) return ENTRY_MAP;
+      var raw = window.localStorage.getItem(ENTRY_KEY);
+      if (!raw) return ENTRY_MAP;
+      var o = JSON.parse(raw);
+      if (o && typeof o === "object") ENTRY_MAP = o;
+    } catch (e) { ENTRY_MAP = {}; }
+    return ENTRY_MAP;
+  }
+  function saveEntryMap(){
+    try {
+      if (typeof window === "undefined" || !window.localStorage) return;
+      window.localStorage.setItem(ENTRY_KEY, JSON.stringify(entryMap()));
+    } catch (e) {}
+  }
+  /* 调度台也算盘上的一员。
+     它本是一块面板，可在盘上它也该有位置 —— 名录里给它留一格（opt:1），
+     没安置之前不上盘，安置了就跟别的入口一样画、一样点。 */
+  function ensureDispatchTool(){
+    var list = DATA.tools;
+    if (!list || typeof list.push !== 'function') return;
+    for (var i = 0; i < list.length; i++){
+      var t = list[i];
+      if (t && t.id != null && String(t.id) === "dispatcher"){ t.opt = 1; return; }
+    }
+    list.push({ id: "dispatcher", kind: "会话", name: "调度台", opt: 1 });
+  }
+
+  function toolSlots(){
+    var out = new Array(28);
+    var tools = (DATA.tools && DATA.tools.length) ? DATA.tools : null;
+    if (!tools) return out;
+    var map = entryMap(), taken = {}, spare = [];
+    tools.forEach(function(tool, i){
+      /* 名录是 28 格的稀疏数组，空格子必须先跳过：
+         否则空格子会先把自己那格记成「已占」，真入口反而落不到指定位置。 */
+      if (!tool || typeof tool !== 'object') return;
+      var id = (tool.id != null) ? String(tool.id) : "";
+      /* -2：明说这一宿不要入口，别再塞回默认位 */
+      if (id !== "" && map[id] === -2) return;
+      var want = (id !== "" && typeof map[id] === "number") ? map[id] : -1;
+      /* 未安置的可选入口（如今只有调度台）不占盘，只出现在设置盘的清单里 */
+      if (want < 0 && tool.opt === 1) return;
+      var slot = (want >= 0 && want < 28 && !taken[want]) ? want : -1;
+      if (slot < 0 && i < 28 && !taken[i]) slot = i;
+      if (slot < 0) { spare.push(tool); return; }
+      taken[slot] = true;
+      out[slot] = tool;
+    });
+    spare.forEach(function(tool){
+      for (var k = 0; k < 28; k++){
+        if (!taken[k]) { taken[k] = true; out[k] = tool; return; }
+      }
+    });
+    return out;
+  }
+
+  /* 重卦席的记忆：一条会话上过盘之后，这一席就归它。
+     从前运行中的会话走的是轮转落席，一跑起来就换个位置 —— 那是错的。 */
+  var CELL_MEM = null;
+  function cellMem(){
+    if (CELL_MEM) return CELL_MEM;
+    CELL_MEM = {};
+    try {
+      var raw = (typeof localStorage !== "undefined") ? localStorage.getItem("dsh-wb-cells-v1") : null;
+      if (raw){ var g = JSON.parse(raw); if (g && typeof g === "object") CELL_MEM = g; }
+    } catch (error) {}
+    return CELL_MEM;
+  }
+  function saveCellMem(m){
+    try { if (typeof localStorage !== "undefined") localStorage.setItem("dsh-wb-cells-v1", JSON.stringify(m)); } catch (error) {}
+  }
+
+  /* ── 记忆的写法：只增补，不覆盖 ──
+     会话列表有可能是「还没到」——面板刚挂上那一帧是空的。
+     若那时拿空表整体覆盖，整盘就忘了谁坐哪儿；下一帧所有会话按「谁急谁先挑」
+     重排，刚新建的那条最急，于是抢走它那一象的第一个卦位（震），
+     原来坐那儿的被挤到旁边。六十四席、经卦八位，都是这一个病。 */
+  function mergeMem(prev, seated, alive){
+    var next = {}, k;
+    for (k in seated) next[k] = seated[k];
+    for (k in prev){
+      if (Object.prototype.hasOwnProperty.call(next, k)) continue;
+      /* 这一轮没坐上、但会话还在：位置先留着，等空出来它自己回去 */
+      if (alive[k]) next[k] = prev[k];
+    }
+    return next;
+  }
+  function sameMem(a, b){
+    var ka = Object.keys(a), kb = Object.keys(b), i;
+    if (ka.length !== kb.length) return false;
+    for (i = 0; i < kb.length; i++){
+      if (a[kb[i]] !== b[kb[i]]) return false;
+    }
+    return true;
+  }
+
+  /* 被挤下经卦位的名单：id → 当时它的「最近一次跑完时间」。
+     时间不变就不许再回来；再跑一次（时间变了）才重新有资格。 */
+  var EVICTED = null;
+  function evictedMem(){
+    if (EVICTED) return EVICTED;
+    EVICTED = {};
+    try {
+      var raw = (typeof localStorage !== "undefined") ? localStorage.getItem("dsh-wb-evicted-v1") : null;
+      var o = raw ? JSON.parse(raw) : null;
+      if (o && typeof o === "object"){
+        for (var k in o) if (typeof o[k] === "number") EVICTED[k] = o[k];
+      }
+    } catch (e){ EVICTED = {}; }
+    return EVICTED;
+  }
+  function saveEvicted(next){
+    try {
+      if (typeof localStorage !== "undefined") localStorage.setItem("dsh-wb-evicted-v1", JSON.stringify(next));
+    } catch (e) {}
+  }
+
+  var SEAT_MEM = null;
+  function seatMem(){
+    if (SEAT_MEM) return SEAT_MEM;
+    SEAT_MEM = {};
+    try {
+      var raw = (typeof localStorage !== "undefined") ? localStorage.getItem("dsh-wb-seats-v1") : null;
+      var o = raw ? JSON.parse(raw) : null;
+      if (o && typeof o === "object"){
+        for (var k in o) if (typeof o[k] === "string" && o[k] !== "") SEAT_MEM[k] = o[k];
+      }
+    } catch (e){ SEAT_MEM = {}; }
+    return SEAT_MEM;
+  }
+  function saveSeatMem(next){
+    var mem = seatMem(), same = true, k;
+    var nk = Object.keys(next), mk = Object.keys(mem);
+    if (nk.length !== mk.length) same = false;
+    else for (var i = 0; i < nk.length; i++){ if (mem[nk[i]] !== next[nk[i]]){ same = false; break; } }
+    if (same) return;
+    for (k in mem) delete mem[k];
+    for (k in next) mem[k] = next[k];
+    try { if (typeof localStorage !== "undefined") localStorage.setItem("dsh-wb-seats-v1", JSON.stringify(mem)); } catch (e){}
+  }
+
+
+  function normalize(list){
+    var used = {}, pinUp = {}, out = [], pins = 0;
+    rr = 0;
+
+    /* ── 先把「名花有主」的格子圈起来 ──
+       记忆里记着某条会话坐某格，只要那条会话还在这一轮的名录里，这格就给它留着：
+       别人（尤其是刚新建、最急的那条）不许抢。若不圈，新会话按「本象第一个空位」
+       先挑走那一格，旧会话的 keepSeat 落空，只好去哈希落座 —— 看着就是挪窝。 */
+    var aliveCell = {}, heldCell = {}, ownCell = {};
+    (function(){
+      if (!list || list.length === 0) return;
+      var memo = cellMem(), li, cellId;
+      for (li = 0; li < list.length; li++){
+        var lid = list[li] && list[li].id != null ? String(list[li].id) : '';
+        if (lid !== '') aliveCell[lid] = 1;
+      }
+      for (cellId in memo){
+        if (aliveCell[cellId]) heldCell[memo[cellId]] = 1;
+      }
+    })();
+    function freeFor(cell, own){
+      if (used[cell]) return false;
+      if (!heldCell[cell]) return true;
+      return cell === (own || '');
+    }
+
+    /* 急者先定席：运行、候旨排在前面，静者填缝 */
+    var seq = list.map(function(x, i){ return { x: x, i: i }; });
+    seq.sort(function(a, b){
+      var rank = function(v){
+        var st = normSt(v.x.s || v.x.status);
+        if (st === "live") return 0;
+        if (st === "wait") return 1;
+        if (st === "done") return v.x.unread ? 2 : 3;   /* 未读排在已读之前 */
+        return 4;
+      };
+      return rank(a) - rank(b) || a.i - b.i;
+    });
+
+    seq.forEach(function(it){
+      var x = it.x, i = it.i;
+      var up = x.up, low = x.low;
+      var key = String(x.id != null ? x.id : (x.key || x.task || i));
+
+      /* 钉住的会话：宿主已经给它指定了卦位，就不再按哈希落座 */
+      var pinMap = settingsNow().pins || {};
+      var pinSeat = '';
+      for (var pk in pinMap){
+        if (Object.prototype.hasOwnProperty.call(pinMap, pk) && String(pinMap[pk]) === String(x.id)){ pinSeat = pk; break; }
+      }
+      if (pinSeat && pinSeat.length === 2 && G64[pinSeat.charAt(0)] && G64[pinSeat.charAt(0)][pinSeat.charAt(1)]){
+        up = pinSeat.charAt(0); low = pinSeat.charAt(1);
+      }
+
+      if (!(up && low && G64[up] && G64[up][low])){
+        var st0 = normSt(x.s || x.status);
+        var placed = false;
+        /* 先认旧席：这条会话上一轮坐在哪儿，这一轮还坐哪儿 */
+        var keepSeat = cellMem()[key];
+        ownCell[key] = keepSeat || '';
+        if (keepSeat && typeof keepSeat === "string" && keepSeat.length === 2 &&
+            G64[keepSeat.charAt(0)] && G64[keepSeat.charAt(0)][keepSeat.charAt(1)] &&
+            !used[keepSeat]){
+          up = keepSeat.charAt(0); low = keepSeat.charAt(1); placed = true;
+        }
+        /* 工作区落在哪一象，就先在本象的两位里找席；
+           若在设置里给这个工作区另选了象，以设置为准。
+           十六席是「优先」，不是围墙 —— 有些工作区会话多，装不下就往后借，
+           总比让会话不上盘强。 */
+        var sxIn = x.sx || "";
+        if (x.ws && settingsNow().quad[String(x.ws)]) sxIn = settingsNow().quad[String(x.ws)];
+        var pref = QX[String(sxIn)] || null;
+        /* 本象两位在前，其余六卦在后：轮转与顺延都走这个次序 */
+        var ups  = pref ? pref.concat(UPORDER) : UPORDER.slice();
+
+        /* 运行、候旨：本区两位轮转，散开 */
+        if (st0 === "live" || st0 === "wait" ||
+            (st0 === "done" && x.unread)){
+          for (var n = 0; n < ups.length && !placed; n++){
+            var cu = ups[(rr + n) % ups.length];
+            for (var cj = 0; cj < 8; cj++){
+              var cl = ORDER8[cj];
+              if (freeFor(cu + cl, ownCell[key])){ up = cu; low = cl; rr = (rr + n + 1) % ups.length; placed = true; break; }
+            }
+          }
+        }
+
+        /* 静者与余者：哈希落座。本象先找，满了去全盘找，再不行才动别人的位子 */
+        if (!placed){
+          var idx = 0;
+          if (pref){
+            var home = [];
+            for (var pf = 0; pf < FLAT.length; pf++){
+              if (pref.indexOf(FLAT[pf][0]) >= 0) home.push(FLAT[pf]);
+            }
+            idx = hashStr(key) % home.length;
+            for (var h = 0; h < home.length; h++){
+              var ch = home[(idx + h) % home.length];
+              if (freeFor(ch[0] + ch[1], ownCell[key])){ up = ch[0]; low = ch[1]; placed = true; break; }
+            }
+          }
+          if (!placed){
+            var idxAll = hashStr(key) % FLAT.length;
+            idx = idxAll;
+            for (var k = 0; k < FLAT.length; k++){
+              var cand = FLAT[(idxAll + k) % FLAT.length];
+              if (freeFor(cand[0] + cand[1], ownCell[key])){ up = cand[0]; low = cand[1]; placed = true; break; }
+            }
+          }
+          /* 全盘都被「还在名录里的会话」圈住了：宁可暂时借别人的，
+             也不能让这条会话凭空不上盘 */
+          if (!placed){
+            for (var k2 = 0; k2 < FLAT.length; k2++){
+              var cand2 = FLAT[(idx + k2) % FLAT.length];
+              if (!used[cand2[0] + cand2[1]]){ up = cand2[0]; low = cand2[1]; placed = true; break; }
+            }
+          }
+        }
+      }
+      if (!up || !low){
+        /* 六十四席坐满了：留下痕迹，别让人以为会话丢了 */
+        if (typeof console !== 'undefined' && console.warn) {
+          console.warn('[workbench] 没有空席可落，这条会话未上盘：' + key);
+        }
+        return;
+      }
+      var slot = up + low;
+      if (used[slot]){
+        if (typeof console !== 'undefined' && console.warn) {
+          console.warn('[workbench] 席位重复，后来者未上盘：' + key + ' @ ' + slot);
+        }
+        return;
+      }
+      used[slot] = 1;
+
+      var st = normSt(x.s || x.status);
+      var pin = 0;
+      if (x.pin === 1 || x.pin === true){
+        pin = 1;
+      } else if (pins < 4 && CARDINAL[up] && !pinUp[up] &&
+                 (st === "live" || st === "wait")){
+        pin = 1;                                  /* 四正各挂一则，多则不挂 */
+      }
+      if (pin){ pins++; pinUp[up] = 1; }
+
+      out.push({
+        id: key, up: up, low: low, s: st, pin: pin,
+        /* unread 只在 done 上有意义：别的状态带了它也不生效 */
+        unread: (st === "done" && x.unread) ? 1 : 0,
+        task: x.task || x.title || "未命名会话",
+        meta: x.meta || "",
+        /* 象限与来序：定经卦八位时要用 —— 来序小的更新，深灰被顶时先顶来序大的 */
+        sx: (x.ws && settingsNow().quad[String(x.ws)]) || x.sx || "",
+        /* 最近一次跑完的时间：经卦位满了，挤掉的就是它最早的那条 */
+        at: Number(x.at) || 0,
+        ord: i
+      });
+    });
+
+    /* 席位记忆按本次盘面重写：只留还坐着的，谁被顶掉了记录一并清掉。
+       从前是边算边写，一轮最多写六十四次盘。 */
+    (function(){
+      /* 列表为空：这一帧什么都不知道，一个字都别动 */
+      if (!list || list.length === 0) return;
+      var alive = {}, seated = {}, prev = CELL_MEM || {}, mi;
+      for (mi = 0; mi < list.length; mi++){
+        var lid = list[mi] && list[mi].id != null ? String(list[mi].id) : '';
+        if (lid !== '') alive[lid] = 1;
+      }
+      for (mi = 0; mi < out.length; mi++) seated[String(out[mi].id)] = out[mi].up + out[mi].low;
+      var keep = mergeMem(prev, seated, alive);
+      var changed = !sameMem(prev, keep);
+      CELL_MEM = keep;
+      if (changed) saveCellMem(keep);
+    })();
+
+    /* ── 经卦八位：一位一条 · 上了位就不动 · 满了挤「跑完得最早」的那条 ──
+       玉定的规矩：
+       ① 有空位就坐，坐哪一卦都行（不按四象挑）；
+       ② 坐上就不挪窝 —— 别人上上下下，它不动；
+       ③ 八位全满时，新来的顶掉「最近一次跑完时间」最早的那条，坐它让出的那一位；
+       ④ 被挤下去的这一轮不上经卦位（六十四席上的位置照旧），
+          之后只有当它自己又跑起来、或时间又刷新过，才会重新占位；
+       ⑤ 跑完时间一样时，先上位的留、后到的让。
+       没占上位的会话仍落在六十四卦那一圈上，不会凭空消失。 */
+    var OWN = {};                     /* 卦名 → 1 */
+    var sessById = {};
+    out.forEach(function(x){ sessById[String(x.id)] = x; });
+    var mem = seatMem();
+
+    function ringRank(x){
+      var rk = (x.s === "done" && x.unread) ? "unread" : x.s;
+      return (rk === "live" || rk === "wait" || rk === "unread" || rk === "done") ? rk : "";
+    }
+    /* 「最近一次跑完的时间」：还在跑、还在等的那种最不该被挤，给个很远的将来 */
+    function doneAtOf(x){
+      var rk = ringRank(x);
+      if (rk === "live" || rk === "wait") return Number.MAX_SAFE_INTEGER;
+      return Number(x.at) || 0;
+    }
+
+    var seated = {};                  /* id → 卦名 */
+    var since = {};                   /* id → 上位先后：时间打平时，先上位的留 */
+    var seq = 0;
+    function seatIt(x, g){ OWN[g] = 1; seated[String(x.id)] = g; seq += 1; since[String(x.id)] = seq; }
+
+    var cands = out.filter(function(x){ return ringRank(x) !== ""; });
+
+    /* ① 原位：记忆里那一卦还空着，就回原位 */
+    cands.forEach(function(x){
+      var home = mem[String(x.id)];
+      if (home && UPORDER.indexOf(home) >= 0 && !OWN[home]) seatIt(x, home);
+    });
+
+    /* ② 空位：随便坐一个，不挑卦。
+       先记一条「被挤下去、时间还没刷新」的规矩 —— 这种人空位也不算它的。 */
+    var evicted = evictedMem();
+    function blocked(x){
+      var id = String(x.id);
+      return evicted[id] !== undefined && evicted[id] === doneAtOf(x);
+    }
+    cands.forEach(function(x){
+      if (seated[String(x.id)] || blocked(x)) return;
+      for (var i = 0; i < UPORDER.length; i++){
+        if (!OWN[UPORDER[i]]){ seatIt(x, UPORDER[i]); return; }
+      }
+    });
+
+    /* ③ 满了：顶掉跑完得最早的那条（时间打平，先上位的留） */
+    cands.forEach(function(x){
+      var id = String(x.id);
+      if (seated[id] || blocked(x)) return;
+      var victimId = "", victimAt = Infinity;
+      for (var g in OWN){
+        var holder = "";
+        for (var hid in seated){ if (seated[hid] === g){ holder = hid; break; } }
+        if (holder === "") continue;
+        var hx = sessById[holder];
+        if (!hx) continue;
+        var at = doneAtOf(hx);
+        /* 一样早的话，后上位的那条让位（先上位的留） */
+        var laterOne = (at === victimAt && victimId !== "" && (since[holder] || 0) > (since[victimId] || 0));
+        if (at < victimAt || laterOne){ victimAt = at; victimId = holder; }
+      }
+      if (victimId === "") return;
+      /* 新来的排在它后面，就不换 —— 它更有资格留着 */
+      if (doneAtOf(x) <= victimAt) return;
+      var vg = seated[victimId];
+      delete seated[victimId];
+      seatIt(x, vg);
+      /* 记下「被谁挤了、当时它的跑完时间是多少」：时间不变就不许再回来 */
+      evicted[victimId] = victimAt;
+    });
+
+    var fresh = {};
+    for (var sk in seated) fresh[sk] = seated[sk];
+    out.forEach(function(x){
+      var id = String(x.id);
+      if (seated[id]) x.seat = seated[id];
+    });
+    /* 记名只记这一轮真坐着的：被挤下去的就此除名 */
+    if (list && list.length > 0){
+      saveSeatMem(fresh);
+      var aliveEv = {}, ei;
+      for (ei = 0; ei < list.length; ei++){
+        var eid = list[ei] && list[ei].id != null ? String(list[ei].id) : '';
+        if (eid !== '') aliveEv[eid] = 1;
+      }
+      for (var ek in evicted){ if (!aliveEv[ek]) delete evicted[ek]; }
+      saveEvicted(evicted);
+    }
+
+    return out;
+  }
+
+
+  /* ── 宿主入口：喂第一批数据，画第一版 ── */
+  if (opts.sessions){ RAW_SESSIONS = opts.sessions; DATA.sessions = normalize(opts.sessions); }
+  if (opts.tools)    DATA.tools = opts.tools;
+  ensureDispatchTool();
+  if (opts.labels)   DATA.labels = opts.labels;
+  if (opts.workspaces) DATA.workspaces = opts.workspaces;
+  if (opts.settingsMode) { try { wbEl.classList.add('is-set'); } catch (error) {} }
+  build();
+
+  /* ── 交互出口：盘只负责说「谁被点了」 ── */
+  function payloadOf(el){
+    if (!el || typeof el.getAttribute !== 'function') return null;
+    if (el.getAttribute('data-taiji')) return { kind: 'taiji', id: 'taiji', name: '调度台', ids: [] };
+    if (el.getAttribute('data-scale')) return { kind: 'scale', id: 'scale', name: '刻度盘', ids: [] };
+    if (el.getAttribute('data-slot') != null) return { kind: 'slot', id: el.getAttribute('data-slot'), name: el.getAttribute('data-xiu') || '', ids: [] };
+    var ws = el.getAttribute('data-workspace');
+    if (ws){
+      /* 四象放的是工作区：盘只报「哪一象被点了」，
+         左键新开会话、右键工作区菜单，都由宿主接线。 */
+      return { kind: 'workspace', id: ws, name: ws, ids: [] };
+    }
+    /* 设置模式下，坐着的席位也当「席位」看：要的是位置，不是里面那个人 */
+    if (opts.settingsMode && el.getAttribute('data-cell')){
+      var sk = el.getAttribute('data-seat') || '';
+      return { kind: 'cell', id: sk, name: sk, ids: [] };
+    }
+    var session = el.getAttribute('data-session');
+    if (session) return { kind: 'session', id: session, name: el.getAttribute('data-seat') || '', ids: [session] };
+    /* 空席：只有格，没有人。点它什么也不该发生 —— 若不在这儿截住，
+       点击会一路冒到外面那一区的经卦上，替他开了别的会话。 */
+    if (el.getAttribute('data-cell')){
+      if (opts.settingsMode) return { kind: 'cell', id: el.getAttribute('data-seat') || '', name: el.getAttribute('data-seat') || '', ids: [] };
+      return null;
+    }
+    var entry = el.getAttribute('data-entry');
+    if (entry) return { kind: 'entry', id: entry, name: el.getAttribute('data-title') || '', ids: [entry] };
+    var tri = el.getAttribute('data-trigram');
+    if (tri){
+      var ids = (el.getAttribute('data-ids') || '').split(',').filter(Boolean);
+      return { kind: 'trigram', id: tri, name: tri, ids: ids };
+    }
+    return null;
+  }
+  function hitOf(target){
+    var el = target && typeof target.closest === 'function'
+      ? target.closest('[data-session],[data-cell],[data-entry],[data-trigram],[data-taiji],[data-workspace],[data-scale],[data-slot]') : null;
+    return payloadOf(el);
+  }
+  function at(event){ return { x: event.clientX, y: event.clientY }; }
+  var hoverKey = '';
+  diskEl.addEventListener('click', function(event){
+    var p = hitOf(event.target);
+    /* 上弦这一下由盘自己出，不等宿主：点太极，先转，再开框。 */
+    if (p && p.kind === 'taiji' && !opts.settingsMode) {
+      try { api.launch(); } catch (error) { console.error('workbench: launch failed', error); }
+    }
+    if (!opts.onPick || !p) return;
+    opts.onPick(p, at(event));
+  });
+  diskEl.addEventListener('contextmenu', function(event){
+    var p = hitOf(event.target);
+    if (!p || !opts.onMenu) return;
+    event.preventDefault();
+    opts.onMenu(p, at(event));
+  });
+  diskEl.addEventListener('pointermove', function(event){
+    if (!opts.onHover) return;
+    var p = hitOf(event.target);
+    var key = p ? (p.kind + ':' + p.id) : '';
+    if (key !== hoverKey){
+      hoverKey = key;
+      if (!p) { if (opts.onLeave) opts.onLeave(); return; }
+    }
+    if (p) opts.onHover(p, at(event));
+  });
+  diskEl.addEventListener('pointerleave', function(){
+    hoverKey = '';
+    if (opts.onLeave) opts.onLeave();
+  });
+
+  /* ── 派发的节拍：呼吸、呼吸、推 ──
+     一轮 5.2 秒：
+       0 — 2.8s   外沿蓝圈呼吸两次（一次 1.4 秒；这是「调度台在跑」的呼吸，不是闪）
+       2.8 — 4.5s 把它推出去（1.7 秒，缓缓扫过盘面，不是一下刷过去）
+       4.3 — 5.4s 推抵盘缘时，刻度盘亮蓝呼应，然后一起淡下去
+     派完就停，回到常态。 */
+  var SCAN_BREATH_MS = 1400;
+  var SCAN_BREATHS = 2;
+  var SCAN_PUSH_AT = SCAN_BREATH_MS * SCAN_BREATHS;   /* 2800 */
+  var SCAN_PUSH_MS = 1650;
+  /* 推到最后 5% 时它已经贴住刻度线了，蓝光就在这一刻起 —— 到即亮，不是提前亮 */
+  var SCAN_ECHO_AT = SCAN_PUSH_AT + SCAN_PUSH_MS - 80;
+  var SCAN_ECHO_MS = 900;
+  var SCAN_CYCLE = SCAN_ECHO_AT + SCAN_ECHO_MS;
+  var scanTimer = 0;
+  var scanAnims = [];
+  var SCAN_SCALE = 272 / 48;          /* 推满：外沿到盘缘 */
+
+  function stopScanAnims(){
+    for (var i = 0; i < scanAnims.length; i++){
+      try { scanAnims[i].cancel(); } catch (error) {}
+    }
+    scanAnims = [];
+  }
+
+  function runScanCycle(){
+    if (!scanEl) return;
+    var rim = scanEl.querySelector('.scan-rim');
+    var glow = scanEl.querySelector('.scan-rim-glow');
+    var push = scanEl.querySelector('.scan-push');
+    var soft = scanEl.querySelector('.scan-push-soft');
+    var echo = scanEl.querySelector('.scan-echo');
+    var echoGlow = scanEl.querySelector('.scan-echo-glow');
+    stopScanAnims();
+    try {
+      /* 呼吸两下：外沿的蓝光慢慢亮、慢慢暗 —— 这是「调度台在跑」，不是闪 */
+      if (rim){
+        scanAnims.push(rim.animate([
+          { opacity: .18 }, { opacity: 1 }, { opacity: .18 },
+        ], { duration: SCAN_BREATH_MS, iterations: SCAN_BREATHS,
+             easing: 'ease-in-out', fill: 'none' }));
+      }
+      if (glow){
+        scanAnims.push(glow.animate([
+          { opacity: 0 }, { opacity: .5 }, { opacity: 0 },
+        ], { duration: SCAN_BREATH_MS, iterations: SCAN_BREATHS,
+             easing: 'ease-in-out', fill: 'none' }));
+      }
+      /* 推：那颗圈自己往外走，缓缓扫到盘缘 */
+      if (push){
+        scanAnims.push(push.animate([
+          { transform: 'scale(1)', opacity: .95 },
+          { transform: 'scale(' + (1 + (SCAN_SCALE - 1) * .6).toFixed(2) + ')', opacity: .8, offset: .6 },
+          { transform: 'scale(' + SCAN_SCALE.toFixed(2) + ')', opacity: 0 },
+        ], { duration: SCAN_PUSH_MS, delay: SCAN_PUSH_AT,
+             easing: 'cubic-bezier(.26,.03,.16,1)', fill: 'none' }));
+      }
+      if (soft){
+        scanAnims.push(soft.animate([
+          { transform: 'scale(1)', opacity: .42 },
+          { transform: 'scale(' + (SCAN_SCALE + 0.2).toFixed(2) + ')', opacity: 0 },
+        ], { duration: SCAN_PUSH_MS + 220, delay: SCAN_PUSH_AT + 60,
+             easing: 'cubic-bezier(.3,.08,.26,1)', fill: 'none' }));
+      }
+      /* 刻度盘呼应：推抵盘缘那一下，整圈跟着亮，再一起淡 */
+      if (echo){
+        scanAnims.push(echo.animate([
+          { opacity: 0, offset: 0 },
+          { opacity: .95, offset: .11 },
+          { opacity: .82, offset: .26 },
+          { opacity: 0, offset: 1 },
+        ], { duration: SCAN_ECHO_MS, delay: SCAN_ECHO_AT, easing: 'ease-out', fill: 'none' }));
+      }
+      if (echoGlow){
+        scanAnims.push(echoGlow.animate([
+          { opacity: 0, offset: 0 },
+          { opacity: .32, offset: .14 },
+          { opacity: 0, offset: 1 },
+        ], { duration: SCAN_ECHO_MS, delay: SCAN_ECHO_AT, easing: 'ease-out', fill: 'none' }));
+      }
+    } catch (error) {}
+  }
+
+  /* 派发的动静由盘自己看：轮询调度台的 busy。
+     不走宿主那条回调 —— 宿主那份代码要重启才更新，盘是每次现取的。 */
+  /* 扫描的两个开关是「插件叫开」与「轮询看到的忙」，后者会把前者刷掉。
+     加成一把锁：开了就锁住，直到插件说停（或太久没动静）。 */
+  var SCAN_LOCK = 0, SCAN_AT = 0;
+  /* 自动切回时留下的来处：{ kind: 'session' | 'panel', id }。
+     盘面会一直标着，直到用户点一下（由插件那边清）。 */
+  var ORIGIN = null;
+  var BUSY_SEATS = false;
+  var probeTimer = 0;
+  var lastLogLen = -1;
+  var probing = false;
+  function probeDispatch(){
+    if (probing) return;
+    probing = true;
+    probeTimer = setTimeout(function(){
+      if (typeof document !== 'undefined' && document.hidden) { probing = false; return probeDispatch(); }
+      var done = function(){ probing = false; probeDispatch(); };
+      /* 没在扫描、也没有会话在跑：这一轮不问（定时器照旧，下一轮再看） */
+      if (!SCAN_LOCK && !BUSY_SEATS) return done();
+      try {
+        fetch('/dispatcher/state', { cache: 'no-store' })
+          .then(function(res){ return res.ok ? res.json() : null; })
+          .then(function(body){
+            if (body && body.ok === true) {
+              var busy = body.busy === true;
+              /* 插件说了「我开了扫」就听它的，别让这一秒的状态把它刷掉：
+                 派发还没起来时 busy 是 false，扫一下就没了，看着像没扫过。 */
+              if (!SCAN_LOCK) wbEl.classList.toggle('is-scan', busy);
+              var log = Array.isArray(body.log) ? body.log : [];
+              if (lastLogLen >= 0 && log.length !== lastLogLen) {
+                var last = log[log.length - 1];
+                var text = last && typeof last.text === 'string' ? last.text : '';
+                if (last && last.role === 'assistant' && !busy && /没有回复/.test(text)) {
+                  try { api.failFlash(2400); } catch (error) {}
+                }
+              }
+              lastLogLen = log.length;
+            }
+            done();
+          })
+          .catch(done);
+      } catch (error) { done(); }
+    }, 1000);
+  }
+  if (!opts.settingsMode) { try { probeDispatch(); } catch (error) { console.error('workbench: dispatch probe failed', error); } }
+
+  /* ── 对外接口 ── */
+  /* 扫描层：与主盘共用一套 viewBox，叠在 .stage 上。
+     单独一个 svg，是为了它永不参与 build() 的重绘。 */
+  var scanEl = null;
+  function scanLayer(){
+    if (scanEl) return scanEl;
+    /* 这两个数与 build() 里的 R_TAIJI / R_RING 同值：
+       那两个是 build 的局部量，这一层够不着，故就地写死。 */
+    var R_IN = 48, R_OUT = 272;
+    var el = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    el.setAttribute('class', 'scan-layer');
+    el.setAttribute('viewBox', '0 0 960 760');
+    el.setAttribute('aria-hidden', 'true');
+
+    /* 一轮 6 秒：缓呼吸三口，第四下推出去。 */
+    var CYCLE = 6;
+    var PULSE = 1.05;                     /* 一口气的宽 */
+    var BEATS = [0.15, 1.55, 2.95];       /* 三口气的起手（秒） */
+    var PUSH = 4.3;                       /* 推出去（秒） */
+
+    /* 每口气五个点：起、半、满、半、落。直线插值也成了缓的曲线 */
+    function breathKeys(){
+      var v = ["0"], k = ["0"];
+      for (var i = 0; i < BEATS.length; i++){
+        var t0 = BEATS[i] / CYCLE, w = PULSE / CYCLE;
+        k.push((t0 + w * 0.02).toFixed(3)); v.push("0");
+        k.push((t0 + w * 0.30).toFixed(3)); v.push(".55");
+        k.push((t0 + w * 0.52).toFixed(3)); v.push("1");
+        k.push((t0 + w * 0.74).toFixed(3)); v.push(".62");
+        k.push((t0 + w * 0.98).toFixed(3)); v.push("0");
+      }
+      k.push("1"); v.push("0");
+      return { v: v.join(";"), k: k.join(";") };
+    }
+    var BK = breathKeys();
+    var PK = PUSH / CYCLE;
+    var AK = (PUSH + 0.8) / CYCLE;
+
+    /* 气浪：先不亮，PUSH 处从太极外圈弹出，0.8 秒扫到盘缘，散掉。
+       keyTimes 必须以 1 收尾 —— 上一版没收尾，整条被判无效：
+       半径在动、亮度被丢掉，于是什么都看不见。 */
+    function wave(){
+      return '<g class="scan-wave">' +
+        '<circle cx="480" cy="380" r="' + R_IN + '" fill="none" stroke="var(--live)" stroke-width="2.4" opacity="0">' +
+          '<animate attributeName="r" values="' + R_IN + ';' + R_IN + ';' + R_OUT + ';' + R_OUT +
+            ' keyTimes="0;' + PK.toFixed(3) + ';' + AK.toFixed(3) + ';1" dur="' + CYCLE + 's" repeatCount="indefinite"/>' +
+          '<animate attributeName="opacity" values="0;0;1;.55;0;0"' +
+            ' keyTimes="0;' + PK.toFixed(3) + ';' + (PK + 0.012).toFixed(3) + ';' + (PK + 0.10).toFixed(3) + ';' + AK.toFixed(3) + ';1"' +
+            ' dur="' + CYCLE + 's" repeatCount="indefinite"/>' +
+        '</circle>' +
+        '<circle cx="480" cy="380" r="' + R_IN + '" fill="none" stroke="var(--live)" stroke-width="7" filter="url(#wbScanBlur)" opacity="0">' +
+          '<animate attributeName="r" values="' + R_IN + ';' + R_IN + ';' + R_OUT + ';' + R_OUT +
+            ' keyTimes="0;' + (PK + 0.01).toFixed(3) + ';' + (AK + 0.05).toFixed(3) + ';1" dur="' + CYCLE + 's" repeatCount="indefinite"/>' +
+          '<animate attributeName="opacity" values="0;0;.42;.26;0;0"' +
+            ' keyTimes="0;' + (PK + 0.01).toFixed(3) + ';' + (PK + 0.03).toFixed(3) + ';' + (PK + 0.12).toFixed(3) + ';' + (AK + 0.04).toFixed(3) + ';1"' +
+            ' dur="' + CYCLE + 's" repeatCount="indefinite"/>' +
+        '</circle>' +
+      '</g>';
+    }
+
+    el.innerHTML =
+      '<defs><filter id="wbScanBlur" x="-40%" y="-40%" width="180%" height="180%">' +
+        '<feGaussianBlur stdDeviation="3.2"/>' +
+      '</filter></defs>' +
+      /* 太极外沿那颗蓝圈：平时薄薄一层光，派发时在这里闪 */
+      '<circle class="scan-rim" cx="480" cy="380" r="' + R_IN + '" fill="none" ' +
+        'stroke="var(--live)" stroke-width="2.6" opacity=".22"/>' +
+      '<circle class="scan-rim-glow" cx="480" cy="380" r="' + R_IN + '" fill="none" ' +
+        'stroke="var(--live)" stroke-width="7" filter="url(#wbScanBlur)" opacity="0"/>' +
+      /* 推：外沿那颗圈本身被推出去 —— 48 一路放大到盘缘。
+         non-scaling-stroke 让描边不跟着放大变粗，读作「一颗圈在走」，不是「一团越铺越宽」。 */
+      '<circle class="scan-push" cx="480" cy="380" r="' + R_IN + '" fill="none" ' +
+        'stroke="var(--live)" stroke-width="2.6" vector-effect="non-scaling-stroke" opacity="0"/>' +
+      /* 与它同时出现的那道扩散：更宽、更淡、糊一点 */
+      '<circle class="scan-push-soft" cx="480" cy="380" r="' + R_IN + '" fill="none" ' +
+        'stroke="var(--live)" stroke-width="6" filter="url(#wbScanBlur)" ' +
+        'vector-effect="non-scaling-stroke" opacity="0"/>' +
+      /* 刻度盘呼应：推抵盘缘时，这一圈跟着亮蓝，然后一起淡下去 */
+      '<circle class="scan-echo" cx="480" cy="380" r="' + (R_OUT - 1) + '" fill="none" ' +
+        'stroke="var(--live)" stroke-width="2" opacity="0"/>' +
+      /* 外光只留一点点：原来那圈描边 8 + 模糊 3.2，把蓝光的边吹到刻度线外面去了 */
+      '<circle class="scan-echo-glow" cx="480" cy="380" r="' + (R_OUT - 1) + '" fill="none" ' +
+        'stroke="var(--live)" stroke-width="4" filter="url(#wbScanBlur)" opacity="0"/>' +
+      /* 派不成时的那一下红 */
+      '<circle class="scan-fail" cx="480" cy="380" r="' + R_IN + '" fill="none" stroke="#C63A26" stroke-width="2.6" opacity="0"/>';
+    (shadow.querySelector('.stage') || wbEl).appendChild(el);
+    scanEl = el;
+    return el;
+  }
+
+
+  /* 把扫描层贴着 #disk 摆：两层共用同一个 viewBox 与同一个盒子，
+     坐标才对得上（刻度线在哪，推的环就该落在哪）。 */
+  function fitScanLayer(){
+    if (!scanEl || !diskEl) return;
+    try {
+      var stage = shadow.querySelector('.stage') || wbEl;
+      var d = diskEl.getBoundingClientRect();
+      var st = stage.getBoundingClientRect();
+      if (!d.width || !d.height) return;
+      scanEl.style.left = (d.left - st.left) + 'px';
+      scanEl.style.top = (d.top - st.top) + 'px';
+      scanEl.style.width = d.width + 'px';
+      scanEl.style.height = d.height + 'px';
+    } catch (error) {}
+  }
+
+  function settingsNow(){
+    if (SETTINGS && SET_SEEN === SET_GEN) return SETTINGS;
+    var o = { colors: {}, motion: {}, quad: {}, pins: {}, state: {} };
+    try {
+      var raw = window.localStorage.getItem(SET_KEY);
+      if (raw){
+        var p = JSON.parse(raw);
+        if (p && typeof p === 'object'){
+          o.colors = p.colors || {}; o.motion = p.motion || {}; o.quad = p.quad || {};
+          o.pins = p.pins || {}; o.state = p.state || {};
+          if (typeof p.breath === 'number') o.breath = p.breath;
+          /* 这几位是从存的东西里白名单搬过来的：新加的键不在这儿登记，
+             写得进去、读不回来 —— 看着就是「点了没反应」。 */
+          if (typeof p.switchSec === 'number') o.switchSec = p.switchSec;
+          if (typeof p.dotSize === 'number') o.dotSize = p.dotSize;
+          /* 来处提醒：经卦区、重卦区各一份（颜色 + 粗细） */
+          if (p.originGua && typeof p.originGua === 'object') {
+            o.originGua = { c: p.originGua.c, w: p.originGua.w };
+          }
+          if (p.originSeat && typeof p.originSeat === 'object') {
+            o.originSeat = { c: p.originSeat.c, w: p.originSeat.w };
+          }
+        }
+      }
+    } catch (error) {}
+    SETTINGS = o;
+    SET_SEEN = SET_GEN;
+    return SETTINGS;
+  }
+  function saveSettingsNow(){
+    try { window.localStorage.setItem(SET_KEY, JSON.stringify(settingsNow())); } catch (error) {}
+    SET_GEN += 1;      /* 其它实例手里的那本作废，下次读重来 */
+  }
+  function colorOf(q){ var c = settingsNow().colors[q]; return c || COLOR_DEF[q] || '#888888'; }
+  function motionOf(k){
+    var m = settingsNow().motion[k] || {}, d = MOTION_DEF[k];
+    return {
+      dur: (typeof m.dur === 'number' && m.dur > 0) ? m.dur : d.dur,
+      dir: (m.dir === 1 || m.dir === -1) ? m.dir : d.dir,
+      mul: (typeof m.mul === 'number' && m.mul > 0) ? m.mul : 1
+    };
+  }
+
+  var STATE_VAR = { live: '--live', wait: '--waitc', unread: '--urpulse', done: '--g-stale' };
+  function applyColors(){
+    for (var i = 0; i < QUAD.length; i++){
+      var q = QUAD[i];
+      wbEl.style.setProperty('--s-' + q, colorOf(q));
+    }
+    var stc = settingsNow().state || {};
+    for (var k in STATE_VAR){
+      if (Object.prototype.hasOwnProperty.call(STATE_VAR, k) && stc[k]){
+        wbEl.style.setProperty(STATE_VAR[k], stc[k]);
+      }
+    }
+    var bd = settingsNow().breath;
+    if (typeof bd === 'number' && bd > 0){
+      wbEl.style.setProperty('--breath', String(bd));
+      wbEl.style.setProperty('--breath-w', String(Math.min(1, Math.round((bd + 0.04) * 100) / 100)));
+    }
+  }
+
+  /* 转速与方向：环都是 CSS 动画，改时长与方向即可；
+     太极是 SMIL，改 dur 与 to。字要反补，方向永远与环相反。 */
+  /* 呼吸的相位：元素一画出来就按墙钟拨到位 ——
+     重画多少次都落在同一处，不会每次从头开始，也就不会「卡一下」。 */
+  function applyBreath(){
+    var t = (Date.now() % 3600000) / 1000;
+    var els = diskEl.querySelectorAll(".g64, .gua, .ur");
+    for (var i = 0; i < els.length; i++){
+      var el = els[i];
+      var cls = el.getAttribute("class") || "";
+      var dur = cls.indexOf("ur") >= 0 ? 3.4
+              : (cls.indexOf("wait") >= 0 ? 2 : 2.4);
+      var off = 0;
+      try { off = parseFloat(el.getAttribute("data-off")) || 0; } catch (err) { off = 0; }
+      var ph = (((t + off) % dur) + dur) % dur;
+      el.style.animationDelay = "-" + f(ph) + "s";
+    }
+  }
+
+  function applyMotion(){
+    function turn(el, dur, dir, cwKeys){
+      if (!el) return;
+      el.style.animationDuration = dur + 's';
+      el.style.animationDirection = ((cwKeys ? dir === 1 : dir === -1) ? 'normal' : 'reverse');
+    }
+    var o = motionOf('out'), r28 = motionOf('r28'), r64 = motionOf('r64'), tj = motionOf('taiji');
+    turn(diskEl.querySelector('.ring-out'), o.dur / o.mul, o.dir, true);
+    turn(diskEl.querySelector('.ring28'), r28.dur / r28.mul, r28.dir, true);
+    turn(diskEl.querySelector('.ring64'), r64.dur / r64.mul, r64.dir, false);
+    var texts = diskEl.querySelectorAll('.ring64 text');
+    for (var i = 0; i < texts.length; i++){
+      texts[i].style.animationDuration = (r64.dur / r64.mul) + 's';
+      texts[i].style.animationDirection = (r64.dir === 1) ? 'reverse' : 'normal';
+    }
+    var anim = diskEl.querySelector('.taiji animateTransform');
+    if (anim){
+      anim.setAttribute('dur', (tj.dur / tj.mul) + 's');
+      anim.setAttribute('to', (tj.dir === -1 ? -360 : 360) + ' 0 0');
+    }
+  }
+
+  function esc(v){
+    return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  }
+  function slotWhere(){
+    var w = {};
+    if (LAST_SLOTS){
+      for (var k = 0; k < LAST_SLOTS.length; k++){
+        var t = LAST_SLOTS[k];
+        if (t && t.id != null) w[String(t.id)] = k;
+      }
+    }
+    return w;
+  }
+  function workspaceNames(){
+    /* 优先用宿主喂进来的真工作区（JJ / 插件 / 小任务…），盘上的四象名只是方位 */
+    var fed = DATA.workspaces;
+    if (fed && fed.length){
+      var got = [];
+      for (var fi = 0; fi < fed.length; fi++){
+        var fw = fed[fi] || {};
+        if (!fw.name) continue;
+        var ov = settingsNow().quad[String(fw.name)];
+        got.push({ name: String(fw.name), q: ov || fw.quadrant || '' });
+      }
+      if (got.length) return got;
+    }
+    var out = [], nodes = diskEl.querySelectorAll('.si-name[data-workspace]');
+    for (var i = 0; i < nodes.length; i++){
+      var el = nodes[i], q = el.getAttribute('data-workspace') || QUAD[i] || '';
+      out.push({ name: String(el.textContent || ''), q: q });
+    }
+    return out;
+  }
+
+
+  /* ───────────────────── 新设置：一块专门用来设置的盘 ─────────────────────
+     点易字打开；在盘上点哪个区，就在点击处弹出那个区的浮层。
+     各区的浮层只列这个区真有的东西：没有转动的地方就没有转速项。 */
+
+  var sdkVeil = document.createElement('div');
+  sdkVeil.className = 'sdk-veil';
+  sdkVeil.hidden = true;
+  sdkVeil.innerHTML =
+    '<div class="sdk" role="dialog" aria-label="盘设置">' +
+      '<div class="sdk-head"><span class="sdk-t">设置盘</span>' +
+        '<span class="sdk-hint">点任一块来调它</span>' +
+        '<button type="button" class="set-btn" data-sdkclose="1">收起</button></div>' +
+      '<div class="sdk-stage"></div>' +
+      '<div class="sdk-pop" hidden></div>' +
+    '</div>';
+  shadow.appendChild(sdkVeil);
+
+  var sdkPop = sdkVeil.querySelector('.sdk-pop');
+  var sdkStage = sdkVeil.querySelector('.sdk-stage');
+  var sdkDisk = null;
+  var POP_AT = null;      /* 浮层钉住第一次点下的位置，重画也不挪 */
+
+  function sdkSessions(){
+    return (RAW_SESSIONS && RAW_SESSIONS.length) ? RAW_SESSIONS : DATA.sessions;
+  }
+  function refreshSdk(){
+    if (!sdkDisk) return;
+    try { sdkDisk.update({ sessions: sdkSessions(), tools: DATA.tools }); } catch (error) {}
+  }
+  function openSetDisk(){
+    try {
+      if (!sdkDisk){
+        sdkDisk = mountDisk(sdkStage, {
+          sessions: sdkSessions(),
+          tools: DATA.tools,
+          workspaces: DATA.workspaces || null,
+          settingsMode: true,
+          onPick: function(p, at){ zoneOpen(p, at); }
+        });
+      } else {
+        refreshSdk();
+      }
+    } catch (error) {
+      try { window.__sdkErr = String((error && error.message) || error); } catch (e2) {}
+      sdkStage.innerHTML = '<div class="pk-empty">设置盘没画出来：' + esc((error && error.message) || error) + '</div>';
+    }
+    try { window.__sdkOpened = (window.__sdkOpened || 0) + 1; } catch (e3) {}
+    sdkVeil.hidden = false;
+    closeZone();
+  }
+  function closeZone(){ if (sdkPop) { sdkPop.hidden = true; sdkPop.innerHTML = ''; } }
+
+
+
+  function placePop(at){
+    var box = sdkVeil.querySelector('.sdk');
+    if (!box) return;
+    var r = box.getBoundingClientRect();
+    var w = 272;
+    sdkPop.style.width = w + 'px';
+    /* 先把它自己量一遍：各块浮层高矮差得多，按固定 80 写死，
+       「易 · 整盘」这种就会被切成半截、顶到看不见的地方。 */
+    sdkPop.style.left = '8px';
+    sdkPop.style.top = '8px';
+    var h = sdkPop.offsetHeight || 150;
+    var gap = 14;
+    var vw = (typeof window !== 'undefined' && window.innerWidth) ? window.innerWidth : 1280;
+    var vh = (typeof window !== 'undefined' && window.innerHeight) ? window.innerHeight : 800;
+    var ax = (at && isFinite(at.x)) ? at.x : (r.left + r.width / 2);
+    var ay = (at && isFinite(at.y)) ? at.y : (r.top + r.height / 2);
+    var left = ax - r.left + gap;
+    var top = ay - r.top + gap;
+    /* 下方放不下就翻到点击处上方，再整体收进可视范围 */
+    if (top + h > Math.min(r.height, vh) - 8) top = ay - r.top - h - gap;
+    left = Math.min(Math.max(8, left), Math.max(8, Math.min(r.width, vw) - w - 8));
+    top = Math.min(Math.max(8, top), Math.max(8, Math.min(r.height, vh) - h - 8));
+    sdkPop.style.left = left + 'px';
+    sdkPop.style.top = top + 'px';
+  }
+
+  function popHead(title, sub){
+    return '<div class="pk-h"><b>' + esc(title) + '</b>' +
+      '<span class="pk-save" hidden>已保存</span>' +
+      '<button type="button" class="pk-x" data-zclose="1" aria-label="收起">×</button></div>' +
+      (sub ? '<div class="pk-sub">' + esc(sub) + '</div>' : '');
+  }
+  function motionRow(key, label){
+    var m = motionOf(key);
+    return '<div class="pk-row pk-motion"><span class="pk-lb">' + esc(label) + '</span>' +
+      '<button type="button" class="pk-b' + (m.dir === -1 ? ' is-on' : '') + '" data-zdir="' + key + '" data-v="-1">逆</button>' +
+      '<button type="button" class="pk-b' + (m.dir === 1 ? ' is-on' : '') + '" data-zdir="' + key + '" data-v="1">顺</button>' +
+      '<button type="button" class="pk-b" data-zmul="' + key + '" data-d="-0.25">−</button>' +
+      '<span class="pk-num">' + m.mul.toFixed(2) + '×</span>' +
+      '<button type="button" class="pk-b" data-zmul="' + key + '" data-d="0.25">+</button></div>';
+  }
+  /* 来处提醒那两行：经卦区、重卦区都用这一份 —— 枚提醒画在这两处，调也该在这两处调。 */
+  function originRows(which){
+    var oc = originColorNow(which), ow = originWidthNow(which);
+    var sw = '';
+    for (var i = 0; i < ORIGIN_PAL.length; i++){
+      sw += '<button type="button" class="pk-sw' +
+        (String(ORIGIN_PAL[i]).toLowerCase() === String(oc).toLowerCase() ? ' is-on' : '') +
+        '" data-zoriginsw="' + which + '" data-v="' + ORIGIN_PAL[i] + '" style="--c:' + ORIGIN_PAL[i] + '"></button>';
+    }
+    var out = '<div class="pk-group">' +
+      '<div class="pk-row pk-colorrow"><span class="pk-lb">提醒色</span>' +
+      '<span class="pk-sws">' + sw + '</span>' +
+      '<input type="color" class="pk-cin" data-zoriginin="' + which + '" value="' + oc + '">' +
+      '<button type="button" class="pk-b" data-zorigindef="' + which + '">默认</button></div>';
+    out += '<div class="pk-row pk-motion pk-flat"><span class="pk-lb">提醒线</span>' +
+      '<button type="button" class="pk-b" data-zoriginw="' + which + ':-' + (which === 'seat' ? 0.5 : ORIGIN_STEP_W) + '">−</button>' +
+      '<span class="pk-num" data-zoriginv="' + which + '">' + ow.toFixed(1) + '</span>' +
+      '<button type="button" class="pk-b" data-zoriginw="' + which + ':+' + (which === 'seat' ? 0.5 : ORIGIN_STEP_W) + '">+</button>' +
+      '<span class="pk-hint">自动切回时那圈线 · 你一动手它就淡掉</span></div></div>';
+    return out;
+  }
+
+  function popCell(seat){
+    var pins = settingsNow().pins || {};
+    var here = pins[seat] != null ? String(pins[seat]) : '';
+    var out = popHead('重卦位 · ' + seat, '选一条会话，钉在这一位，进去就不动了');
+    out += '<div class="pk-list">';
+    var list = DATA.sessions || [];
+    for (var i = 0; i < list.length; i++){
+      var x = list[i], on = (here === String(x.id));
+      /* 点用所属四象的本色，不用运行色：这儿要认的是「哪一路」，不是「此刻在不在跑」 */
+      var curSeat = (x.up && x.low) ? (x.up + x.low) : '';
+      var qk = SX_OF[x.up] || 'xuan';
+      var dot = 'var(' + SX_VAR[qk] + ')';
+      var tail = on ? '<em>在这一位</em>'
+               : (curSeat ? '<em class="pk-else">' + esc(curSeat) + '</em>'
+                          : '<em class="pk-else">未上盘</em>');
+      out += '<button type="button" class="pk-pick' + (on ? ' is-on' : '') + '"' +
+        ' data-zpin="' + esc(String(x.id)) + '" data-seat="' + esc(seat) + '">' +
+        '<i class="pk-dot" style="--c:' + dot + '"></i>' +
+        '<span class="pk-t">' + esc(x.task || '未命名会话') + '</span>' +
+        tail + '</button>';
+    }
+    if (!list.length) out += '<div class="pk-empty">还没有会话</div>';
+    out += '</div>';
+    if (here) out += '<button type="button" class="pk-wide" data-zunpin="' + esc(seat) + '">放回自动安排</button>';
+    out += motionRow('r64', '重卦盘');
+    out += originRows('seat');
+    return out;
+  }
+
+  /* 易字：整盘这一层的设置。眼下手边只有一件 —— 画面什么时候自己切回去。
+     时长存在同一份设置里（switchSec，单位秒），插件读的是同一份。 */
+  var SWITCH_MIN = 5, SWITCH_MAX = 180, SWITCH_STEP = 5;
+  var DOT_MIN = 0.6, DOT_MAX = 2.0, DOT_STEP = 0.1;
+  function switchSecNow(){
+    var v = settingsNow().switchSec;
+    if (typeof v !== 'number' || !isFinite(v)) return 10;
+    return Math.min(SWITCH_MAX, Math.max(SWITCH_MIN, Math.round(v)));
+  }
+  /* 来处提醒：卦上那圈线。颜色与粗细都可调；宿位那边不受影响（它用自己的四象色）。 */
+  var ORIGIN_DEF_C = '#C39A5E';
+  var ORIGIN_MIN_W = 6, ORIGIN_MAX_W = 20, ORIGIN_STEP_W = 1;
+  var ORIGIN_PAL = ['#C39A5E', '#C63A26', '#35A87E', '#4A72DE', '#6E97F0'];
+  /* which: 'gua' 是经卦区那八位，'seat' 是重卦区那六十四格 —— 各存一份 */
+  function originOf(which){
+    var all = settingsNow();
+    var box = (which === 'seat') ? all.originSeat : all.originGua;
+    return (box && typeof box === 'object') ? box : null;
+  }
+  function originColorNow(which){
+    /* 默认写成字面量：这个函数在第一次 build 里就会被调用，
+       那时下面几行 var 还没跑到。 */
+    var box = originOf(which);
+    var v = box && box.c;
+    return (typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v)) ? v : '#C39A5E';
+  }
+  function originWidthNow(which){
+    var box = originOf(which);
+    var v = box && box.w;
+    if (typeof v !== "number" || !isFinite(v)) return (which === 'seat') ? 4.8 : 11.5;
+    return Math.min(20, Math.max(2, Math.round(v * 10) / 10));
+  }
+  function setOrigin(which, patch){
+    var all = settingsNow();
+    var key = (which === 'seat') ? 'originSeat' : 'originGua';
+    var box = all[key] && typeof all[key] === 'object' ? all[key] : {};
+    box.c = patch.c !== undefined ? patch.c : originColorNow(which);
+    box.w = patch.w !== undefined ? patch.w : originWidthNow(which);
+    all[key] = box;
+  }
+
+  /* 未读那颗绿光的倍数：1 就是原样。 */
+  function dotSizeNow(){
+    /* 上下限直接写字面量：这个函数在第一次 build 里就会被调用，
+       而 DOT_MIN/DOT_MAX 的 var 赋值在下面几行之后 —— 用它们会拿到 undefined，
+       算出来是 NaN，绿点就成了一个画不出来的点。 */
+    var v = settingsNow().dotSize;
+    if (typeof v !== 'number' || !isFinite(v)) return 1;
+    return Math.min(2.0, Math.max(0.6, Math.round(v * 10) / 10));
+  }
+  /* 草稿：点 +/− 只改这一份，写盘与重画留到「确定」。 */
+  var GEN_DRAFT = { switchSec: 10, dotSize: 1 };
+  var GEN_DIRTY = false;
+  function draftGen(){
+    GEN_DRAFT.switchSec = switchSecNow();
+    GEN_DRAFT.dotSize = dotSizeNow();
+    GEN_DIRTY = false;
+  }
+  function commitGen(){
+    var s2 = settingsNow();
+    s2.switchSec = GEN_DRAFT.switchSec;
+    s2.dotSize = GEN_DRAFT.dotSize;
+    GEN_DIRTY = false;
+    /* 绿点尺寸要重画才看得见；时长是插件每次现读设置，不用它管 */
+    afterSettingChange(false);
+  }
+  /* 这两个不属于整盘的草稿：点了就生效，浮层当场刷新（和四象、转速那些一致）。 */
+  function applyOriginColor(which, value, keepOpen){
+    var w = which === 'seat' ? 'seat' : 'gua';
+    setOrigin(w, { c: String(value) });
+    afterSettingChange(false);
+    /* 取色器还开着的时候千万别重画浮层：一重画，那个原生取色面板就跟着没了 */
+    if (keepOpen) return;
+    reopenZoneNow();
+  }
+
+  function reopenZoneNow(){
+    if (ZONE_KIND === 'trigram'){ zoneOpen({ kind: 'trigram' }, null); return; }
+    if (ZONE_KIND === 'cell'){ zoneOpen({ kind: 'cell', id: (zSeat || ''), name: '' }, null); return; }
+    if (ZONE_KIND === 'gen'){ zoneOpen({ kind: 'gen' }, null); return; }
+  }
+
+  function markGenDirty(){
+    GEN_DIRTY = true;
+    var ok = sdkPop.querySelector('[data-zdone]');
+    if (ok) ok.classList.add('is-dirty');
+  }
+  function popGeneral(){
+    var sec = GEN_DRAFT.switchSec, ds = GEN_DRAFT.dotSize;
+    var out = popHead('易 · 整盘', '改完点确定才生效');
+    out += '<div class="pk-row pk-motion"><span class="pk-lb">切换</span>' +
+      '<button type="button" class="pk-b" data-zswitch="-' + SWITCH_STEP + '">−</button>' +
+      '<span class="pk-num" data-zswitchv="1">' + sec + ' 秒</span>' +
+      '<button type="button" class="pk-b" data-zswitch="' + SWITCH_STEP + '">+</button>' +
+      '<span class="pk-hint">停手这么久，自动切回会话</span></div>';
+    out += '<div class="pk-row pk-motion"><span class="pk-lb">绿点</span>' +
+      '<button type="button" class="pk-b" data-zdotsize="-' + DOT_STEP + '">−</button>' +
+      '<span class="pk-num" data-zdotv="1">' + ds.toFixed(1) + '×</span>' +
+      '<button type="button" class="pk-b" data-zdotsize="' + DOT_STEP + '">+</button>' +
+      '<span class="pk-hint">跑完未读那颗绿光的大小</span></div>';
+    return out;
+  }
+
+  function popTrigram(){
+    var st = settingsNow().state || {};
+    var out = popHead('经卦区', '状态四色与呼吸深浅，整盘通用');
+    var defs = [['live', '运行', '#6E97F0'], ['wait', '候旨', '#C39A5E'],
+                ['unread', '未读', '#17C079'], ['done', '跑完', '#57534D']];
+    for (var i = 0; i < defs.length; i++){
+      var k = defs[i][0], cur = st[k] || defs[i][2];
+      var sw = '';
+      var pal = STATE_PAL[k] || [cur];
+      for (var j = 0; j < pal.length; j++){
+        sw += '<button type="button" class="pk-sw' + (String(pal[j]).toLowerCase() === String(cur).toLowerCase() ? ' is-on' : '') +
+          '" data-zstate="' + k + '" data-v="' + pal[j] + '" style="--c:' + pal[j] + '"></button>';
+      }
+      out += '<div class="pk-row pk-colorrow"><span class="pk-lb">' + defs[i][1] + '</span>' +
+        '<span class="pk-sws">' + sw + '</span>' +
+        '<input type="color" class="pk-cin" data-zstatein="' + k + '" value="' + cur + '">' +
+        '<button type="button" class="pk-b" data-zstatedef="' + k + '">默认</button></div>';
+    }
+    var bd = (typeof settingsNow().breath === 'number') ? settingsNow().breath : 0.42;
+    out += '<div class="pk-row pk-motion"><span class="pk-lb">呼吸</span>' +
+      '<button type="button" class="pk-b" data-zbreath="-0.1">−</button>' +
+      '<span class="pk-num">' + bd.toFixed(2) + '</span>' +
+      '<button type="button" class="pk-b" data-zbreath="0.1">+</button>' +
+      '<span class="pk-hint">越小越暗 · 重卦一起变</span></div>';
+    out += originRows('gua');
+    return out;
+  }
+
+  function popSlot(p){
+    var idx = Number(p.id);
+    var slots = LAST_SLOTS || [];
+    var cur = (slots[idx] && slots[idx].id != null) ? String(slots[idx].id) : '';
+    var curName = cur ? ((slots[idx].kind ? slots[idx].kind + ' · ' : '') + (slots[idx].name || cur)) : '';
+    var out = popHead(String(p.name || '') + ' 宿', cur ? ('现在是「' + curName + '」') : '这一宿还空着');
+    out += '<div class="pk-list">';
+    var tools = DATA.tools || [], any = false;
+    var where = slotWhere();
+    for (var i = 0; i < tools.length; i++){
+      var t = tools[i];
+      if (!t || typeof t !== 'object' || t.id == null) continue;
+      any = true;
+      var tid = String(t.id), on = (tid === cur);
+      /* 与四象、重卦同一写法：点用所在那一象的本色，后面写它现在落在哪一宿 */
+      var atIdx = where[tid];
+      var atName = (typeof atIdx === 'number' && XS[atIdx]) ? XS[atIdx].n : '';
+      var qk2 = (typeof atIdx === 'number') ? ['qing', 'xuan', 'su', 'zhu'][(atIdx / 7) | 0] : '';
+      var dot2 = qk2 ? ('var(--s-' + qk2 + ')') : 'var(--g-void)';
+      var tail2 = on ? '<em>在这一宿</em>'
+                : (atName ? '<em class="pk-else">' + esc(atName) + ' 宿</em>'
+                          : '<em class="pk-else">未安置</em>');
+      out += '<button type="button" class="pk-pick' + (on ? ' is-on' : '') + '"' +
+        ' data-zslot="' + tid + '" data-xi="' + idx + '">' +
+        '<i class="pk-dot" style="--c:' + dot2 + '"></i>' +
+        '<span class="pk-t">' + esc((t.kind ? t.kind + ' · ' : '') + (t.name || tid)) + '</span>' +
+        tail2 + '</button>';
+    }
+    if (!any) out += '<div class="pk-empty">宿主还没给功能清单</div>';
+    out += '</div>';
+    if (cur) out += '<button type="button" class="pk-wide" data-zslotonce="' + idx + '">这一宿留空</button>';
+    out += motionRow('r28', '星宿盘');
+    return out;
+  }
+
+  function popQuad(qid){
+    var wss = workspaceNames();
+    var out = popHead('四象 · ' + (COLOR_NAME[qid] || qid), '这一象归哪个工作区，以及它的颜色');
+    out += '<div class="pk-list">';
+    for (var i = 0; i < wss.length; i++){
+      var w = wss[i], on = (w.q === qid);
+      out += '<button type="button" class="pk-pick' + (on ? ' is-on' : '') + '"' +
+        ' data-zquad="' + esc(w.name) + '" data-q="' + qid + '">' +
+        '<i class="pk-dot" style="--c:var(--s-' + qid + ')"></i>' +
+        '<span class="pk-t">' + esc(w.name) + '</span>' +
+        (on ? '<em>在这一象</em>' : '<em class="pk-else">' + esc(COLOR_NAME[w.q] || '') + '</em>') + '</button>';
+    }
+    if (!wss.length) out += '<div class="pk-empty">还没读到工作区</div>';
+    out += '</div>';
+    var cur = colorOf(qid), sw = '';
+    var pal = PALETTE[qid] || PALETTE.qing || [cur];
+    for (var j = 0; j < pal.length; j++){
+      sw += '<button type="button" class="pk-sw' + (String(pal[j]).toLowerCase() === String(cur).toLowerCase() ? ' is-on' : '') +
+        '" data-zquadcolor="' + qid + '" data-v="' + pal[j] + '" style="--c:' + pal[j] + '"></button>';
+    }
+    out += '<div class="pk-row pk-colorrow"><span class="pk-lb">颜色</span>' +
+      '<span class="pk-sws">' + sw + '</span>' +
+      '<input type="color" class="pk-cin" data-zquadin="' + qid + '" value="' + cur + '">' +
+      '<button type="button" class="pk-b" data-zquaddef="' + qid + '">默认</button></div>';
+    return out;
+  }
+
+  function popMotionOnly(key, label){
+    return popHead(label, '只管它的转速与方向') + motionRow(key, label);
+  }
+
+  var ZONE_KIND = '';
+  function zoneOpen(p, at){
+    try { window.__zone = (p && p.kind) || 'null'; } catch (e0) {}
+    ZONE_KIND = (p && p.kind) || '';
+    if (!p) return;
+    if (at) POP_AT = at;
+    var html = '';
+    if (p.kind === 'cell')           html = popCell(p.id);
+    else if (p.kind === 'trigram')   html = popTrigram();
+    else if (p.kind === 'slot' || p.kind === 'entry') html = popSlot(p);
+    else if (p.kind === 'workspace') html = popQuad(p.id);
+    else if (p.kind === 'taiji')     html = popMotionOnly('taiji', '太极');
+    else if (p.kind === 'gen'){ draftGen(); html = popGeneral(); }
+    else if (p.kind === 'scale')     html = popMotionOnly('out', '刻度盘');
+    else return;
+    if (p.kind === 'cell') zSeat = p.id;
+    if (p.kind === 'slot' || p.kind === 'entry') zSlotIdx = p.id;
+    html += '<div class="pk-foot"><button type="button" class="pk-ok" data-zdone="1">确定</button></div>';
+    sdkPop.innerHTML = html;
+    sdkPop.hidden = false;
+    placePop(POP_AT || { x: 60, y: 60 });
+  }
+
+  /* 改一样东西之后：两块盘都要跟着变 */
+  var saveTimer = 0;
+  function savedFlash(){
+    var el = sdkPop && sdkPop.querySelector('.pk-save');
+    if (!el) return;
+    el.hidden = false;
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(function(){ try { el.hidden = true; } catch (e) {} }, 1400);
+  }
+
+  function afterSettingChange(preview){
+    saveSettingsNow();
+    try { applyMotion(); } catch (error) {}
+    try { applyColors(); } catch (error) {}
+    try { if (preview) previewMotion(); } catch (error) {}
+    try { build(); } catch (error) {}
+    refreshSdk();
+    savedFlash();
+  }
+
+  function pinToSeat(seat, id){
+    var s2 = settingsNow(), pins = s2.pins || (s2.pins = {});
+    for (var k in pins){ if (pins[k] === id) delete pins[k]; }     /* 一条会话只钉一位 */
+    pins[seat] = String(id);
+    saveSettingsNow();
+    /* 席位是归一化时定的：改了钉位必须重落一遍，否则这一次会话里盘上不动 */
+    if (RAW_SESSIONS) DATA.sessions = normalize(RAW_SESSIONS);
+    afterSettingChange(false);
+  }
+  function unpinSeat(seat){
+    var s2 = settingsNow();
+    if (s2.pins) delete s2.pins[seat];
+    saveSettingsNow();
+    if (RAW_SESSIONS) DATA.sessions = normalize(RAW_SESSIONS);
+    afterSettingChange(false);
+  }
+
+  sdkVeil.addEventListener('click', function(event){
+    var t = event.target;
+    if (!t || !t.closest) return;
+    try {
+      if (t.closest('[data-sdkclose]') || t === sdkVeil){ sdkVeil.hidden = true; closeZone(); return; }
+      if (t.closest('[data-zdone]')){
+        /* 整盘这一层是「草稿 → 确定」；别的区本来就是点了即生效 */
+        if (ZONE_KIND === 'gen' && GEN_DIRTY) commitGen();
+        closeZone();
+        return;
+      }
+      if (t.closest('[data-zclose]')){ closeZone(); return; }
+
+      var pin = t.closest('[data-zpin]');
+      if (pin){ pinToSeat(pin.getAttribute('data-seat'), pin.getAttribute('data-zpin')); zoneOpen({ kind: 'cell', id: pin.getAttribute('data-seat'), name: '' }, null); return; }
+      var unp = t.closest('[data-zunpin]');
+      if (unp){ unpinSeat(unp.getAttribute('data-zunpin')); zoneOpen({ kind: 'cell', id: unp.getAttribute('data-zunpin'), name: '' }, null); return; }
+
+      var slot = t.closest('[data-zslot]');
+      if (slot){
+        placeEntry(slot.getAttribute('data-zslot'), Number(slot.getAttribute('data-xi')));
+        refreshSdk();
+        zoneOpen({ kind: 'slot', id: slot.getAttribute('data-xi'), name: '' }, null);
+        return;
+      }
+      var sl = t.closest('[data-zslotonce]');
+      if (sl){
+        var idx = sl.getAttribute('data-zslotonce');
+        var cur = (LAST_SLOTS && LAST_SLOTS[idx] && LAST_SLOTS[idx].id != null) ? String(LAST_SLOTS[idx].id) : '';
+        if (cur){ var map = entryMap(); map[cur] = -2; saveEntryMap(); build(); refreshSdk(); }
+        zoneOpen({ kind: 'slot', id: idx, name: '' }, null);
+        return;
+      }
+
+      var qd = t.closest('[data-zquad]');
+      if (qd){ placeWorkspace(qd.getAttribute('data-zquad'), qd.getAttribute('data-q')); refreshSdk(); zoneOpen({ kind: 'workspace', id: qd.getAttribute('data-q'), name: '' }, null); return; }
+      var qc = t.closest('[data-zquadcolor]');
+      if (qc){ var qq = qc.getAttribute('data-zquadcolor'); settingsNow().colors[qq] = qc.getAttribute('data-v'); afterSettingChange(false); zoneOpen({ kind: 'workspace', id: qq, name: '' }, null); return; }
+      var qdef = t.closest('[data-zquaddef]');
+      if (qdef){ var qd2 = qdef.getAttribute('data-zquaddef'); delete settingsNow().colors[qd2]; afterSettingChange(false); zoneOpen({ kind: 'workspace', id: qd2, name: '' }, null); return; }
+
+      var stc = t.closest('[data-zstate]');
+      if (stc){ settingsNow().state[stc.getAttribute('data-zstate')] = stc.getAttribute('data-v'); afterSettingChange(false); zoneOpen({ kind: 'trigram' }, null); return; }
+      var sd = t.closest('[data-zstatedef]');
+      if (sd){ delete settingsNow().state[sd.getAttribute('data-zstatedef')]; afterSettingChange(false); zoneOpen({ kind: 'trigram' }, null); return; }
+    var sw = t.closest('[data-zswitch]');
+    if (sw){
+      var step = Number(sw.getAttribute('data-zswitch')) || 0;
+      GEN_DRAFT.switchSec = Math.min(SWITCH_MAX, Math.max(SWITCH_MIN, GEN_DRAFT.switchSec + step));
+      var lbl = sdkPop.querySelector('[data-zswitchv]');
+      if (lbl) lbl.textContent = GEN_DRAFT.switchSec + ' 秒';
+      markGenDirty();
+      return;
+    }
+    var dz = t.closest('[data-zdotsize]');
+    if (dz){
+      var dstep = Number(dz.getAttribute('data-zdotsize')) || 0;
+      GEN_DRAFT.dotSize = Math.min(DOT_MAX, Math.max(DOT_MIN,
+        Math.round((GEN_DRAFT.dotSize + dstep) * 10) / 10));
+      var dl = sdkPop.querySelector('[data-zdotv]');
+      if (dl) dl.textContent = GEN_DRAFT.dotSize.toFixed(1) + '×';
+      markGenDirty();
+      return;
+    }
+    var owd = t.closest('[data-zoriginw]');
+    if (owd){
+      var spec = String(owd.getAttribute('data-zoriginw') || '').split(':');
+      var whichW = spec[0] === 'seat' ? 'seat' : 'gua';
+      var stepW = Number(spec[1]) || 0;
+      var nextW = Math.min(20, Math.max(2, Math.round((originWidthNow(whichW) + stepW) * 10) / 10));
+      setOrigin(whichW, { w: nextW });
+      afterSettingChange(false);
+      reopenZoneNow();
+      return;
+    }
+    var osw = t.closest('[data-zoriginsw]');
+    if (osw){ applyOriginColor(osw.getAttribute('data-zoriginsw'), osw.getAttribute('data-v')); return; }
+    var odef = t.closest('[data-zorigindef]');
+    if (odef){ applyOriginColor(odef.getAttribute('data-zorigindef'), '#C39A5E'); return; }
+      var br = t.closest('[data-zbreath]');
+      if (br){
+        var cur2 = (typeof settingsNow().breath === 'number') ? settingsNow().breath : 0.42;
+        var nv = Math.round((cur2 + Number(br.getAttribute('data-zbreath'))) * 100) / 100;
+        settingsNow().breath = Math.min(0.9, Math.max(0.1, nv));
+        afterSettingChange(true);
+        zoneOpen({ kind: 'trigram' }, null);
+        return;
+      }
+
+      var md = t.closest('[data-zdir]');
+      if (md){
+        var dk = md.getAttribute('data-zdir');
+        settingsNow().motion[dk] = settingsNow().motion[dk] || {};
+        settingsNow().motion[dk].dir = Number(md.getAttribute('data-v'));
+        afterSettingChange(true);
+        zoneOpen(zpopKey(dk), null);
+        return;
+      }
+      var mm = t.closest('[data-zmul]');
+      if (mm){
+        var mk = mm.getAttribute('data-zmul');
+        var cur3 = motionOf(mk).mul + Number(mm.getAttribute('data-d'));
+        cur3 = Math.min(8, Math.max(0.25, Math.round(cur3 * 100) / 100));
+        settingsNow().motion[mk] = settingsNow().motion[mk] || {};
+        settingsNow().motion[mk].mul = cur3;
+        afterSettingChange(true);
+        zoneOpen(zpopKey(mk), null);
+        return;
+      }
+    } catch (error) {
+      try { console.error('workbench: settings click', error); } catch (e2) {}
+    }
+  });
+
+  sdkVeil.addEventListener('input', function(event){
+    var t = event.target;
+    if (!t || !t.closest) return;
+    try {
+      var st = t.closest('[data-zstatein]');
+      if (st){ settingsNow().state[st.getAttribute('data-zstatein')] = t.value; afterSettingChange(false); return; }
+      var qd = t.closest('[data-zquadin]');
+      if (qd){ settingsNow().colors[qd.getAttribute('data-zquadin')] = t.value; afterSettingChange(false); return; }
+      var oin = t.closest('[data-zoriginin]');
+      if (oin){ applyOriginColor(oin.getAttribute('data-zoriginin'), oin.value, true); return; }
+    } catch (error) {}
+  });
+
+  /* 浮层里重画之后要回到同一个区的浮层 */
+  function zpopKey(mk){
+    if (mk === 'r64') return { kind: 'cell', id: (zSeat || ''), name: '' };
+    if (mk === 'r28') return { kind: 'slot', id: String(zSlotIdx), name: '' };
+    if (mk === 'taiji') return { kind: 'taiji' };
+    return { kind: 'scale' };
+  }
+  var zSeat = '', zSlotIdx = 0;
+  function previewMotion(){
+    if (!wbEl || wbEl.classList.contains('is-launch')) return;
+    try { diskEl.unpauseAnimations(); } catch (error) {}
+    wbEl.classList.add('is-preview');
+    if (previewTimer) clearTimeout(previewTimer);
+    previewTimer = setTimeout(function(){
+      wbEl.classList.remove('is-preview');
+      previewTimer = 0;
+      if (!wbEl.classList.contains('is-live')) { try { diskEl.pauseAnimations(); } catch (error) {} }
+    }, 2200);
+  }
+  function placeEntry(id, idx){
+    var map = entryMap(), slots = LAST_SLOTS || [];
+    var cur = -1;
+    for (var k = 0; k < slots.length; k++){
+      if (slots[k] && String(slots[k].id) === id) { cur = k; break; }
+    }
+    var other = (slots[idx] && slots[idx].id != null) ? String(slots[idx].id) : '';
+    if (other !== '' && other !== id){
+      /* 撞位互换；新来的本来就没位置时，原主先退回它自己的默认位 */
+      map[other] = (cur >= 0) ? cur : -1;
+    }
+    map[id] = idx;
+    saveEntryMap();
+    build();
+  }
+  function placeWorkspace(name, qid){
+    var s2 = settingsNow(), wss = workspaceNames(), cur = '';
+    for (var i = 0; i < wss.length; i++) if (wss[i].name === name) cur = wss[i].q;
+    if (cur !== '' && cur !== qid){
+      for (var j = 0; j < wss.length; j++){
+        if (wss[j].name !== name && wss[j].q === qid) s2.quad[wss[j].name] = cur;
+      }
+    }
+    s2.quad[name] = qid;
+    saveSettingsNow();
+    /* 席位是按象分的，改了象就得重新归一一次，否则就地不动 */
+    try { if (RAW_SESSIONS) DATA.sessions = normalize(RAW_SESSIONS); } catch (error) {}
+    build();
+  }
+  function toggleSettings(){
+    if (sdkVeil.hidden) openSetDisk();
+    else { sdkVeil.hidden = true; closeZone(); }
+  }
+
+  /* ── 会话搜索：在盘外双击叫出来 ── */
+  var findVeil = document.createElement('div');
+  findVeil.className = 'find-veil';
+  findVeil.hidden = true;
+  findVeil.innerHTML = '<div class="find-box" role="dialog" aria-label="搜会话">' +
+    '<input class="find-input" type="text" placeholder="搜会话，回车跳过去（Esc 收起）">' +
+    '<div class="find-list"></div></div>';
+  shadow.appendChild(findVeil);
+  var findInput = findVeil.querySelector('.find-input');
+  var findList = findVeil.querySelector('.find-list');
+  var findHits = [];
+
+  function sessionRows(){
+    var out = [], list = DATA.sessions || [];
+    for (var i = 0; i < list.length; i++){
+      var one = list[i];
+      if (!one || one.id == null) continue;
+      out.push({ id: String(one.id), title: String(one.task || one.title || one.name || one.id) });
+    }
+    return out;
+  }
+  function renderFind(){
+    var q = String(findInput.value || '').trim().toLowerCase();
+    var all = sessionRows();
+    findHits = [];
+    for (var i = 0; i < all.length && findHits.length < 9; i++){
+      var it = all[i];
+      if (q !== '' && it.title.toLowerCase().indexOf(q) < 0 && it.id.toLowerCase().indexOf(q) < 0) continue;
+      findHits.push(it);
+    }
+    var html = '';
+    for (var j = 0; j < findHits.length; j++){
+      html += '<button type="button" class="find-hit' + (j === 0 ? ' is-first' : '') + '" data-find="' + esc(findHits[j].id) + '">' +
+        '<span class="find-title">' + esc(findHits[j].title) + '</span></button>';
+    }
+    findList.innerHTML = html || '<div class="find-empty">没有对上的会话</div>';
+  }
+  function openFind(){
+    findVeil.hidden = false;
+    findInput.value = '';
+    renderFind();
+    if (typeof findInput.focus === 'function') findInput.focus();
+  }
+  function closeFind(){ findVeil.hidden = true; }
+  function gotoSession(id){
+    closeFind();
+    if (!opts.onPick) return;
+    opts.onPick({ kind: 'session', id: String(id), name: '', ids: [String(id)] },
+      { x: Math.round(window.innerWidth / 2), y: Math.round(window.innerHeight / 2) });
+  }
+
+  wbEl.addEventListener('dblclick', function(event){
+    /* 设置盘只管设置：在这儿双击别叫出「搜会话」 */
+    if (opts.settingsMode) return;
+    /* 只有落在「空处」才算：席、经卦、入口、太极都是别人的地盘，
+       连点两下交给它们自己。盘心之外的留白也算空处。 */
+    if (hitOf(event.target)) return;
+    if (!findVeil.hidden) return;
+    openFind();
+  });
+  findInput.addEventListener('input', renderFind);
+  findInput.addEventListener('keydown', function(event){
+    if (event.key === 'Enter'){ event.preventDefault(); if (findHits[0]) gotoSession(findHits[0].id); }
+    else if (event.key === 'Escape'){ event.preventDefault(); closeFind(); }
+  });
+  findVeil.addEventListener('click', function(event){
+    var t = event.target;
+    if (!t) return;
+    if (t === findVeil){ closeFind(); return; }
+    /* 点在字上时 target 是里面那层 <span>，得往上找那条按钮 */
+    var hit = (t.closest ? t.closest('[data-find]') : null);
+    if (hit && hit.getAttribute('data-find')) gotoSession(hit.getAttribute('data-find'));
+  });
+
+  var sealEl = shadow.querySelector('.seal');
+  if (sealEl){
+    sealEl.addEventListener('click', function(event){
+      event.stopPropagation();
+      /* 在设置盘里，易字就是「整盘」这一层。
+         注意：设置盘是盘里再挂的一块盘，有它自己的浮层与遮蔽层 ——
+         在这儿直接调本实例的 zoneOpen，浮层会写进它自己那个藏着的 sdk-veil，
+         看着就是「点了没反应」。所以和别的区一样，把这一下交给外层。 */
+      if (opts.settingsMode){
+        if (opts.onPick){
+          opts.onPick({ kind: 'gen', id: 'gen', name: '易', ids: [] },
+            { x: event.clientX, y: event.clientY });
+        }
+        return;
+      }
+      toggleSettings();
+    });
+    sealEl.addEventListener('keydown', function(event){
+      if (event.key === 'Enter' || event.key === ' '){ event.preventDefault(); toggleSettings(); }
+    });
+  }
+  function onDocKey(event){
+    if (event.key !== 'Escape') return;
+    if (!findVeil.hidden){ closeFind(); return; }
+    if (!sdkVeil.hidden){ sdkVeil.hidden = true; closeZone(); }
+  }
+  document.addEventListener('keydown', onDocKey);
+
+
+  var api = {
+    update: function(payload){
+      payload = payload || {};
+      /* 宿主那边一秒可能推好几次，内容常常一字不差。
+         整张 SVG 重建不算便宜，没变就别画 —— 这也是「界面卡住」的一个来源。 */
+      var sig = '';
+      try {
+        sig = JSON.stringify([
+          (payload.sessions || []).map(function(one){
+            var o = one || {};
+            return [o.id, o.status || o.s || '', o.unread ? 1 : 0, o.task || '', o.meta || '', o.pin ? 1 : 0, o.up, o.low];
+          }),
+          payload.tools || null,
+          payload.labels || null,
+          payload.workspaces || null,
+        ]);
+      } catch (error) { sig = 'x' + Date.now() + Math.random(); }
+      if (sig === LAST_UPDATE_SIG) return DATA.sessions.slice();
+      LAST_UPDATE_SIG = sig;
+      if (payload.sessions){ RAW_SESSIONS = payload.sessions; DATA.sessions = normalize(payload.sessions); }
+      if (payload.tools)    { DATA.tools = payload.tools; ensureDispatchTool(); }
+      if (payload.labels)   DATA.labels = payload.labels;
+      if (payload.workspaces) DATA.workspaces = payload.workspaces;
+      build();
+      return DATA.sessions.slice();
+    },
+    /* 只改状态，不动席位：事件流里频繁调用时用它 */
+    setStatus: function(id, status){
+      DATA.sessions.forEach(function(x){
+        if (String(x.id) === String(id)) x.s = normSt(status);
+      });
+      build();
+      return DATA.sessions.slice();
+    },
+    pause: function(){ userPaused = true; wbEl.classList.remove('is-live'); diskEl.pauseAnimations(); },
+    resume: function(){ userPaused = false; wbEl.classList.add('is-live'); diskEl.unpauseAnimations(); },
+    setPaused: function(off){
+      wbEl.classList.toggle('is-live', !off);
+      if (off) diskEl.pauseAnimations(); else diskEl.unpauseAnimations();
+    },
+    snapshot: function(){ return DATA.sessions.slice(); }
+  };
+
+  /* 派活回执：中心荡开一圈 */
+  api.ripple = function(ms){
+    DATA.ripple = true;
+    build();
+    setTimeout(function(){ DATA.ripple = false; build(); }, ms || 1200);
+  };
+
+  /* 上弦：重卦盘、经卦盘、二十八宿、太极，各转各的方向和圈数，
+     快起、缓停，像一副机关咬合着转起来。
+     起手先把原有的自转定住，收尾再放开 —— 这样结束时不跳。 */
+  /* 依次咬合：外圈先动，一层带一层，中心最后被带起来。
+     delay 就是「上一副齿推到它」的那点时间。 */
+  var LAUNCH_LAYERS = [
+    { sel: '.ring-out', dir: 1,  turns: 5, ms: 5200, delay: 0 },     /* 刻度环：顺时针，转得最多 */
+    { sel: '.ring64',  dir: -1, turns: 3, ms: 5000, delay: 70 },    /* 重卦盘：逆时针 */
+    { sel: '.ring28',  dir: 1,  turns: 4, ms: 5600, delay: 140 },   /* 二十八宿：顺时针，慢一拍收 */
+    { sel: '.gua',     dir: -1, turns: 2, ms: 5400, delay: 210 },   /* 经卦盘：逆时针，转得最少 */
+    { sel: '.taiji',   dir: 1,  turns: 4, ms: 4800, delay: 110, smil: 96 }  /* 太极：中心 */
+  ];
+  var launchAnims = [];
+  var launchToken = 0;
+  /* 上弦就是上弦：点太极只让机构转起来，不带闪推（那是派发的起手）。 */
+  var LAUNCH_START = 0;
+
+  /* 取一个元素此刻的角度：定住之后它就是相位的真值 */
+  function spinAngle(el){
+    var raw = '';
+    try { raw = getComputedStyle(el).transform; } catch (error) { return 0; }
+    if (!raw || raw === 'none') return 0;
+    var m = raw.match(/matrix\(([^)]+)\)/);
+    if (m) {
+      var a = m[1].split(',').map(Number);
+      return Math.atan2(a[1], a[0]) * 180 / Math.PI;
+    }
+    var m3 = raw.match(/matrix3d\(([^)]+)\)/);
+    if (m3) {
+      var b = m3[1].split(',').map(Number);
+      return Math.atan2(b[1], b[0]) * 180 / Math.PI;
+    }
+    return 0;
+  }
+
+  /* 太极的角在 SMIL 的钟上：96 秒一圈，负向。按当前钟点换算，
+     这样起手不跳 —— 它接着自己刚才停下的那个角度继续转。 */
+  function smilAngle(period){
+    var t = 0;
+    try { t = diskEl.getCurrentTime ? diskEl.getCurrentTime() : 0; } catch (error) { t = 0; }
+    return -360 * (t / period);
+  }
+
+  /* 一条连续的速度曲线：起手短促加速，随后一路减速，最后一长段几乎不动。
+     用指数衰减乘一个平滑起动，摊成 17 个关键帧；段间是直线，但间距越来越密，
+     合起来就是一脚没有拐点的刹车 —— 停下来的那一下，人是感觉不到的。 */
+  function launchFrames(a0, total){
+    var frames = [], k = 6.4, ramp = 0.13, steps = 22;
+    var norm = 1 - Math.exp(-k);
+    for (var i = 0; i <= steps; i++) {
+      var t = i / steps;
+      var p = (1 - Math.exp(-k * t)) / norm;
+      if (t < ramp) { var u = t / ramp; p *= u * u * (3 - 2 * u); }
+      frames.push({ transform: 'rotate(' + (a0 + total * p) + 'deg)', easing: 'linear' });
+    }
+    return frames;
+  }
+
+  function stopLaunch(){
+    for (var i = 0; i < launchAnims.length; i++) {
+      try { launchAnims[i].cancel(); } catch (error) {}
+    }
+    launchAnims = [];
+    wbEl.classList.remove('is-launch');
+  }
+
+  /*（点太极那一下）*/
+  /* 标出「刚从哪儿切回来」。重建盘面也不丢：ORIGIN 是模块级的，build 会重新挂上。 */
+  api.markOrigin = function(v){
+    ORIGIN = (v && (v.kind === "session" || v.kind === "panel") && v.id != null)
+      ? { kind: v.kind, id: String(v.id) }
+      : null;
+    try { build(); } catch (error) {}
+  };
+  api.clearOrigin = function(){
+    if (ORIGIN === null) return;
+    ORIGIN = null;
+    try { build(); } catch (error) {}
+  };
+  /* 走人之前先淡：不重建盘面（重建会打断点击），只让标着的那几处淡下去，
+     淡完再把标记摘掉 —— 下一次自动切回再按新的来处标。 */
+  api.fadeOrigin = function(ms){
+    if (ORIGIN === null) return;
+    var wait = (typeof ms === "number" && ms > 0) ? ms : 600;
+    var marked = shadow.querySelectorAll(".is-origin");
+    for (var i = 0; i < marked.length; i++){
+      try {
+        marked[i].animate([{ opacity: 1 }, { opacity: 0 }],
+          { duration: wait, easing: "ease-out", fill: "forwards" });
+      } catch (error) {}
+    }
+    ORIGIN = null;
+    setTimeout(function(){
+      var left = shadow.querySelectorAll(".is-origin");
+      for (var j = 0; j < left.length; j++){
+        left[j].classList.remove("is-origin");
+        try { left[j].style.opacity = ""; } catch (error) {}
+      }
+    }, wait + 40);
+  };
+
+  api.launch = function(){
+    try {
+      if (typeof Element === 'undefined' || !Element.prototype.animate) return;
+      stopLaunch();
+      var token = ++launchToken;
+      var idleBefore = !wbEl.classList.contains('is-live');
+      wbEl.classList.add('is-launch');
+      try { diskEl.pauseAnimations(); } catch (error) {}
+      var longest = LAUNCH_START;
+      LAUNCH_LAYERS.forEach(function(layer){
+        var nodes = diskEl.querySelectorAll(layer.sel);
+        if (LAUNCH_START + layer.ms + (layer.delay || 0) > longest) longest = LAUNCH_START + layer.ms + (layer.delay || 0);
+        for (var k = 0; k < nodes.length; k++) {
+          var el = nodes[k];
+          var a0 = layer.smil ? smilAngle(layer.smil) : spinAngle(el);
+          var total = layer.dir * layer.turns * 360;
+          try {
+            launchAnims.push(el.animate(launchFrames(a0, total),
+              { duration: layer.ms, delay: LAUNCH_START + (layer.delay || 0), fill: 'none', easing: 'linear' }));
+          } catch (error) {}
+        }
+      });
+      setTimeout(function(){
+        if (token !== launchToken) return;   /* 又点了一次，这一次作废 */
+        stopLaunch();
+        if (!idleBefore) { try { diskEl.unpauseAnimations(); } catch (error) {} }
+        if (pendingBuild) { pendingBuild = false; try { build(); } catch (error) {} }
+      }, longest + 120);
+    } catch (error) {
+      console.error('workbench: launch failed', error);
+      stopLaunch();
+    }
+  };
+
+  /* 派发扫描：从太极外圈一路推到盘缘，蓝色，一直转到派完为止 */
+  api.scanStart = function(){
+    SCAN_LOCK = 1;
+    SCAN_AT = Date.now();
+    try { scanLayer(); } catch (error) { console.error('workbench: scan layer failed', error); }
+    fitScanLayer();
+    wbEl.classList.add('is-scan');
+    /* 闪、闪、推，一轮一轮，直到派完 */
+    try { runScanCycle(); } catch (error) { console.error('workbench: scan cycle failed', error); }
+    if (scanTimer) clearInterval(scanTimer);
+    scanTimer = setInterval(function(){
+      try { runScanCycle(); } catch (error) { console.error('workbench: scan cycle failed', error); }
+    }, SCAN_CYCLE);
+  };
+  api.scanStop = function(){
+    SCAN_LOCK = 0;
+    wbEl.classList.remove('is-scan');
+    if (scanTimer) { clearInterval(scanTimer); scanTimer = 0; }
+    stopScanAnims();
+  };
+
+  /* 派不成：太极外圈红闪几下 */
+  api.failFlash = function(ms){
+    try { scanLayer(); } catch (error) { console.error('workbench: scan layer failed', error); }
+    wbEl.classList.remove('is-fail');
+    void wbEl.offsetWidth;
+    wbEl.classList.add('is-fail');
+    setTimeout(function(){ wbEl.classList.remove('is-fail'); }, ms || 2400);
+  };
+
+  api.destroy = function(){
+    destroyed = true;
+    /* 走之前把这一段转的账结掉，再记下太极的钟 —— 不结的话，
+       从上次重建到离开这段时间就白转了，回来会退回去（退到 0 就是初始位）。 */
+    try { settlePhase(nowClock()); PHASE.since = null; } catch (error) {}
+    try {
+      if (diskEl && diskEl.getCurrentTime) SMIL_T = diskEl.getCurrentTime() || 0;
+      savePhase(PHASE.acc);
+    } catch (error) {}
+    try { clearTimeout(probeTimer); } catch (error) {}
+    try { clearTimeout(saveTimer); } catch (error) {}
+    try { clearTimeout(previewTimer); } catch (error) {}
+    try {
+      if (launchAnims && launchAnims.length){
+        for (var la = 0; la < launchAnims.length; la++){
+          try { launchAnims[la].cancel(); } catch (error) {}
+        }
+        launchAnims = [];
+      }
+    } catch (error) {}
+    try { document.removeEventListener('keydown', onDocKey); } catch (error) {}
+    try { if (sdkDisk && typeof sdkDisk.destroy === 'function') sdkDisk.destroy(); } catch (error) {}
+    try { if (ro) ro.disconnect(); } catch (error) {}
+    try { shadow.innerHTML = ''; } catch (error) {}
+  };
+  api.root = wbEl;
+
+  /* 面板变窄：收回四方文案，画布收到盘缘 */
+  var ro = new ResizeObserver(function(){
+    try { fitScanLayer(); } catch (error) {}
+    var w = diskEl.getBoundingClientRect().width;
+    var narrow = w > 0 && w < 560;
+    wbEl.classList.toggle('compact', narrow);
+    diskEl.setAttribute('viewBox', narrow ? '160 60 640 640' : '0 0 960 760');
+  });
+  ro.observe(diskEl);
+
+  return api;
+  }
+
+  return { mountDisk: mountDisk };
+});

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Task board",
+    "description": "A single-column task list: tick to complete, drag to reorder, expand a task to edit its title, note, status and priority. Search and keyboard shortcuts; data stays on this machine."
+  }
+}

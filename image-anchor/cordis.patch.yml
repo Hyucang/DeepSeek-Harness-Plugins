@@ -1,0 +1,3 @@
+- insert:
+    - id: image-anchor
+      name: '@local/image-anchor'

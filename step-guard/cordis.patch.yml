@@ -1,0 +1,8 @@
+- insert:
+    - id: step-guard
+      name: '@local/step-guard'
+      config:
+        dedupe: true
+        readOnlyLimit: 6
+        windowMs: 1800000
+        shellEditHint: true

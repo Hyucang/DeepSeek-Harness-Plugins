@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <circle cx="18" cy="18" r="16" stroke="#2B3040" stroke-width="1.6" opacity="0.55"/>
+  <line x1="15.40" y1="7.80" x2="20.60" y2="7.80" stroke="#2B3040" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="15.40" y1="5.30" x2="20.60" y2="5.30" stroke="#2B3040" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="15.40" y1="2.80" x2="20.60" y2="2.80" stroke="#2B3040" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="23.37" y1="8.95" x2="27.05" y2="12.63" stroke="#2B3040" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="25.14" y1="7.18" x2="28.82" y2="10.86" stroke="#2B3040" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="26.91" y1="5.41" x2="30.59" y2="9.09" stroke="#2B3040" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="28.20" y1="15.40" x2="28.20" y2="20.60" stroke="#2B3040" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="30.70" y1="15.40" x2="30.70" y2="20.60" stroke="#2B3040" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="33.20" y1="15.40" x2="33.20" y2="20.60" stroke="#2B3040" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="27.05" y1="23.37" x2="23.37" y2="27.05" stroke="#2B3040" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="28.82" y1="25.14" x2="25.14" y2="28.82" stroke="#2B3040" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="30.59" y1="26.91" x2="26.91" y2="30.59" stroke="#2B3040" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="20.60" y1="28.20" x2="15.40" y2="28.20" stroke="#2B3040" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="20.60" y1="30.70" x2="15.40" y2="30.70" stroke="#2B3040" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="20.60" y1="33.20" x2="15.40" y2="33.20" stroke="#2B3040" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="12.63" y1="27.05" x2="8.95" y2="23.37" stroke="#2B3040" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="10.86" y1="28.82" x2="7.18" y2="25.14" stroke="#2B3040" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="9.09" y1="30.59" x2="5.41" y2="26.91" stroke="#2B3040" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="7.80" y1="20.60" x2="7.80" y2="15.40" stroke="#2B3040" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="5.30" y1="20.60" x2="5.30" y2="15.40" stroke="#2B3040" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="2.80" y1="20.60" x2="2.80" y2="15.40" stroke="#2B3040" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="8.95" y1="12.63" x2="12.63" y2="8.95" stroke="#2B3040" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="7.18" y1="10.86" x2="10.86" y2="7.18" stroke="#2B3040" stroke-width="1.7" stroke-linecap="round"/>
+  <line x1="5.41" y1="9.09" x2="9.09" y2="5.41" stroke="#2B3040" stroke-width="1.7" stroke-linecap="round"/>
+  <circle cx="18" cy="18" r="3.4" fill="#2B3040" opacity="0.9"/>
+</svg>

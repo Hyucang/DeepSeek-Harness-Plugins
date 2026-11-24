@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "侧边栏面板",
+    "description": "调整侧边栏面板的显示顺序，并决定哪些面板收进「更多」。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

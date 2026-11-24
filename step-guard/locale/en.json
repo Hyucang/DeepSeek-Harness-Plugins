@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Step guard",
+    "description": "Recognizes repeated calls, long read-only stretches, and shell commands that edit files, then appends a short note to the result to cut down round trips. Works as soon as it is enabled, with no interface or configuration. At most two notes per turn, at least five steps apart; turning it off removes the notes and leaves tool behavior unchanged.",
+    "detail": "docs/DETAIL.md"
+  }
+}

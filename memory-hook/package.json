@@ -1,0 +1,14 @@
+{
+  "name": "@local/memory-hook",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SessionStart hook: read the user's core memory note from Basic Memory on every new session and inject it as context (mounts the official Claude Code hooks bridge).",
+  "files": [
+    "cordis.patch.yml"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

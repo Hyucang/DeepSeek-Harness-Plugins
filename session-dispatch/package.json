@@ -1,0 +1,40 @@
+{
+    "name":  "@local/dsh-session-dispatch",
+    "version":  "1.28.1",
+    "private":  true,
+    "type":  "module",
+    "description":  "在侧边栏点开一块面板，说一件事，它自己找到该干这件事的会话，把你的话原样送过去；没有对应会话就新开一条。",
+    "exports":  {
+                    ".":  "./index.js",
+                    "./client":  "./client.js",
+                    "./tools":  "./tools.js",
+                    "./locale/*.json":  "./locale/*.json",
+                    "./icon":  "./icon.svg",
+                    "./restrict":  "./restrict.js"
+                },
+    "files":  [
+                  "index.js",
+                  "client.js",
+                  "tools.js",
+                  "cordis.patch.yml",
+                  "locale/*.json",
+                  "docs",
+                  "icon.svg",
+                  "README.md",
+                  "restrict.js"
+              ],
+    "dsh":  {
+                "bundle":  {
+                               "patch":  "./cordis.patch.yml"
+                           },
+                "client":  {
+                               "platform":  "web",
+                               "immediately":  true,
+                               "inject":  [
+                                              "@deepseek-ai/dsh-client-ui-layout",
+                                              "@deepseek-ai/dsh-client-ui-sidebar",
+                                              "@deepseek-ai/dsh-client-ui-conversation"
+                                          ]
+                           }
+            }
+}

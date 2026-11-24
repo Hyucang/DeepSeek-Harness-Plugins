@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Result trimmer",
+    "description": "Cuts oversized tool results into a head and a tail before they enter the session history, and appends a receipt saying how much was omitted and how to fetch it again. Results are capped at 3,500 characters by default, keeping 60 percent at the head and 40 percent at the tail, cut on line boundaries; file reads get a wider 12,000-character cap so ordinary sources stay whole. When a search result is trimmed, the receipt also states the total match count. Turning it off gives the model the full text, and every later step then rereads it.",
+    "detail": "docs/DETAIL.md"
+  }
+}

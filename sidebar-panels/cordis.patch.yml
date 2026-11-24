@@ -1,0 +1,3 @@
+- insert:
+    - id: sidebar-panels
+      name: '@local/sidebar-panels'

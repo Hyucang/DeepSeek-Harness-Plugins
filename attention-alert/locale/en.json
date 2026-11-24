@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Attention Alert",
+    "description": "Plays a chime and raises a desktop notification when a session finishes or when it needs your approval or a choice.",
+    "detail": "docs/DETAIL.md"
+  }
+}

@@ -1,0 +1,3 @@
+- insert:
+    - id: task-panel
+      name: '@local/task-panel'

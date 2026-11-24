@@ -1,0 +1,25 @@
+{
+  "name": "@local/step-guard",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "description": "步数管家：认出重复调用、连续空转和用命令改文件，在结果后面补一句提醒，把来回趟数压下来。",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

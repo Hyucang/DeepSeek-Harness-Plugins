@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>三头六臂 · 图标候选</title>
+<style>
+  body { margin: 0; background: #fff; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; color: #111827; }
+  .grid { display: grid; grid-template-columns: repeat(4, 200px); gap: 0; padding: 10px; width: 800px; }
+  .tile { width: 200px; height: 190px; box-sizing: border-box; padding: 26px 8px 8px; text-align: center; }
+  .box { height: 104px; border: 1px solid #e5e7eb; border-radius: 14px; background: #fbfbfc; display: flex; align-items: center; justify-content: center; }
+  svg { color: #1f2937; }
+  .letter { margin: 10px 0 2px; font-size: 13px; font-weight: 600; }
+  .name { font-size: 12px; color: #6b7280; }
+</style>
+<div class="grid" id="grid"></div>
+<script>
+const labels = { a:['A','三环六辐'], b:['B','六角星盘'], c:['C','三扇六辐'], d:['D','中轴六臂'],
+                 e:['E','三叉戟'], f:['F','环中三珠'], g:['G','六辐轮'], h:['H','层叠三角'] };
+const files = ['a','b','c','d','e','f','g','h'];
+(async () => {
+  for (const key of files) {
+    const text = await (await fetch('../three-head-six-arms/icons/' + key + '.svg')).text();
+    const tile = document.createElement('div');
+    tile.className = 'tile';
+    tile.innerHTML = '<div class="box">' + text + '</div><div class="letter">' + labels[key][0] + '</div><div class="name">' + labels[key][1] + '</div>';
+    document.getElementById('grid').append(tile);
+  }
+})();
+</script>

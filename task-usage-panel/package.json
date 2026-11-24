@@ -1,0 +1,29 @@
+{
+  "name": "@local/task-usage-panel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "任务面板 + Token 统计：本地任务清单（增删改查）与按会话/模型的 token 用量汇总。",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  }
+}

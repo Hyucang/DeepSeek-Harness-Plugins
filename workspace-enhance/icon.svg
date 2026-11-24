@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Session folders">
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="#1f6feb"/>
+  <path d="M16 24 C16 21.8 17.8 20 20 20 L27 20 L31 24 L44 24 C46.2 24 48 25.8 48 28 L48 42 C48 44.2 46.2 46 44 46 L20 46 C17.8 46 16 44.2 16 42 Z" fill="#eaf2ff"/>
+  <rect x="22" y="34" width="20" height="3" rx="1.5" fill="#1f6feb"/>
+  <rect x="22" y="39" width="13" height="3" rx="1.5" fill="#1f6feb" opacity="0.55"/>
+</svg>

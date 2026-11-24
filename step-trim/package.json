@@ -1,0 +1,25 @@
+{
+  "name": "@local/step-trim",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "description": "结果裁剪：过大的工具结果在进入会话历史前截成头尾两段，并附回执说明省略了多少。",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

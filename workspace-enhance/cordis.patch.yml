@@ -1,0 +1,3 @@
+- insert:
+    - id: workspace-enhance
+      name: '@local/workspace-enhance'
