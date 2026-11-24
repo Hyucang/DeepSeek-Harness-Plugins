@@ -60,7 +60,7 @@ window.__ModuleLoader__.load({
       '.ui-empty{padding:16px 2px;font-size:12.5px;color:var(--dsw-alias-label-secondary)}',
       '.ui-count{font-size:11.5px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}',
       '.ui-toolbar{display:flex;align-items:center;gap:10px;margin:12px 0 2px}',
-      '.ui-toolbar>.ui-actions{margin-left:auto}',
+      '.ui-toolbar>.ui-actions{margin-left:4px;padding-left:10px;border-left:1px solid var(--dsw-alias-border-l1)}',
       '.ui-tabs{display:flex;gap:2px;padding:2px;border-radius:8px;background:var(--dsw-alias-bg-layer-2)}',
       '.ui-tab{border:0;background:0 0;font:inherit;font-size:12px;line-height:18px;padding:3px 10px;border-radius:6px;color:var(--dsw-alias-label-secondary);cursor:pointer}',
       '.ui-tab[data-on="true"]{background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-weight:600}',
@@ -402,7 +402,8 @@ window.__ModuleLoader__.load({
       '.tm-block{margin-top:16px}',
 
       /* ── 控制台皮肤：覆盖两页原有样式，统一成一张“状态表” ── */
-      '.six-page .six-head{flex-direction:column;align-items:flex-start;gap:14px;padding:20px 28px 0;' +
+      '.six-page .six-head{flex-direction:column;align-items:flex-start;gap:14px;padding:20px 26px 0;' +
+      'max-width:none;margin:0;' +
       'border-bottom:1px solid var(--dsw-alias-border-l1)}',
       '.six-page .six-brand{font-size:18px;font-weight:650;letter-spacing:.01em;padding:0}',
       '.six-page .six-tabs{margin-left:0;background:transparent;padding:0;gap:22px}',

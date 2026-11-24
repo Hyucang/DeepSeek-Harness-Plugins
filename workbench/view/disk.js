@@ -2116,8 +2116,12 @@ var CX = 480, CY = 380;
     }
     var anim = diskEl.querySelector('.taiji animateTransform');
     if (anim){
-      anim.setAttribute('dur', (tj.dur / tj.mul) + 's');
-      anim.setAttribute('to', (tj.dir === -1 ? -360 : 360) + ' 0 0');
+      /* 值没变就别写：给 SMIL 改 dur/to 会重开这一段时间轴，
+         太极会被打回 0 从头转 —— 每次重建都来一下，就是「中心老是归位」。 */
+      var durNow = (tj.dur / tj.mul) + 's';
+      var toNow = (tj.dir === -1 ? -360 : 360) + ' 0 0';
+      if (anim.getAttribute('dur') !== durNow) anim.setAttribute('dur', durNow);
+      if (anim.getAttribute('to') !== toNow) anim.setAttribute('to', toNow);
     }
   }
 

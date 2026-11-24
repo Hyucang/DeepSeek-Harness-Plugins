@@ -1,1 +1,7 @@
 {"at":1795496980950,"kind":"mount"}
+{"at":1795497282137,"kind":"jump","declared":{"known":true,"id":null},"hasEl":false,"visible":null,"rects":0,"idleFor":37}
+{"at":1795497282142,"kind":"origin","known":true,"from":null,"origin":null,"sessionId":""}
+{"at":1795497282146,"kind":"select","error":null,"declared":{"known":true,"id":"workbench"}}
+{"at":1795497282147,"kind":"dissolve","ms":0,"reason":"hidden"}
+{"at":1795497282161,"kind":"mount"}
+{"at":1795497298172,"kind":"after","declared":{"known":true,"id":"workbench"},"hasEl":true,"visible":true,"rects":1}
