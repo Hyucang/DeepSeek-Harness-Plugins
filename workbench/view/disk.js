@@ -1416,9 +1416,9 @@ var CX = 520, CY = 420;
       window.localStorage.setItem(ENTRY_KEY, JSON.stringify(entryMap()));
     } catch (e) {}
   }
-  /* 调度台也算盘上的一员。
-     它本是一块面板，可在盘上它也该有位置 —— 名录里给它留一格（opt:1），
-     没安置之前不上盘，安置了就跟别的入口一样画、一样点。 */
+  /* 调度台也算盘上的一员：它本是一块面板，可盘上它也该有位置 ——
+     宿主的名录里未必有它，故本地补一格。opt:1 只标明「这一格是补的」，
+     不影响落位：十二支现在是自动落位，补上的这一格也一样坐上去。 */
   function ensureDispatchTool(){
     var list = DATA.tools;
     if (!list || typeof list.push !== 'function') return;
@@ -1429,22 +1429,32 @@ var CX = 520, CY = 420;
     list.push({ id: "dispatcher", kind: "会话", name: "调度台", opt: 1 });
   }
 
-  /* 十二支的落点：点名挂在哪一支就挂哪一支，没点名的空着。
-     早先宿位那套会「按序补位」，一装上六个功能就先占六宿 ——
-     那种默认落位在这圈上行不通：用户要的是「手动放进哪一支，哪一支才亮」。 */
+  /* 十二支的落点：这一圈就是「功能入口环」，故按侧栏顺序自动坐上去 ——
+     以后新装一个插件、多一个功能，它也自己找空位坐下，不必先来点一遍。
+     手动挪过的按挪过的位置（撞位则互换）；明说「留空」的（记 -2）不再自动坐回去。
+     十二支坐满为止：第 13 个入口上不了盘，得先撤一个。 */
   function zhiSlots(){
     var out = new Array(ZHI_N);
     var tools = (DATA.tools && DATA.tools.length) ? DATA.tools : null;
     if (!tools) return out;
-    var map = entryMap(), taken = {};
-    tools.forEach(function(tool){
+    var map = entryMap(), taken = {}, spare = [];
+    tools.forEach(function(tool, i){
+      /* 名录可能是稀疏数组，空格子先跳过：否则空格子会先把自己那格记成「已占」 */
       if (!tool || typeof tool !== 'object' || tool.id == null) return;
       var id = String(tool.id);
-      if (id === '' || map[id] === -2) return;
-      var want = (typeof map[id] === 'number') ? map[id] : -1;
-      if (!(want >= 0 && want < ZHI_N) || taken[want]) return;
-      taken[want] = true;
-      out[want] = tool;
+      if (id !== '' && map[id] === -2) return;                     /* 明说不要 */
+      var want = (id !== '' && typeof map[id] === 'number') ? map[id] : -1;
+      var slot = (want >= 0 && want < ZHI_N && !taken[want]) ? want : -1;
+      if (slot < 0 && i < ZHI_N && !taken[i]) slot = i;             /* 没点名：坐自己那一序 */
+      if (slot < 0) { spare.push(tool); return; }
+      taken[slot] = true;
+      out[slot] = tool;
+    });
+    /* 序位被先来者占了的，往后找空位坐；十二支不够就不坐，不硬挤 */
+    spare.forEach(function(tool){
+      for (var kk = 0; kk < ZHI_N; kk++){
+        if (!taken[kk]){ taken[kk] = true; out[kk] = tool; return; }
+      }
     });
     return out;
   }
