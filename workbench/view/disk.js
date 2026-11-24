@@ -39,19 +39,26 @@
      不记的话，每次面板重挂它都从 0 起 —— 中心一回原位，整张盘看着就像「重置了」。 */
   var SMIL_T = 0;
   var PHASE_KEY = "dsh-wb-phase-v1";
-  /* 换这一串就等于「让盘归零」。它跟 client.js 的 DISK_REV 同步：
-     改盘面（发版本）才改它，平时重启、切面板都不该回原位。 */
+  /* 换这一串就等于「让盘归零」——只有真改了盘面才动它。
+     注意它和 client.js 的 DISK_REV 不是一回事：DISK_REV 只是让浏览器重取脚本，
+     修 bug 要改 DISK_REV，但**不能**改这里，否则一次更新就把位置清了。 */
   var PHASE_EPOCH = "disk-2026-11-24h";
-  (function restorePhase() {
+  /* 有没有「问过存储」。问过 = 知道该从哪接着走；
+     没问过（开机那一刻存储还没就绪、读的时候抛了）就一律不许写 ——
+     一次「写 0」就把位置抹了，那正是「重启回初始位」。 */
+  var PHASE_READY = false;
+  function loadPhase() {
+    PHASE_READY = false;
     try {
-      if (typeof window === "undefined" || !window.localStorage) return;
+      if (typeof window === "undefined" || !window.localStorage) return false;
       var raw = window.localStorage.getItem(PHASE_KEY);
+      PHASE_READY = true;
       if (raw) {
         var o = JSON.parse(raw);
         if (o && o.epoch === PHASE_EPOCH) {
           if (typeof o.phase === "number" && isFinite(o.phase) && o.phase >= 0) PHASE.acc = o.phase;
           if (typeof o.smil === "number" && isFinite(o.smil) && o.smil >= 0) SMIL_T = o.smil;
-          return;
+          return true;
         }
       }
       /* 旧账本在 sessionStorage 里：搬一次，别让升级白丢位置 */
@@ -60,13 +67,23 @@
         var lo = JSON.parse(legacy);
         if (lo && typeof lo.phase === "number" && isFinite(lo.phase) && lo.phase >= 0) PHASE.acc = lo.phase;
       }
-    } catch (e) {}
-  })();
-  function savePhase(v) {
+      return false;
+    } catch (e) {
+      PHASE_READY = false;
+      return false;
+    }
+  }
+  loadPhase();
+  function savePhase(v, force) {
     try {
       if (typeof window === "undefined" || !window.localStorage) return;
+      /* 没读到过存储就不写：读失败又赶上一次强写，会把上次的位置写成 0 */
+      if (!PHASE_READY) return;
+      /* 0 永远不落盘：没有这条记录时本来就是 0，写它没有意义，
+         却会在「读晚了一步」的那次开机把上次的位置抹掉。 */
+      if (!(v > 0)) return;
       /* 门槛从 5 秒降到 0.5 秒：重启后最多差半秒，外环也就差 1.4° */
-      if (Math.abs(v - PHASE.last) < 500) return;
+      if (!force && Math.abs(v - PHASE.last) < 500) return;
       PHASE.last = v;
       window.localStorage.setItem(PHASE_KEY, JSON.stringify({
         phase: Math.round(v),
@@ -91,9 +108,12 @@
       ? performance.now() : Date.now();
     /* 本次挂载从「账本」接着走；上一个盘留下的 since 已经不可比，作废 */
     PHASE.since = null;
+    /* 开机那一刻模块求值时存储可能还没就绪：挂载时再问一次（一次 getItem，不算开销）。
+       账本还是 0 也再问一次 —— 读得早、读回空，跟「真的从零开始」长得一样。 */
+    if (!PHASE_READY || PHASE.acc === 0) loadPhase();
     var destroyed = false;
     var userPaused = false;      /* 手动暂停：重建不许自作主张把它放开 */
-    /* 结算一次账本：把「从上次结算到现在」这段加进去。停摆时 since 为 0，不计数。 */
+    /* 结算一次账本：把「从上次结算到现在」这段加进去。停摆时 since 为 null，不计数。 */
     function settlePhase(clock){
       if (PHASE.since === null) return PHASE.acc;
       PHASE.acc += Math.max(0, clock - PHASE.since);
@@ -1194,7 +1214,8 @@ var CX = 480, CY = 380;
     if (diskEl.setCurrentTime && prevSmil > 0) diskEl.setCurrentTime(prevSmil);
     /* 新挂的一张盘：SMIL 的钟从 0 起，得把它接回上次离开的位置 */
     else if (diskEl.setCurrentTime && SMIL_T > 0) diskEl.setCurrentTime(SMIL_T);
-    try { if (diskEl.getCurrentTime) SMIL_T = diskEl.getCurrentTime() || 0; } catch (error) {}
+    /* 读到 0 别覆盖账本：那多半是「表还没起」，一覆盖就把太极的钟抹了 */
+    try { if (diskEl.getCurrentTime) { var tNow = diskEl.getCurrentTime(); if (tNow > 0) SMIL_T = tNow; } } catch (error) {}
     if (diskEl.getAnimations) {
       var clock = nowClock();
       /* 「在转」只看真在跑（或等你确认）的会话。跑完亮着绿点不算 ——
@@ -3065,10 +3086,12 @@ var CX = 480, CY = 380;
     destroyed = true;
     /* 走之前把这一段转的账结掉，再记下太极的钟 —— 不结的话，
        从上次重建到离开这段时间就白转了，回来会退回去（退到 0 就是初始位）。 */
-    try { settlePhase(nowClock()); PHASE.since = null; } catch (error) {}
     try {
+      /* 先取太极的钟，再结账：结账会落一次盘，顺序反了写进去的是旧的钟 */
       if (diskEl && diskEl.getCurrentTime) SMIL_T = diskEl.getCurrentTime() || 0;
-      savePhase(PHASE.acc);
+      settlePhase(nowClock());
+      PHASE.since = null;
+      savePhase(PHASE.acc, true);
     } catch (error) {}
     try { clearTimeout(probeTimer); } catch (error) {}
     try { clearTimeout(saveTimer); } catch (error) {}
