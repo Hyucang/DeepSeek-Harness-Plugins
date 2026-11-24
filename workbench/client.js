@@ -408,7 +408,7 @@ window.__ModuleLoader__.load({
 
     const DISK_URL = '/workbench/disk.js';
     /** 盘脚本的版本号：每次改盘都改这里，浏览器就不会拿旧缓存。 */
-    const DISK_REV = '2026-11-24z';
+    const DISK_REV = '2026-11-24a1';
     let diskApiPromise = null;
 
     /** Load the plain browser script once; it registers `window.DshDisk`. */
@@ -494,6 +494,10 @@ window.__ModuleLoader__.load({
     /* ── 自动切回的来处 ──
        只在「停手自动切回」那一下写；自己点八卦盘不写。
        形如 { kind: 'session', id } 或 { kind: 'panel', id }，盘负责把它画出来。 */
+    /* 「开 DSH 设置」的实现在 apply 里（要拿 ctx），可盘挂在 apply 之外，
+       故留一个持有点，挂载时由 apply 填进来。 */
+    let openHostSettings = () => false;
+
     let ORIGIN = null;
     const originWatchers = new Set();
     function setOrigin(value) {
@@ -537,6 +541,8 @@ window.__ModuleLoader__.load({
               onMenu: (payload, point) => {
                 if (typeof latest.current.onMenu === 'function') latest.current.onMenu(payload, point);
               },
+              /* 右旁注（制器 · 二十八宿）就是 DSH 设置的入口 */
+              onOpenSettings: () => { openHostSettings(); },
             });
             if (typeof opts.onHandle === 'function') opts.onHandle(handleRef.current, opts);
             /* 盘刚挂上：把「来处」交给它，之后来处变了再同步 */
@@ -2160,6 +2166,73 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
           console.error('workbench: could not start a session', error);
           return false;
         }
+      };
+
+      /**
+       * 开 DSH 自己的设置（不是这块盘的设置 —— 盘设置是右下那枚「易」印）。
+       *
+       * 框架没有公开「开设置」的方法，但快捷键注册表里有 settings.open 这一条，
+       * 它的 resolve 就是设置壳自己的 actions.open()。请它代跑，等于替你按了 Ctrl+, ：
+       * 不点 DOM、不猜文案、也不依赖侧栏长成什么样。
+       * 万一那条命令还没注册（刚启动、设置面尚未就绪），退一步去点侧栏那枚「更多」里的设置项。
+       */
+      const openDshSettings = () => {
+        let shortcuts;
+        try {
+          shortcuts = ctx.get('shortcuts');
+        } catch (error) {
+          shortcuts = undefined;
+        }
+        const registry = shortcuts ? shortcuts.registry : undefined;
+        const catalog = shortcuts ? shortcuts.catalog : undefined;
+        let ready = false;
+        try {
+          ready = !!(catalog && typeof catalog.getSnapshot === 'function'
+            && catalog.getSnapshot().some((row) => row && row.id === 'settings.open'));
+        } catch (error) {
+          ready = false;
+        }
+        if (registry !== undefined && typeof registry.invoke === 'function' && ready) {
+          try {
+            registry.invoke('settings.open', { region: 'page', modal: null, target: null });
+            return true;
+          } catch (error) {
+            console.warn('workbench: could not open the DSH settings', error);
+          }
+        }
+        return clickDshSettings();
+      };
+
+      openHostSettings = openDshSettings;
+
+      /**
+       * 退路：侧栏底部那枚「更多」是个 aria-haspopup="menu" 的按钮，
+       * 它的菜单第一项就是设置。只在上面那条路走不通时才用。
+       * @returns 有没有点到（点不到就算了，不弹任何东西）。
+       */
+      const clickDshSettings = () => {
+        if (typeof document === 'undefined') return false;
+        let launcher = null;
+        for (const node of document.querySelectorAll('button[aria-haspopup="menu"]')) {
+          const box = node.getBoundingClientRect();
+          if (box.width <= 0 || box.height <= 0) continue;
+          /* 侧栏在左边、在底部：取最靠下的那枚，别取到会话里的右键菜单钮 */
+          if (launcher === null || box.top > launcher.box.top) launcher = { node, box };
+        }
+        if (launcher === null) return false;
+        launcher.node.click();
+        let tries = 0;
+        const pick = () => {
+          const items = [...document.querySelectorAll('[role="menuitem"]')];
+          const hit = items.find((node) => /设置|設定|Settings/iu.test(node.textContent || '')) || items[0];
+          if (hit === undefined) {
+            if (++tries < 20) window.setTimeout(pick, 30);
+            return;
+          }
+          hit.click();
+        };
+        window.setTimeout(pick, 30);
+        return true;
       };
 
       /**
