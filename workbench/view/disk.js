@@ -1305,7 +1305,11 @@ var CX = 520, CY = 420;
       /* 相位用「负延时」写进元素自身：元素一建出来就已经转到该转的位置。
          不依赖浏览器里那些旧动画对象的状态，重建多少次都停在同一角度，
          空转久了也不会自己滑回去。 */
-      var rings = diskEl.querySelectorAll(".ring-out, .ring28, .ring64, .ring64 text");
+      /* 地支那一圈也在转，也得按同一本账拨相位 ——
+         漏了它，会话一结束、盘一重建，那十二个字就跳回初始位，
+         而外三环还停在原处：看着就是「一停就归位」。 */
+      var rings = diskEl.querySelectorAll(
+        ".ring-out, .ring28, .ring64, .ring64 text, .zodiac-ring, .zodiac-ring .zhi");
       var off = Math.round(phase) + "ms";
       for (var ri = 0; ri < rings.length; ri++) {
         if (rings[ri].style) rings[ri].style.setProperty("animation-delay", "-" + off);
