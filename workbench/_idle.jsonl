@@ -62,3 +62,11 @@
 {"at":1795498239293,"kind":"after","declared":{"known":true,"id":"workbench"},"hasEl":true,"visible":true,"rects":1}
 {"at":1795498241007,"kind":"dissolve","ms":1963,"reason":"finished","visibility":"visible","focused":false}
 {"at":1795498547537,"kind":"mount"}
+{"at":1795498568932,"kind":"jump","declared":{"known":true,"id":null},"hasEl":false,"visible":null,"rects":0,"idleFor":15}
+{"at":1795498568932,"kind":"origin","known":true,"from":null,"origin":{"kind":"session","id":"session-2321e305-51ba-4900-82e9-bbbc8bc7bd1d"},"sessionId":"session-2321e305-51ba-4900-82e9-bbbc8bc7bd1d"}
+{"at":1795498568959,"kind":"select","error":null,"declared":{"known":true,"id":"workbench"}}
+{"at":1795498568968,"kind":"mount"}
+{"at":1795498568993,"kind":"dissolve-ready","cssDuration":"1.8s"}
+{"at":1795498569455,"kind":"after","declared":{"known":true,"id":"workbench"},"hasEl":true,"visible":true,"rects":1}
+{"at":1795498570819,"kind":"dissolve","ms":1888,"reason":"finished","visibility":"visible","focused":false}
+{"at":1795498680880,"kind":"mount"}
