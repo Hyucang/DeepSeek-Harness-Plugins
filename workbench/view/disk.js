@@ -908,9 +908,16 @@ var CX = 520, CY = 420;
               'dur="6s" begin="' + CHB2 + '" repeatCount="indefinite"/></circle>';
       }
       /* 位置全由 SMIL 给：cx 管「在哪一圈上」，rotate 管「在圆心哪一侧」。
-         出发点是卦心（120），先破三道爻，再冲进秒轨。 */
+         出发点是卦心（120），先破三道爻，再冲进秒轨。
+
+         落点必须是 R_SEC 本身，不能写死。这一串原先是 60 —— 那是盘放大之前
+         的秒轨半径；d4ce881 把 R_SEC 从 60 提到 64、太极 48 提到 51，
+         这一串没跟着改，于是点落在轨道里侧四个单位，尾弧却仍画在 64 上，
+         看着就是「点没压在圈上」。今改为按 R_SEC 推，以后再挪盘也不会脱轨。 */
+      var RIDE = [96, 96, 86, R_SEC + 12, R_SEC + 2, R_SEC, R_SEC];
+      var RIDE_V = RIDE.join(';');
       function rideX(){
-        return '<animate attributeName="cx" values="96;96;86;74;64;60;60" ' +
+        return '<animate attributeName="cx" values="' + RIDE_V + '" ' +
                'keyTimes="0;.17;.195;.21;.222;.23;1" dur="6s" begin="' + B2 + '" ' +
                'repeatCount="indefinite"/>';
       }
@@ -928,7 +935,7 @@ var CX = 520, CY = 420;
         /* 尾晕：位置故意慢半拍（.02 约 0.12 秒），于是出膛时它落在点后头，
            拖出一小截光。只有滞后才有「拖」—— 同步的两个圆只是同一个圆。 */
         '<circle cy="0" r="4.6" fill="var(--live)" opacity="0">' +
-          '<animate attributeName="cx" values="96;96;86;74;64;60;60" ' +
+          '<animate attributeName="cx" values="' + RIDE_V + '" ' +
           'keyTimes="0;.19;.21;.225;.237;.245;1" dur="6s" begin="' + B2 + '" ' +
           'repeatCount="indefinite"/>' +
           '<animate attributeName="opacity" values="0;0;.36;0;0" ' +
