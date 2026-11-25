@@ -1874,9 +1874,14 @@ var CX = 520, CY = 420;
        设置盘里则一律报回这一支，好把浮层开在它身上。 */
     var zseat = el.getAttribute('data-zseat');
     if (zseat != null){
+      /* 设置盘里一律报回「这一支」，挂没挂功能都一样。
+         以前先认 data-zent：有入口的那几支被它抢走，落到 popSlot ——
+         浮层变成「某某宿」加一条星宿转速（r28！），而空支是完整的一套
+         （清单、入口色、提醒色、地支转速、方向）。同一圈两种浮层，看着像少了半截。 */
+      if (opts.settingsMode) return { kind: 'zhi', id: String(zseat), name: ZHI_CH[Number(zseat)] || '', ids: [] };
       var zent = el.getAttribute('data-zent');
       if (zent) return { kind: 'entry', id: zent, name: el.getAttribute('data-zname') || '', ids: [zent] };
-      return opts.settingsMode ? { kind: 'zhi', id: String(zseat), name: ZHI_CH[Number(zseat)] || '', ids: [] } : null;
+      return null;
     }
     if (el.getAttribute('data-zhi')) return { kind: 'zhi', id: 'zhi', name: '地支', ids: [] };
     if (el.getAttribute('data-scale')) return { kind: 'scale', id: 'scale', name: '刻度盘', ids: [] };
