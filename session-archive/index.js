@@ -534,6 +534,26 @@ function titleFromBrief(brief, fallback) {
   return cleaned === '' ? fallback : cleaned
 }
 
+/**
+ * 从会话快照里取出 cwd 和预设。
+ *
+ * readSurface 的 header 常常是空的，真正的元信息在事件流第一条 `session` 事件上
+ * （cwd / agentPreset 都在顶层，不在 data 里）。
+ */
+function metaOf(events, header) {
+  let cwd = String(header?.cwd ?? header?.meta?.cwd ?? '').trim()
+  let preset = String(header?.agentPreset ?? '').trim()
+
+  for (const event of events) {
+    if (!event || String(event.type ?? '') !== 'session') continue
+    if (cwd === '') cwd = String(event.cwd ?? event.data?.cwd ?? '').trim()
+    if (preset === '') preset = String(event.agentPreset ?? event.data?.agentPreset ?? '').trim()
+    break
+  }
+
+  return { cwd, preset }
+}
+
 function savedAtText(ms) {
   const d = new Date(ms)
   const pad = (n) => String(n).padStart(2, '0')
@@ -750,7 +770,9 @@ export function apply(ctx, config) {
     if (events.length === 0) return { ok: false, reason: 'empty-session' }
 
     const header = (snapshot && (snapshot.header ?? snapshot.meta)) ?? {}
-    const cwd = String(header.cwd ?? snapshot?.cwd ?? '').trim()
+    const source = metaOf(events, header)
+    const cwd = source.cwd
+    const sourcePreset = source.preset
     const title =
       String(givenTitle ?? '').trim() !== '' ? String(givenTitle).trim() : await titleOf(sessionId)
 
@@ -771,8 +793,19 @@ export function apply(ctx, config) {
       try {
         if (typeof registry.resolveByPath === 'function') {
           const found = await registry.resolveByPath(cwd)
-          if (found && found.id) workspaceId = String(found.id)
+          const id = found?.id ?? found?.workspaceId ?? found?.key
+          if (id !== undefined && id !== null && String(id) !== '') workspaceId = String(id)
         }
+      } catch {
+        /* 下面再用列表兜底 */
+      }
+    }
+    // resolveByPath 认不出来时，按路径在工作区列表里比一遍。
+    if (workspaceId === '' && registry && cwd !== '' && typeof registry.list === 'function') {
+      try {
+        const all = (await registry.list()) || []
+        const hit = all.find((item) => String(item?.path ?? '').trim() === cwd)
+        if (hit && hit.id) workspaceId = String(hit.id)
       } catch {
         /* 找不到就留空，按 cwd 建 */
       }
@@ -806,6 +839,7 @@ export function apply(ctx, config) {
       title: displayTitle,
       cwd,
       workspaceId,
+      agentPreset: sourcePreset,
       savedAt,
       stats: info.counts,
       files: info.files.map(([path, count]) => ({ path, count })),
@@ -902,7 +936,8 @@ export function apply(ctx, config) {
 
     // 用户在面板上选的工作区优先；没选就用原会话的，再没有就按 cwd。
     const workspaceId = String(workspaceOverride ?? '').trim() || String(archive.workspaceId ?? '').trim()
-    const presetId = String(presetOverride ?? '').trim()
+    // 用户在面板上选的优先；没选就沿用原会话的预设。
+    const presetId = String(presetOverride ?? '').trim() || String(archive.agentPreset ?? '').trim()
 
     const base = {}
     if (workspaceId !== '') base.workspaceId = workspaceId
@@ -1002,6 +1037,7 @@ export function apply(ctx, config) {
                 title: item.title,
                 cwd: item.cwd,
                 workspaceId: item.workspaceId,
+                agentPreset: item.agentPreset,
                 savedAt: item.savedAt,
                 stats: item.stats,
                 briefMode: item.briefMode,

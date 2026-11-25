@@ -39,6 +39,12 @@ function check(label, condition, extra) {
 
 const EVENTS_RAW = [
   {
+    // 会话元信息就在第一条 session 事件上，cwd 和 agentPreset 都在顶层。
+    type: 'session',
+    cwd: 'E:/DeepSeek插件',
+    agentPreset: 'cordis',
+  },
+  {
     // 真实形态：user 消息没有 data.message，正文在 data.content 上，role 也在 data 上。
     type: 'user/message',
     data: {
@@ -315,12 +321,11 @@ const aiServices = {
     async readSurface(id) {
       if (String(id).startsWith('session-old')) {
         surfaceCalls += 1
-        // 前两次是「读原会话」和「记下投递前的位置」，之后那次要能拿到新写好的交接书。
+        // 故意不给 header：验证能从 session 事件里取出 cwd 和预设。
         if (surfaceCalls <= 2) {
-          return { header: { cwd: 'E:/DeepSeek插件' }, events: EVENTS }
+          return { events: EVENTS }
         }
         return {
-          header: { cwd: 'E:/DeepSeek插件' },
           events: [
             ...EVENTS,
             {
@@ -333,7 +338,7 @@ const aiServices = {
           ],
         }
       }
-      return { header: { cwd: 'E:/DeepSeek插件' }, events: EVENTS }
+      return { events: EVENTS }
     },
     async readTitleSnapshots() {
       return [{ title: '会话存档插件' }]
@@ -376,6 +381,8 @@ check('走的是模型路径', aiSaved.body?.archive?.briefMode === 'model', aiS
 check('正文是模型写的', aiSaved.body?.archive?.brief === HANDOFF_TEXT)
 check('源会话被归档', aiSaved.body?.archived === true, aiSaved.body?.archived)
 check('归档的是当前会话', archiveCalls[0] === 'session-old-2', archiveCalls[0])
+check('cwd 从 session 事件里取到了', aiSaved.body?.archive?.cwd === 'E:/DeepSeek插件', aiSaved.body?.archive?.cwd)
+check('原会话预设记录下来了', aiSaved.body?.archive?.agentPreset === 'cordis', aiSaved.body?.archive?.agentPreset)
 const sentText2 = promptCalls[promptCalls.length - 1]?.options?.content?.[0]?.text ?? ''
 check('投递里只点名了技能', sentText2.includes('project-handoff'))
 check('投递里没有贴技能全文', !sentText2.includes('## 写完之后自查'))

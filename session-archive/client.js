@@ -596,7 +596,13 @@ window.__ModuleLoader__.load({
                       value: pickPreset,
                       onChange: (event) => setPickPreset(event.target.value),
                     },
-                    h('option', { value: '' }, '不指定（用 DSH 当前默认）'),
+                    h(
+                      'option',
+                      { value: '' },
+                      item.agentPreset
+                        ? `沿用原会话（${presetLabel({ id: item.agentPreset })})`
+                        : '不指定（用 DSH 当前默认）',
+                    ),
                     ...[...(targets?.presets ?? [])]
                       .sort((a, b) => Number(a?.order ?? 999) - Number(b?.order ?? 999))
                       .map((preset) =>
