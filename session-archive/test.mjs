@@ -121,7 +121,16 @@ const services = {
       return { header: { cwd: 'E:/DeepSeek插件' }, events: EVENTS }
     },
     async readTitleSnapshots() {
-      return [{ title: '会话存档插件' }]
+      // 真实返回是 PromiseSettledResult 数组，value 里带着源会话 header。
+      return [
+        {
+          status: 'fulfilled',
+          value: {
+            title: '会话存档插件',
+            header: { cwd: 'E:/DeepSeek插件', agentPreset: 'cordis' },
+          },
+        },
+      ]
     },
   },
   sessionController: {
@@ -364,7 +373,15 @@ const aiServices = {
       return { events: EVENTS }
     },
     async readTitleSnapshots() {
-      return [{ title: '会话存档插件' }]
+      return [
+        {
+          status: 'fulfilled',
+          value: {
+            title: '会话存档插件',
+            header: { cwd: 'E:/DeepSeek插件', agentPreset: 'cordis' },
+          },
+        },
+      ]
     },
   },
   sessionController: {

@@ -586,20 +586,38 @@ export function apply(ctx, config) {
     }
   }
 
+  /**
+   * 从 readTitleSnapshots 里取出会话的标题、cwd 和预设。
+   *
+   * 它返回的是 PromiseSettledResult 数组，真数据在 value 上：`{ header, title }`。
+   * header 就是源会话头，cwd 和 agentPreset 都在里面——之前直接读 first.title，
+   * 读到的永远是 undefined。
+   */
+  async function sourceInfo(sessionId) {
+    const sessionQuery = svc('sessionQuery')
+    if (!sessionQuery || typeof sessionQuery.readTitleSnapshots !== 'function') return null
+    try {
+      const snaps = await sessionQuery.readTitleSnapshots([sessionId])
+      const entry = Array.isArray(snaps) ? snaps[0] : undefined
+      if (!entry || typeof entry !== 'object') return null
+      if (entry.status === 'rejected') return null
+      const value = entry.status === 'fulfilled' ? entry.value : entry
+      if (!value || typeof value !== 'object') return null
+      const header = value.header ?? value.sourceHeader ?? {}
+      return {
+        title: String(value.title ?? value.displayTitle ?? header.title ?? '').trim(),
+        cwd: String(header.cwd ?? '').trim(),
+        preset: String(header.agentPreset ?? header.preset ?? '').trim(),
+      }
+    } catch {
+      return null
+    }
+  }
+
   /** 会话标题：优先问 sessionQuery，问不到就退回 sessionId。 */
   async function titleOf(sessionId) {
-    const sessionQuery = svc('sessionQuery')
-    if (sessionQuery && typeof sessionQuery.readTitleSnapshots === 'function') {
-      try {
-        const snaps = await sessionQuery.readTitleSnapshots([sessionId])
-        const first = Array.isArray(snaps) ? snaps[0] : undefined
-        const title = first && (first.title ?? first.displayTitle ?? first.name)
-        if (typeof title === 'string' && title.trim() !== '') return title.trim()
-      } catch {
-        /* 退回 sessionId */
-      }
-    }
-    return sessionId
+    const info = await sourceInfo(sessionId)
+    return info !== null && info.title !== '' ? info.title : sessionId
   }
 
   /** 取 seq 大于 sinceSeq 的全部助手文字。 */
@@ -810,8 +828,19 @@ export function apply(ctx, config) {
         }
       }
     }
+    // readTitleSnapshots 的 value 里带着源会话 header：cwd 和预设都能从这儿补上。
+    const src = await sourceInfo(sessionId)
+    if (src !== null) {
+      if (cwd === '') cwd = src.cwd
+      if (sourcePreset === '') sourcePreset = src.preset
+    }
+
     const title =
-      String(givenTitle ?? '').trim() !== '' ? String(givenTitle).trim() : await titleOf(sessionId)
+      String(givenTitle ?? '').trim() !== ''
+        ? String(givenTitle).trim()
+        : src !== null && src.title !== ''
+          ? src.title
+          : sessionId
 
     const info = digest(events)
     const savedAt = Date.now()
