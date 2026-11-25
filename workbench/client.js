@@ -2362,22 +2362,29 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
         }, FrameStatusBar),
       );
 
-      /* ── 起来就在盘上 ──
-         布局是「刷新即重置」的（见 ui-layout 文档）：重启之后中栏回到「看一条会话」，
-         侧栏也回到展开的 280。这块盘要的是打开就在，故在本次启动的头几秒替它占位：
-         中栏摆到盘上，侧栏收成那条窄轨。
+      /* ── 重启之后：面板照旧，侧栏收着 ──
+         面板这件事宿主本来不记账（activePanelId 只在内存里，初值 null），
+         所以「在哪块面板上关的，起来还在哪块」得由这块盘替它记一笔：
+         变了就写进 localStorage；回到会话界面（null）就把键清掉，表示不必恢复。
 
-         只做一次 —— sessionStorage 记着本页已经摆过，改代码热重载时不会把
-         正在看会话的人拽回盘上。万一宿主的 sessionStorage 跨启动也留着，
-         另加一条「页面刚起来不到三秒」的旁证，保证重启后一定摆得成。 */
+         侧栏则一定要收：布局是「刷新即重置」的，展开的 280 会横在前面挡着盘。
+
+         两件事都只在本次启动做一次 —— sessionStorage 记着，改代码热重载时
+         不会把用户刚展开的侧栏又折回去，也不会把正在看的东西切走。 */
+      const LAST_PANEL_KEY = 'dsh-wb-last-panel-v1';
+      /* 启动时「恢复上次面板」做完没有。做完之前不记账，
+         否则刚起来那一帧的 null 会把上一次的记录抹掉。 */
+      let panelSettled = false;
+
       ctx.effect(() => {
         const BOOT_KEY = 'dsh-wb-boot-v1';
         let seen = false;
         try { seen = window.sessionStorage.getItem(BOOT_KEY) === '1'; } catch (error) { seen = false; }
         let fresh = true;
         try { fresh = window.performance.now() < 3000; } catch (error) { fresh = false; }
-        if (seen && !fresh) return;
-        try { window.sessionStorage.setItem(BOOT_KEY, '1'); } catch (error) { /* 无痕：照做一次 */ }
+        if (!seen || fresh) {
+          try { window.sessionStorage.setItem(BOOT_KEY, '1'); } catch (error) { /* 无痕：照做一次 */ }
+        }
 
         /* 侧栏现在有多宽：折叠是 0（Windows 原生标题栏）或 56（那条窄轨），
            展开是 264～420。认框架自己那份三栏 grid —— 它的第二列是 minmax，
@@ -2394,32 +2401,94 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
           return null;
         };
 
-        let tries = 0;
-        let settled = false;
-        const land = () => {
-          tries += 1;
-          const here = activePanelFromStore();
-          /* null 就是「正在看一条会话」—— 正是要替它让位的状态 */
-          if (!here.known || here.id === null) openWorkbench();
+        let waited = 0;
+        let folded = 0;
+        let restored = false;
+        const boot = () => {
+          waited += 1;
 
-          let folded = false;
+          /* 一、把上次那块面板放回来。面板还没注册时 selectPanel 会抛，
+                所以放在这个重试环里试，而不是一次性调用。 */
+          if (!restored) {
+            let last = null;
+            try { last = window.localStorage.getItem(LAST_PANEL_KEY); } catch (error) { last = null; }
+            if (!last) restored = true;               /* 上次就是会话界面，不必动 */
+            else {
+              try {
+                ctx.layout.selectPanel(last);
+                restored = true;
+              } catch (error) {
+                /* 面板没注册：可能刚起来还没好，也可能那个插件已经卸了。
+                   先当没注册继续等，等到次数用完就放手，别把人卡在空白上。 */
+                if (waited >= 16) restored = true;
+              }
+            }
+          }
+
+          /* 二、收侧栏 */
           const width = sidebarWidth();
-          if (width === null) folded = true;          /* 还没排出来，下一步再量 */
-          else if (width > 120) {
-            try { ctx.layout.toggleSidebar(); folded = true; } catch (error) {
+          const finish = () => {
+            /* 面板还没恢复成功就再等一轮 —— 刚起来时 main 槽常常还空着 */
+            if (!restored && waited < 16) { setTimeout(boot, 150); return; }
+            panelSettled = true;
+          };
+          if (width === null) {
+            if (waited < 16) setTimeout(boot, 150);
+            else panelSettled = true;
+            return;
+          }
+          if (width > 120 && folded < 2) {
+            folded += 1;
+            try { ctx.layout.toggleSidebar(); } catch (error) {
               console.error('workbench: could not collapse the sidebar', error);
             }
-          } else folded = true;                        /* 本来就收着 */
-
-          const now = activePanelFromStore();
-          const onDisk = now.known && now.id === PANEL_ID;
-          if ((onDisk || !now.known) && folded && width !== null) settled = true;
-          if (!settled && tries < 10) setTimeout(land, 120);
+            /* 收完再量一眼：宿主在启动瞬间会重排一次，头一次翻可能被冲掉。
+               只许补一次，绝不会来回翻。 */
+            setTimeout(boot, 220);
+            return;
+          }
+          finish();
         };
-        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(land, 40));
-        else setTimeout(land, 60);
-        return () => {};
-      }, 'workbench: open on boot');
+
+        if (!seen || fresh) {
+          if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(boot, 40));
+          else setTimeout(boot, 60);
+        } else {
+          /* 本次页面已经启动过了（热重载）：不恢复、不收，但记账要放开 */
+          panelSettled = true;
+        }
+
+        /* 万一重试环被什么打断，四秒后无论如何放开记账，别让它永远不记 */
+        const guard = setTimeout(() => { panelSettled = true; }, 4000);
+        return () => { try { clearTimeout(guard); } catch (error) {} };
+      }, 'workbench: boot, panel and sidebar');
+
+      /* 记住当前面板。只在启动恢复做完之后开始写，否则会把旧记录抹掉。 */
+      ctx.effect(() => {
+        let lastSaved;
+        const remember = () => {
+          if (!panelSettled) return;
+          const here = activePanelFromStore();
+          if (!here.known) return;
+          const next = here.id === null ? '' : String(here.id);
+          if (next === lastSaved) return;             /* 同值不重复落盘 */
+          lastSaved = next;
+          try {
+            if (next === '') window.localStorage.removeItem(LAST_PANEL_KEY);
+            else window.localStorage.setItem(LAST_PANEL_KEY, next);
+          } catch (error) { /* 存不了就下次回会话界面，不影响用 */ }
+        };
+        const info = ctx.layout && ctx.layout.panelInfo;
+        let stop = null;
+        if (info && typeof info.subscribe === 'function') {
+          try { stop = info.subscribe(remember); } catch (error) { stop = null; }
+        }
+        if (typeof stop !== 'function') {
+          const timer = setInterval(remember, 1000);
+          stop = () => clearInterval(timer);
+        }
+        return () => { try { if (typeof stop === 'function') stop(); } catch (error) {} };
+      }, 'workbench: remember the panel');
     }
 
     return {
