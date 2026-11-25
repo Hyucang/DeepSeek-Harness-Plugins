@@ -24,6 +24,7 @@ window.__ModuleLoader__.load({
     const ROUTE_SEEN = '/session-archive/seen'
     const ROUTE_UPDATE = '/session-archive/update'
     const ROUTE_JOB = '/session-archive/job'
+    const ROUTE_TARGETS = '/session-archive/targets'
 
     const CSS = [
       '.sa-page{position:relative;box-sizing:border-box;height:100%;overflow:hidden;display:flex;flex-direction:column;' +
@@ -102,6 +103,13 @@ window.__ModuleLoader__.load({
         'font-size:12px;line-height:19px;' +
         'font-family:var(--dsw-font-mono,ui-monospace,SFMono-Regular,Menlo,monospace)}',
       '.sa-editRow{display:flex;align-items:center;gap:6px}',
+      '.sa-pick{margin-top:10px;display:flex;flex-direction:column;gap:8px;' +
+        'padding:10px 12px;border-radius:8px;background:var(--dsw-alias-bg-layer-2)}',
+      '.sa-pickRow{display:flex;align-items:center;gap:8px;font-size:12px}',
+      '.sa-pickRow > span{flex:none;min-width:52px;color:var(--dsw-alias-label-secondary)}',
+      '.sa-select{flex:1;min-width:0;padding:3px 6px;border-radius:6px;font-size:12px;' +
+        'border:1px solid var(--dsw-alias-border-subtle,rgba(128,128,128,.22));' +
+        'background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}',
     ].join('')
 
     /** 由 apply 里的 ctx.inject 填上；接档成功后用它把界面切到新会话。 */
@@ -327,6 +335,10 @@ window.__ModuleLoader__.load({
       const [editingId, setEditingId] = React.useState('')
       const [draft, setDraft] = React.useState('')
       const [saving, setSaving] = React.useState(false)
+      const [targets, setTargets] = React.useState(null)
+      const [picking, setPicking] = React.useState('')
+      const [pickWorkspace, setPickWorkspace] = React.useState('')
+      const [pickPreset, setPickPreset] = React.useState('')
       const [toast, setToast] = React.useState(null)
 
       const load = React.useCallback(async () => {
@@ -361,13 +373,43 @@ window.__ModuleLoader__.load({
         return () => clearTimeout(timer)
       }, [toast])
 
-      const resume = React.useCallback(
+      /** 第一步：展开选择题，让用户挑工作区和预设。 */
+      const beginResume = React.useCallback(
+        async (item) => {
+          if (picking === item.id) {
+            setPicking('')
+            return
+          }
+          setPicking(item.id)
+          setPickWorkspace('')
+          setPickPreset('')
+          if (targets === null) {
+            try {
+              const value = await api(ROUTE_TARGETS)
+              setTargets({
+                workspaces: Array.isArray(value.workspaces) ? value.workspaces : [],
+                presets: Array.isArray(value.presets) ? value.presets : [],
+              })
+            } catch {
+              setTargets({ workspaces: [], presets: [] })
+            }
+          }
+        },
+        [picking, targets],
+      )
+
+      /** 第二步：按选好的目标新建会话并投递交接书。 */
+      const confirmResume = React.useCallback(
         async (item) => {
           if (busyId !== '') return
           setBusyId(item.id)
           try {
-            const result = await api(`${ROUTE_RESUME}?id=${encodeURIComponent(item.id)}`)
+            const params = new URLSearchParams({ id: item.id })
+            if (pickWorkspace !== '') params.set('workspace', pickWorkspace)
+            if (pickPreset !== '') params.set('preset', pickPreset)
+            const result = await api(`${ROUTE_RESUME}?${params.toString()}`)
             const sessionId = String(result?.sessionId ?? '')
+            setPicking('')
             if (result?.promptFailed === true) {
               setToast({ message: `已新建会话，但存档没发进去。手动粘贴：${item.title}` })
             } else if (sessionId !== '') {
@@ -382,7 +424,7 @@ window.__ModuleLoader__.load({
             setBusyId('')
           }
         },
-        [busyId],
+        [busyId, pickPreset, pickWorkspace],
       )
 
       const remove = React.useCallback(
@@ -465,8 +507,13 @@ window.__ModuleLoader__.load({
             { className: 'sa-actions' },
             h(
               'button',
-              { type: 'button', className: 'sa-btn primary', disabled: busy, onClick: () => resume(item) },
-              busy ? '接档中…' : '接档新建会话',
+              {
+                type: 'button',
+                className: 'sa-btn primary',
+                disabled: busy,
+                onClick: () => beginResume(item),
+              },
+              busy ? '接档中…' : picking === item.id ? '收起' : '接档新建会话',
             ),
             h(
               'button',
@@ -498,6 +545,68 @@ window.__ModuleLoader__.load({
               '删除',
             ),
           ),
+          picking === item.id
+            ? h(
+                'div',
+                { className: 'sa-pick' },
+                h(
+                  'label',
+                  { className: 'sa-pickRow' },
+                  h('span', null, '工作区'),
+                  h(
+                    'select',
+                    {
+                      className: 'sa-select',
+                      value: pickWorkspace,
+                      onChange: (event) => setPickWorkspace(event.target.value),
+                    },
+                    h('option', { value: '' }, '沿用原工作区'),
+                    ...(targets?.workspaces ?? []).map((workspace) =>
+                      h('option', { key: workspace.id, value: workspace.id }, workspace.name),
+                    ),
+                  ),
+                ),
+                h(
+                  'label',
+                  { className: 'sa-pickRow' },
+                  h('span', null, '预设'),
+                  h(
+                    'select',
+                    {
+                      className: 'sa-select',
+                      value: pickPreset,
+                      onChange: (event) => setPickPreset(event.target.value),
+                    },
+                    h('option', { value: '' }, '默认'),
+                    ...(targets?.presets ?? []).map((preset) =>
+                      h('option', { key: preset.id, value: preset.id }, preset.name),
+                    ),
+                  ),
+                ),
+                targets === null
+                  ? h('div', { className: 'sa-meta' }, '正在读取工作区列表…')
+                  : null,
+                h(
+                  'div',
+                  { className: 'sa-editRow' },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'sa-btn primary',
+                      disabled: busy,
+                      onClick: () => confirmResume(item),
+                    },
+                    busy ? '接档中…' : '确认接档',
+                  ),
+                  h(
+                    'button',
+                    { type: 'button', className: 'sa-btn', onClick: () => setPicking('') },
+                    '取消',
+                  ),
+                ),
+              )
+            : null,
           editing
             ? h(
                 'div',

@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
 export const name = 'session-archive-host'
-export const inject = ['webServer', 'sessionQuery', 'sessionController', 'workspaceRegistry']
+export const inject = ['webServer', 'sessionQuery', 'sessionController', 'workspaceRegistry', 'agentPresets']
 
 const DATA_DIR = join(homedir(), '.dsh', 'session-archive')
 const ARCHIVES_PATH = join(DATA_DIR, 'archives.json')
@@ -31,6 +31,7 @@ const ROUTE_SEEN = '/session-archive/seen'
 const ROUTE_STATUS = '/session-archive/status'
 const ROUTE_UPDATE = '/session-archive/update'
 const ROUTE_JOB = '/session-archive/job'
+const ROUTE_TARGETS = '/session-archive/targets'
 
 /** 后台整理任务。整理要读完整会话再跑两个子智能体，可能十几分钟，不能靠一条长连接等。 */
 const jobs = new Map()
@@ -516,6 +517,23 @@ function cleanHandoff(text) {
   return start > 0 ? value.slice(start).trim() : value
 }
 
+/**
+ * 从交接书正文里取标题：第一行通常是「# 某某 交接书」，取「某某」。
+ * 取不到就用原来的会话标题兜底。
+ */
+function titleFromBrief(brief, fallback) {
+  const line = String(brief ?? '')
+    .split('\n')
+    .find((row) => row.trim().startsWith('# '))
+  if (line === undefined) return fallback
+  const raw = line.replace(/^#\s*/, '').trim()
+  const cleaned = raw
+    .replace(/交接书\s*$/, '')
+    .replace(/[：:—\-–\s]+$/, '')
+    .trim()
+  return cleaned === '' ? fallback : cleaned
+}
+
 function savedAtText(ms) {
   const d = new Date(ms)
   const pad = (n) => String(n).padStart(2, '0')
@@ -779,10 +797,13 @@ export function apply(ctx, config) {
       brief = buildBrief(meta, info)
     }
 
+    // 标题用 AI 总结出来的那个，比 session-xxx 有信息量。
+    const displayTitle = briefMode === 'model' ? titleFromBrief(brief, title) : title
+
     const archive = {
       id: `arch-${savedAt.toString(36)}-${randomUUID().slice(0, 8)}`,
       sessionId,
-      title,
+      title: displayTitle,
       cwd,
       workspaceId,
       savedAt,
@@ -811,7 +832,59 @@ export function apply(ctx, config) {
     return { ok: true, archive, total: Math.min(saved, MAX_ARCHIVES), archived }
   }
 
-  async function resumeArchive(id) {
+  /** 接档时可选的目标：工作区和预设。拿不到的就返回空列表，前端只是少一个下拉。 */
+  function listTargets() {
+    let workspaces = []
+    const registry = svc('workspaceRegistry')
+    if (registry && typeof registry.list === 'function') {
+      try {
+        const items = registry.list() || []
+        workspaces = items
+          .map((item) => ({
+            id: String(item?.id ?? ''),
+            name: String(item?.name ?? item?.path ?? item?.id ?? ''),
+            path: String(item?.path ?? ''),
+          }))
+          .filter((item) => item.id !== '')
+      } catch {
+        workspaces = []
+      }
+    }
+
+    let presets = []
+    const agentPresets = svc('agentPresets')
+    if (agentPresets) {
+      for (const method of ['list', 'all', 'listPresets', 'values', 'getSnapshot']) {
+        const fn = agentPresets[method]
+        if (typeof fn !== 'function') continue
+        try {
+          const value = fn.call(agentPresets)
+          const arr = Array.isArray(value)
+            ? value
+            : value && Array.isArray(value.items)
+              ? value.items
+              : value && Array.isArray(value.values)
+                ? value.values
+                : undefined
+          if (arr !== undefined) {
+            presets = arr
+              .map((item) => ({
+                id: String(item?.id ?? item?.key ?? ''),
+                name: String(item?.name ?? item?.id ?? ''),
+              }))
+              .filter((item) => item.id !== '')
+            break
+          }
+        } catch {
+          /* 换下一个方法 */
+        }
+      }
+    }
+
+    return { workspaces, presets }
+  }
+
+  async function resumeArchive(id, workspaceOverride, presetOverride) {
     const all = await readArchives()
     const archive = all.find((item) => item && item.id === id)
     if (!archive) return { ok: false, reason: 'not-found' }
@@ -821,19 +894,26 @@ export function apply(ctx, config) {
       return { ok: false, reason: 'session-controller-unavailable' }
     }
 
-    // 优先与原会话同一个工作区；没有就用它当时的 cwd。
+    // 用户在面板上选的工作区优先；没选就用原会话的，再没有就按 cwd。
+    const workspaceId = String(workspaceOverride ?? '').trim() || String(archive.workspaceId ?? '').trim()
+    const presetId = String(presetOverride ?? '').trim()
+
+    const base = {}
+    if (workspaceId !== '') base.workspaceId = workspaceId
+    else if (String(archive.cwd ?? '').trim() !== '') base.cwd = String(archive.cwd).trim()
+    if (presetId !== '') base.agentPreset = presetId
+
     let created = null
-    const workspaceId = String(archive.workspaceId ?? '').trim()
-    if (workspaceId !== '') {
-      try {
-        created = await controller.create({ workspaceId })
-      } catch {
-        created = null
-      }
+    try {
+      created = await controller.create(base)
+    } catch {
+      created = null
     }
-    if (created === null && String(archive.cwd ?? '').trim() !== '') {
+    // 带预设建不起来就退回不带预设——总比一个新会话都开不出来强。
+    if (created === null && presetId !== '') {
+      delete base.agentPreset
       try {
-        created = await controller.create({ cwd: String(archive.cwd).trim() })
+        created = await controller.create(base)
       } catch {
         created = null
       }
@@ -850,14 +930,19 @@ export function apply(ctx, config) {
     if (sessionId === '') return { ok: false, reason: 'create-failed' }
 
     if (typeof controller.prompt === 'function') {
+      // 和整理时同一个坑：prompt 的第二个参数是 AbortSignal，不传直接抛错。
+      const abort = new AbortController()
       try {
-        await controller.prompt({
-          requestId: randomUUID(),
-          sessionId,
-          mode: 'queue',
-          content: [{ type: 'text', text: String(archive.brief ?? '') }],
-          clientTimeZone: 'Asia/Shanghai',
-        })
+        await controller.prompt(
+          {
+            requestId: randomUUID(),
+            sessionId,
+            mode: 'queue',
+            content: [{ type: 'text', text: String(archive.brief ?? '') }],
+            clientTimeZone: 'Asia/Shanghai',
+          },
+          abort.signal,
+        )
       } catch (error) {
         // 会话已经建好了，只是没把话送进去。把 sessionId 交回前端，让它提示用户手动发。
         return {
@@ -1010,13 +1095,18 @@ export function apply(ctx, config) {
         path: ROUTE_RESUME,
         handler: async (req, res) => {
           if (!guard(req, res)) return
-          const id = (query(req).get('id') ?? '').trim()
+          const params = query(req)
+          const id = (params.get('id') ?? '').trim()
           if (id === '') {
             sendJson(res, 400, { ok: false, reason: 'missing-id' })
             return
           }
           try {
-            const result = await resumeArchive(id)
+            const result = await resumeArchive(
+              id,
+              params.get('workspace') ?? '',
+              params.get('preset') ?? '',
+            )
             sendJson(res, result.ok ? 200 : 409, result)
           } catch (error) {
             sendJson(res, 500, { ok: false, reason: 'resume-failed', detail: String(error?.message ?? error) })
@@ -1104,6 +1194,22 @@ export function apply(ctx, config) {
             sendJson(res, found ? 200 : 404, found ? { ok: true, archive: found } : { ok: false, reason: 'not-found' })
           } catch (error) {
             sendJson(res, 500, { ok: false, reason: 'update-failed', detail: String(error?.message ?? error) })
+          }
+        },
+      }),
+    )
+
+    // 接档时能选的工作区和预设。
+    disposers.push(
+      webServer.register({
+        kind: 'exact',
+        path: ROUTE_TARGETS,
+        handler: async (req, res) => {
+          if (!guard(req, res)) return
+          try {
+            sendJson(res, 200, { ok: true, ...listTargets() })
+          } catch (error) {
+            sendJson(res, 500, { ok: false, reason: 'targets-failed', detail: String(error?.message ?? error) })
           }
         },
       }),
