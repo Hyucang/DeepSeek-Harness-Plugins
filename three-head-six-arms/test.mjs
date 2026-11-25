@@ -268,6 +268,8 @@ const alphaCategory = first.body.catalog.tools.find((tool) => tool.name === 'alp
 assert.equal(alphaCategory.category, 'plugin', '非官方、非 MCP 的工具归插件类')
 const pingCategory = first.body.catalog.tools.find((tool) => tool.name === 'mcp__demo__ping')
 assert.equal(pingCategory.category, 'mcp', 'mcp__ 前缀归 MCP 类')
+const officeCategory = first.body.catalog.tools.find((tool) => tool.name === 'office_render')
+if (officeCategory !== undefined) assert.equal(officeCategory.category, 'official', 'Office 工具属于官方内置')
 
 /* ───────────── 1.5 会话面板只列本会话可见的工具，全局页才用并集 ───────────── */
 

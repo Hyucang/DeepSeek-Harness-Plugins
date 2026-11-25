@@ -29,6 +29,9 @@ export const OFFICIAL_TOOL_NAMES = new Set([
   'list_subagent_models',
   // 以下 9 个不在 tool-* 包里，或名字由配置决定
   'subagent', 'subagent_fork', 'workflow', 'exit_plan_mode',
+  'subagent_claude_code',
+  // deliverables/office 包：按技能激活，也属于官方内置
+  'office_create', 'office_render', 'office_convert', 'office_recalculate',
   'list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource',
   'plugin_manager', 'plugin_market',
 ])

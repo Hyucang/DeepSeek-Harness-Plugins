@@ -442,10 +442,24 @@ window.__ModuleLoader__.load({
         showToast(String(err?.message ?? err))
       }
 
+      const applyTasks = (result) => setTasks(sortByOrder(result.tasks ?? []))
+
+      /** 正常加载：成功即清掉上一次留下的错误提示。 */
       const load = React.useCallback(() => {
         api('/tasks')
-          .then((result) => setTasks(sortByOrder(result.tasks ?? [])))
+          .then((result) => {
+            applyTasks(result)
+            setError('')
+          })
           .catch(fail)
+      }, [])
+
+      /**
+       * 失败回滚专用：只把数据拉回真实状态，不清错误提示 ——
+       * 调用方紧接着就 fail()，这里清掉的话用户什么都看不到。
+       */
+      const reload = React.useCallback(() => {
+        api('/tasks').then(applyTasks).catch(() => {})
       }, [])
 
       React.useEffect(() => {
@@ -546,6 +560,7 @@ window.__ModuleLoader__.load({
         api(`/tasks/add?title=${encodeURIComponent(title)}`, true)
           .then((result) => {
             setTasks((prev) => sortByOrder((prev ?? []).map((task) => (task.id === tempId ? result.task : task))))
+            setError('')
           })
           .catch((err) => {
             setTasks((prev) => (prev ?? []).filter((task) => task.id !== tempId))
@@ -569,10 +584,12 @@ window.__ModuleLoader__.load({
         for (const key of ['title', 'note', 'status', 'priority', 'order']) {
           if (patch[key] !== undefined) params.set(key, String(patch[key]))
         }
-        api(`/tasks/set?${params.toString()}`, true).catch((err) => {
-          load()
-          fail(err)
-        })
+        api(`/tasks/set?${params.toString()}`, true)
+          .then(() => setError(''))
+          .catch((err) => {
+            reload()
+            fail(err)
+          })
       }
 
       const toggleTask = (task) => {
@@ -584,10 +601,12 @@ window.__ModuleLoader__.load({
         const snapshot = { ...task }
         setTasks((prev) => (prev ?? []).filter((item) => item.id !== task.id))
         if (expandedId === task.id) setExpandedId(null)
-        api(`/tasks/delete?id=${encodeURIComponent(task.id)}`, true).catch((err) => {
-          load()
-          fail(err)
-        })
+        api(`/tasks/delete?id=${encodeURIComponent(task.id)}`, true)
+          .then(() => setError(''))
+          .catch((err) => {
+            reload()
+            fail(err)
+          })
         showToast('已删除 1 个任务', {
           label: '撤销',
           run: () => {
@@ -608,10 +627,12 @@ window.__ModuleLoader__.load({
         const removed = list.filter((task) => task.status === 'done')
         if (removed.length === 0) return
         setTasks((prev) => (prev ?? []).filter((task) => task.status !== 'done'))
-        api('/tasks/clear?status=done', true).catch((err) => {
-          load()
-          fail(err)
-        })
+        api('/tasks/clear?status=done', true)
+          .then(() => setError(''))
+          .catch((err) => {
+            reload()
+            fail(err)
+          })
         showToast(`已清除 ${removed.length} 个已完成`)
       }
 
@@ -654,16 +675,20 @@ window.__ModuleLoader__.load({
         setTasks(reordered)
 
         if (moved.status !== moving.status) {
-          api(`/tasks/set?id=${encodeURIComponent(moved.id)}&status=${moved.status}`, true).catch((err) => {
-            load()
-            fail(err)
-          })
+          api(`/tasks/set?id=${encodeURIComponent(moved.id)}&status=${moved.status}`, true)
+            .then(() => setError(''))
+            .catch((err) => {
+              reload()
+              fail(err)
+            })
         }
         const ids = reordered.map((item) => item.id).join(',')
-        api(`/tasks/reorder?ids=${encodeURIComponent(ids)}`, true).catch((err) => {
-          load()
-          fail(err)
-        })
+        api(`/tasks/reorder?ids=${encodeURIComponent(ids)}`, true)
+          .then(() => setError(''))
+          .catch((err) => {
+            reload()
+            fail(err)
+          })
       }
 
       const shownCount = visible.length
