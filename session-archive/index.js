@@ -1,0 +1,1150 @@
+/**
+ * 会话存档 —— Host 半。
+ *
+ * 只做四件事，不碰会话日志正文、不改任何会话：
+ *   1. 存档：读一条会话的全部事件，结构化成「背景 / 结论 / 动过的文件 / 跑过的命令」，
+ *      落盘成一条存档。不调模型，所以不花钱、也不用等。
+ *   2. 列表：给面板列全部存档。
+ *   3. 删除：丢掉一条存档。
+ *   4. 接档：按存档新建一条会话，并把存档正文当作第一条消息发进去。
+ *
+ * 宿主 webServer 只收 GET，所以写操作走查询参数，并额外要求 `x-dsh-client: 1` 头，
+ * 挡住浏览器预取和第三方页面误触发。
+ */
+
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+
+export const name = 'session-archive-host'
+export const inject = ['webServer', 'sessionQuery', 'sessionController', 'workspaceRegistry']
+
+const DATA_DIR = join(homedir(), '.dsh', 'session-archive')
+const ARCHIVES_PATH = join(DATA_DIR, 'archives.json')
+
+const ROUTE_LIST = '/session-archive/list'
+const ROUTE_SAVE = '/session-archive/save'
+const ROUTE_DELETE = '/session-archive/delete'
+const ROUTE_RESUME = '/session-archive/resume'
+const ROUTE_SEEN = '/session-archive/seen'
+const ROUTE_STATUS = '/session-archive/status'
+const ROUTE_UPDATE = '/session-archive/update'
+const ROUTE_JOB = '/session-archive/job'
+
+/** 后台整理任务。整理要读完整会话再跑两个子智能体，可能十几分钟，不能靠一条长连接等。 */
+const jobs = new Map()
+const JOB_KEEP_MS = 6 * 60 * 60 * 1000
+
+/** 客户端来过没有、注入了几个按钮：只用于诊断，不参与业务。 */
+const runtime = { clientSeenAt: 0, clientRows: 0, clientNote: '', lastError: '', lastErrorAt: 0 }
+
+/** 存档条数上限：超出后丢掉最旧的，避免这个文件无限长。 */
+const MAX_ARCHIVES = 200
+const MAX_USER_TURNS = 40
+const MAX_ASSISTANT_TURNS = 20
+const MAX_FILES = 60
+const MAX_COMMANDS = 25
+const MAX_USER_CHARS = 1200
+const MAX_ASSISTANT_CHARS = 700
+
+function isLoopbackHost(hostHeader) {
+  const host = String(hostHeader ?? '').trim().toLowerCase()
+  return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host)
+}
+
+function sendJson(res, status, body) {
+  const text = JSON.stringify(body)
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'content-length': Buffer.byteLength(text),
+  })
+  res.end(text)
+}
+
+/** 读 POST 的 JSON body。宿主的 webServer 不在注册时分方法，由 handler 自己看 req.method。 */
+function readJsonBody(req, limitBytes = 262144) {
+  return new Promise((resolve, reject) => {
+    let size = 0
+    const chunks = []
+    req.on('data', (chunk) => {
+      size += chunk.length
+      if (size > limitBytes) {
+        reject(new Error('请求体过大'))
+        try {
+          req.destroy()
+        } catch {
+          /* 已经断了 */
+        }
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8').trim()
+      if (raw === '') {
+        resolve({})
+        return
+      }
+      try {
+        resolve(JSON.parse(raw))
+      } catch {
+        reject(new Error('请求体不是 JSON'))
+      }
+    })
+    req.on('error', (error) => reject(error))
+  })
+}
+
+function query(req) {
+  try {
+    return new URL(req.url ?? '/', 'http://localhost').searchParams
+  } catch {
+    return new URLSearchParams()
+  }
+}
+
+/** 原子写：先写临时文件再改名，避免半截 JSON。 */
+async function writeAtomic(path, data) {
+  await mkdir(dirname(path), { recursive: true })
+  const tmp = `${path}.tmp-${process.pid}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
+  try {
+    await writeFile(tmp, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
+    await rename(tmp, path)
+  } catch (err) {
+    await rm(tmp, { force: true }).catch(() => {})
+    throw err
+  }
+}
+
+/** 写串行化：整表读 → 改 → 整表写回，不排队会互相覆盖。 */
+let writeChain = Promise.resolve()
+function withLock(fn) {
+  const run = writeChain.then(fn, fn)
+  writeChain = run.then(
+    () => undefined,
+    () => undefined,
+  )
+  return run
+}
+
+async function readArchives() {
+  try {
+    const raw = await readFile(ARCHIVES_PATH, 'utf8')
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed)) return parsed
+    if (parsed && Array.isArray(parsed.archives)) return parsed.archives
+    return []
+  } catch {
+    return []
+  }
+}
+
+/* ────────────────────────── 事件 → 结构化 ────────────────────────── */
+
+function clip(text, max) {
+  const s = String(text ?? '').replace(/\r\n/g, '\n').trim()
+  if (s === '') return ''
+  return s.length <= max ? s : `${s.slice(0, max)}\n…（此处省略 ${s.length - max} 字）`
+}
+
+function textOf(content) {
+  const blocks = Array.isArray(content) ? content : []
+  const parts = []
+  for (const block of blocks) {
+    if (block && block.type === 'text' && typeof block.text === 'string') parts.push(block.text)
+  }
+  return parts.join('\n').trim()
+}
+
+/**
+ * 从一条事件里取出「谁说了什么」。
+ *
+ * 两种形态必须都认：
+ *   assistant/message → data.message.role + data.message.content
+ *   user/message      → data.role + data.content（没有 data.message）
+ * 只认前者的话，用户原话会一条都读不到。
+ */
+function messageOf(data) {
+  if (!data || typeof data !== 'object') return { role: '', text: '' }
+  const inner =
+    data.message && typeof data.message === 'object' && data.message !== null ? data.message : null
+  const content = inner ? inner.content : data.content
+  const role = String((inner ? inner.role : data.role) ?? '')
+  return { role, text: textOf(content) }
+}
+
+/** DSH 会自动往会话里注入 system-reminder（英文技能清单之类），那不是用户说的话。 */
+const REMINDER_RE = /<system-reminder>[\s\S]*?<\/system-reminder>/gi
+
+/** 剥掉自动注入的提醒块，只留真人写的内容。 */
+function stripReminders(text) {
+  return String(text ?? '').replace(REMINDER_RE, '').trim()
+}
+
+/** 事件流里最大的 seq。用它做「新回复」的分界线，比数组下标可靠：
+ *  DSH 压缩上下文时事件列表会重排，下标会漂。 */
+function maxSeq(events) {
+  let max = 0
+  for (const event of events) {
+    const seq = Number(event?.seq)
+    if (Number.isFinite(seq) && seq > max) max = seq
+  }
+  return max
+}
+
+function parseArgs(raw) {
+  if (raw && typeof raw === 'object') return raw
+  if (typeof raw !== 'string' || raw.trim() === '') return {}
+  try {
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+const FILE_KEYS = ['file_path', 'filePath', 'notebook_path', 'target_file', 'path']
+
+function fileOf(args) {
+  if (!args || typeof args !== 'object') return ''
+  for (const key of FILE_KEYS) {
+    const value = args[key]
+    if (typeof value === 'string' && value.trim() !== '') return value.trim()
+  }
+  return ''
+}
+
+const WRITE_HINTS = ['write', 'edit', 'patch', 'replace', 'create', 'mkdir', 'move', 'remove', 'delete', 'apply']
+const COMMAND_HINTS = ['shell', 'bash', 'terminal', 'exec', 'pwsh', 'powershell', 'command', 'run']
+
+function looksLike(name, hints) {
+  const lower = String(name ?? '').toLowerCase()
+  return hints.some((hint) => lower.includes(hint))
+}
+
+function commandOf(args) {
+  if (!args || typeof args !== 'object') return ''
+  for (const key of ['command', 'cmd', 'script', 'line']) {
+    const value = args[key]
+    if (typeof value === 'string' && value.trim() !== '') return value.trim()
+  }
+  return ''
+}
+
+/**
+ * 把事件流拆成「我说过什么 / 助手得出过什么 / 动过哪些文件 / 跑过哪些命令」。
+ *
+ * 事件 type 的名字在不同版本可能不一样，所以不硬编码：凡带 `data.message` 的按
+ * role 归类，工具调用单独认。归类不出来的直接跳过，不猜。
+ */
+function digest(events) {
+  const user = []
+  const assistant = []
+  const files = new Map()
+  const commands = []
+  const tools = new Set()
+
+  for (const event of events) {
+    if (!event || typeof event !== 'object') continue
+    const type = String(event.type ?? '')
+    const data = event.data && typeof event.data === 'object' ? event.data : {}
+
+    if (type === 'tool/call') {
+      const toolName = String(data.name ?? data.toolName ?? '')
+      if (toolName === '') continue
+      tools.add(toolName)
+      const args = parseArgs(data.arguments ?? data.args ?? data.input)
+      if (looksLike(toolName, WRITE_HINTS)) {
+        const path = fileOf(args)
+        if (path !== '') files.set(path, (files.get(path) ?? 0) + 1)
+        continue
+      }
+      if (looksLike(toolName, COMMAND_HINTS)) {
+        const command = commandOf(args)
+        if (command !== '') commands.push(command.split('\n')[0].trim())
+      }
+      continue
+    }
+
+    const { role: rawRole, text: rawText } = messageOf(data)
+    const text = stripReminders(rawText)
+    if (text === '') continue
+
+    let role = rawRole
+    if (role === '') {
+      if (type.includes('user')) role = 'user'
+      else if (type.includes('assistant')) role = 'assistant'
+    }
+    if (role === 'user') {
+      // 工具结果回填的假 user 消息通常没有文字块，前面已经过滤掉了。
+      user.push(text)
+    } else if (role === 'assistant') {
+      assistant.push(text)
+    }
+  }
+
+  return {
+    user: user.slice(-MAX_USER_TURNS),
+    assistant: assistant.slice(-MAX_ASSISTANT_TURNS),
+    files: [...files.entries()].slice(0, MAX_FILES),
+    commands: [...new Set(commands)].slice(0, MAX_COMMANDS),
+    tools: [...tools].sort(),
+    counts: { user: user.length, assistant: assistant.length, calls: events.length },
+  }
+}
+
+/** 把结构化结果写成一段可以直接发给新会话的正文。 */
+function buildBrief(meta, info) {
+  const lines = []
+  lines.push(`# 接档：${meta.title}`)
+  lines.push('')
+  lines.push(
+    `> 来自一条已存档的会话。原会话 \`${meta.sessionId}\`，存档时间 ${meta.savedAtText}。`,
+  )
+  if (meta.cwd !== '') lines.push(`> 工作目录：\`${meta.cwd}\``)
+  lines.push(
+    `> 规模：我说过 ${info.counts.user} 轮，助手回复 ${info.counts.assistant} 轮，事件 ${info.counts.calls} 条。`,
+  )
+  lines.push('')
+
+  lines.push('## 一、背景与目标（我当时原话的要点）')
+  lines.push('')
+  if (info.user.length === 0) {
+    lines.push('- （这条会话里没有留下可读的用户文字）')
+  } else {
+    // 最早的几轮交代背景，最后的几轮是最新要求；两头都要，中间掐掉。
+    const head = info.user.slice(0, 8)
+    const tail = info.user.length > 12 ? info.user.slice(-4) : []
+    for (const turn of head) lines.push(`- ${clip(turn, MAX_USER_CHARS).replace(/\n/g, '\n  ')}`)
+    if (tail.length > 0) {
+      lines.push(`- …（中间 ${info.user.length - head.length - tail.length} 轮略）`)
+      for (const turn of tail) lines.push(`- ${clip(turn, MAX_USER_CHARS).replace(/\n/g, '\n  ')}`)
+    }
+  }
+  lines.push('')
+
+  lines.push('## 二、已经得出的结论与现状')
+  lines.push('')
+  if (info.assistant.length === 0) {
+    lines.push('- （无）')
+  } else {
+    const tail = info.assistant.slice(-6)
+    for (const turn of tail) lines.push(`- ${clip(turn, MAX_ASSISTANT_CHARS).replace(/\n/g, '\n  ')}`)
+  }
+  lines.push('')
+
+  lines.push('## 三、动过的文件')
+  lines.push('')
+  if (info.files.length === 0) {
+    lines.push('- （这条会话没有写过文件）')
+  } else {
+    for (const [path, count] of info.files) lines.push(`- \`${path}\`（${count} 次）`)
+  }
+  lines.push('')
+
+  if (info.commands.length > 0) {
+    lines.push('## 四、跑过的命令')
+    lines.push('')
+    for (const command of info.commands) lines.push(`- \`${clip(command, 200)}\``)
+    lines.push('')
+  }
+
+  lines.push(`## ${info.commands.length > 0 ? '五' : '四'}、接手须知`)
+  lines.push('')
+  lines.push('你在接着上面这个项目往下做，不是从头开始。请：')
+  lines.push('')
+  lines.push('1. 先读「一」「二」，把背景和已经定下来的结论恢复过来。')
+  lines.push('2. 「三」里的文件默认已经改过了；要细节再去读原文，不要凭猜测重写。')
+  lines.push('3. 不要重复已完成的工作，不要重新讲一遍设计方案。')
+  lines.push('4. 有歧义时先问我一句，不要自己改方向。')
+  lines.push('')
+
+  return lines.join('\n')
+}
+
+/* ────────────────────── 大模型交接文档 ────────────────────── */
+
+/** 喂给模型的流水上限：上下文再大，也没必要把整个会话原样塞进去。 */
+const MATERIAL_MAX_CHARS = 120000
+/** 前情提要（DSH 自己压的那份）最多取这么多。 */
+const MATERIAL_SUMMARY_CHARS = 30000
+const MATERIAL_USER_CHARS = 3000
+const MATERIAL_ASSISTANT_CHARS = 2000
+/** 等模型写完最多等这么久，超时就退回结构化提取。整理要跑两个子智能体，得给足时间。 */
+const MODEL_WAIT_MS = 1800000
+const MODEL_POLL_MS = 700
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/**
+ * 把事件流排成给模型看的流水：谁说了什么、做过什么。
+ *
+ * 工具只留「做了什么」（文件路径 / 命令行），不留输出——输出占了体积的绝大部分，
+ * 而交接文档要的是「做了哪些事」，不是命令的原始回显。
+ */
+function buildMaterial(events, meta) {
+  const lines = []
+  lines.push(`原会话：${meta.title}`)
+  if (meta.cwd !== '') lines.push(`工作目录：${meta.cwd}`)
+  lines.push('')
+
+  let used = 0
+  const push = (text) => {
+    if (text === '') return
+    if (used + text.length > MATERIAL_MAX_CHARS) return
+    lines.push(text)
+    used += text.length
+  }
+
+  // 大会话能到上亿字符，逐条塞根本装不下。DSH 自己压过：取最近一次 compaction/summary
+  // 当「前情提要」，只补它之后的流水 —— 历史精华和最新进展都不丢。
+  let startIndex = 0
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i]
+    if (!event || String(event.type ?? '') !== 'compaction/summary') continue
+    const summary = textOf(event.data?.summary)
+    if (summary !== '') {
+      push('【DSH 早前自动压缩出的前情提要】')
+      push(clip(summary, MATERIAL_SUMMARY_CHARS))
+      push('')
+      push('【前情提要之后的流水】')
+      push('')
+      startIndex = i + 1
+    }
+    break
+  }
+
+  for (const event of events.slice(startIndex)) {
+    if (!event || typeof event !== 'object') continue
+    const type = String(event.type ?? '')
+    const data = event.data && typeof event.data === 'object' ? event.data : {}
+
+    if (type === 'tool/call') {
+      const toolName = String(data.name ?? data.toolName ?? '')
+      if (toolName === '') continue
+      const args = parseArgs(data.arguments ?? data.args ?? data.input)
+      const path = fileOf(args)
+      const command = commandOf(args)
+      if (path !== '') push(`[工具] ${toolName} → ${clip(path, 300)}`)
+      else if (command !== '') push(`[工具] ${toolName} → ${clip(command, 300)}`)
+      else push(`[工具] ${toolName}`)
+      continue
+    }
+
+    const { role: rawRole, text: rawText } = messageOf(data)
+    const text = stripReminders(rawText)
+    if (text === '') continue
+    let role = rawRole
+    if (role === '') {
+      if (type.includes('user')) role = 'user'
+      else if (type.includes('assistant')) role = 'assistant'
+    }
+    if (role === 'user') push(`[我] ${clip(text, MATERIAL_USER_CHARS)}`)
+    else if (role === 'assistant') push(`[助手] ${clip(text, MATERIAL_ASSISTANT_CHARS)}`)
+  }
+
+  return lines.join('\n')
+}
+
+const HANDOFF_INSTRUCTION = `你是一名项目交接官。下面是一条 AI 编程会话从开始到现在的完整流水。
+
+请写一份交接文档，让另一个 AI 读完就能直接接手这个项目，不需要回看原会话。
+
+严格按下面八节写，每节用「## 1. …」这样的二级标题：
+
+## 1. 项目是什么
+一句话说清这个项目／任务到底在做什么。
+
+## 2. 时间线
+从流水看，这段工作大概什么时候开始、做了多久、有没有明显停顿。
+
+## 3. 最初需求
+用户最开始的原话要点。
+
+## 4. 需求变更
+用户中途改过主意吗？原来要什么 → 后来改成什么 → 为什么改。
+没有变更就写「未发生变更」。
+
+## 5. 做过的事
+按时间顺序列出实际做了什么：改了哪些文件、跑了什么、试过什么又放弃了。
+
+## 6. 现在到哪一步
+明确写「已完成 / 进行中 / 未开始」，并说明当前卡在哪里。
+
+## 7. 下一步
+接着做的话，第一件事是什么。
+
+## 8. 约束与坑
+不能碰的东西、踩过的坑、必须遵守的约定。
+
+硬性要求：
+- 中文，全文 800～1500 字。
+- 只写流水里真实出现过的事实。没出现的写「未提及」，绝不推测、绝不补充建议。
+- 第 4 节是重点，务必逐条对照流水确认需求有没有变。
+- 用陈述句：不要寒暄，不要第一人称，不要开场白和结尾总结。
+- 直接输出正文，不要用代码块包裹。`
+
+/** 全局技能：交接文档怎么写，由它说了算，不写死在这里。 */
+const SKILL_PATH = join(homedir(), '.dsh', 'skills', 'project-handoff', 'SKILL.md')
+
+/** 读技能正文，去掉 frontmatter；读不到就返回空，调用方退回内置指令。 */
+async function readSkill() {
+  try {
+    const raw = await readFile(SKILL_PATH, 'utf8')
+    return raw.replace(/^---[\s\S]*?\n---\s*\n/, '').trim()
+  } catch {
+    return ''
+  }
+}
+
+/** 模型有时把整篇文档包进代码块，剥掉。 */
+function stripFence(text) {
+  const value = String(text ?? '').trim()
+  const match = value.match(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$/)
+  return match ? match[1].trim() : value
+}
+
+/**
+ * 拿到的是「主会话转述子智能体结果」的整段文字，
+ * 前面可能带一句客套。从第一个标题行开始截，去掉那些。
+ */
+function cleanHandoff(text) {
+  const value = stripFence(text)
+  const start = value.search(/^#{1,2}\s/m)
+  return start > 0 ? value.slice(start).trim() : value
+}
+
+function savedAtText(ms) {
+  const d = new Date(ms)
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/* ────────────────────────── 路由 ────────────────────────── */
+
+export function apply(ctx, config) {
+  const options = { useModel: config?.useModel !== false, autoArchive: config?.autoArchive !== false }
+
+  const svc = (key) => {
+    try {
+      return typeof ctx.get === 'function' ? ctx.get(key) : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  /** 会话标题：优先问 sessionQuery，问不到就退回 sessionId。 */
+  async function titleOf(sessionId) {
+    const sessionQuery = svc('sessionQuery')
+    if (sessionQuery && typeof sessionQuery.readTitleSnapshots === 'function') {
+      try {
+        const snaps = await sessionQuery.readTitleSnapshots([sessionId])
+        const first = Array.isArray(snaps) ? snaps[0] : undefined
+        const title = first && (first.title ?? first.displayTitle ?? first.name)
+        if (typeof title === 'string' && title.trim() !== '') return title.trim()
+      } catch {
+        /* 退回 sessionId */
+      }
+    }
+    return sessionId
+  }
+
+  /** 取 seq 大于 sinceSeq 的全部助手文字。 */
+  async function readAssistantSince(sessionId, sinceSeq) {
+    const sessionQuery = svc('sessionQuery')
+    if (!sessionQuery || typeof sessionQuery.readSurface !== 'function') return ''
+    let snapshot
+    try {
+      snapshot = await sessionQuery.readSurface(sessionId)
+    } catch {
+      return ''
+    }
+    const events = snapshot && Array.isArray(snapshot.events) ? snapshot.events : []
+    const parts = []
+    for (const event of events) {
+      if (!event || String(event.type ?? '') !== 'assistant/message') continue
+      const seq = Number(event.seq)
+      if (Number.isFinite(seq) && seq <= sinceSeq) continue
+      const message = event.data && event.data.message
+      if (!message) continue
+      const joined = textOf(message.content)
+      if (joined !== '') parts.push(joined)
+    }
+    return parts.join('\n\n').trim()
+  }
+
+  /**
+   * 等这次投递真的产出内容。
+   *
+   * 「没在跑」不等于「写完了」：刚投递时它可能还没开跑，或者根本没被接收。
+   * 所以必须看到 fromIndex 之后新增的助手文字才算数。
+   */
+  async function waitReply(sessionId, fromIndex, timeoutMs) {
+    const controller = svc('sessionController')
+    if (!controller || typeof controller.list !== 'function') return true
+    const startedAt = Date.now()
+    let sawRunning = false
+    let idleProbes = 0
+
+    while (Date.now() - startedAt < timeoutMs) {
+      await sleep(MODEL_POLL_MS)
+      let running = false
+      try {
+        const page = await controller.list({})
+        const row = ((page && page.items) || []).find((item) => item && item.sessionId === sessionId)
+        running = !!(row && row.running)
+      } catch {
+        running = false
+      }
+      if (running) {
+        sawRunning = true
+        continue
+      }
+
+      const fresh = await readAssistantSince(sessionId, fromIndex)
+      if (fresh !== '') return true
+
+      // 见过它跑却没产出 → 这一轮失败了，别干等满 150 秒。
+      if (sawRunning) return false
+      idleProbes += 1
+      if (idleProbes > 20) return false
+    }
+    return false
+  }
+
+  /**
+   * 就在这条会话里，让它自己把这段对话写成交接书。
+   *
+   * 不新建会话：往当前会话投一条指令，等它写完，取回这次新增的助手文字。
+   * 「怎么写」由全局技能 project-handoff 决定，插件只负责喂流水和收结果。
+   */
+  async function handoffInSession(sessionId, events, meta) {
+    const controller = svc('sessionController')
+    const sessionQuery = svc('sessionQuery')
+    if (!controller || typeof controller.prompt !== 'function') {
+      throw new Error('会话控制服务不可用')
+    }
+
+    if (events.length === 0) throw new Error('这条会话没有可整理的流水')
+
+    // 技能装在 ~/.dsh/skills/project-handoff，会话自己能加载，不必把整篇规范塞进投递。
+    // 只有这台机器没装技能时，才退回内置规范，免得子智能体无规可依。
+    const skillInstalled = (await readSkill()) !== ''
+
+    // 记下投递前的最大 seq，之后只取比它新的助手消息。
+    let sinceSeq = maxSeq(events)
+    try {
+      const snap = await sessionQuery.readSurface(sessionId)
+      if (snap && Array.isArray(snap.events)) sinceSeq = maxSeq(snap.events)
+    } catch {
+      /* 用传进来的算 */
+    }
+
+    const task = skillInstalled
+      ? [
+          '请用 subagent（子智能体）调用 project-handoff 技能，',
+          '按该技能的**完整流程**执行——包括它要求的「写完之后让另一个子智能体审查、再修订」这一步。',
+        ].join('\n')
+      : [
+          '请用子智能体来做。这台机器上没有安装 project-handoff 技能，按下面的规范写：',
+          '',
+          HANDOFF_INSTRUCTION,
+        ].join('\n')
+
+    const instruction = [
+      '这是一次项目交接整理任务。',
+      '',
+      '这次会话从头到尾的过程你都在场，不用另外提供资料——直接依据本次会话的上下文来整理。',
+      '',
+      task,
+      '',
+      '只贴**最终版交接书正文**：不要贴审查意见，不要解释过程，不要加任何前后说明。',
+      '如果子智能体读不到本次会话的内容，就由你自己按同样的流程做。',
+    ].join('\n')
+
+    // prompt 的第二个参数是 AbortSignal，不传会直接抛错（throwIfAborted），模型根本跑不起来。
+    const abort = new AbortController()
+    const killer = setTimeout(() => {
+      try {
+        abort.abort()
+      } catch {
+        /* 已经结束 */
+      }
+    }, MODEL_WAIT_MS)
+
+    try {
+      await controller.prompt(
+        {
+          requestId: randomUUID(),
+          sessionId,
+          mode: 'queue',
+          content: [{ type: 'text', text: instruction }],
+          clientTimeZone: 'Asia/Shanghai',
+        },
+        abort.signal,
+      )
+
+      const ready = await waitReply(sessionId, sinceSeq, MODEL_WAIT_MS)
+      if (!ready) throw new Error('投递后没有产出新的回复（这个会话可能收不了投递）')
+
+      const reply = cleanHandoff(await readAssistantSince(sessionId, sinceSeq))
+      if (reply === '') throw new Error('没有拿到交接书')
+      return reply
+    } finally {
+      clearTimeout(killer)
+    }
+  }
+
+  /** 把源会话归档掉（DSH 自带功能）。失败就带 stopActivity 再来一次。 */
+  async function archiveSource(sessionId) {
+    const registry = svc('workspaceRegistry')
+    if (!registry || typeof registry.archiveSession !== 'function') return false
+    try {
+      await registry.archiveSession(sessionId)
+      return true
+    } catch {
+      try {
+        await registry.archiveSession(sessionId, { stopActivity: true })
+        return true
+      } catch (error) {
+        console.warn('[session-archive] 归档源会话失败：', error?.message ?? String(error))
+        return false
+      }
+    }
+  }
+
+  async function saveArchive(sessionId, givenTitle) {
+    const sessionQuery = svc('sessionQuery')
+    if (!sessionQuery || typeof sessionQuery.readSurface !== 'function') {
+      return { ok: false, reason: 'session-query-unavailable' }
+    }
+
+    let snapshot
+    try {
+      snapshot = await sessionQuery.readSurface(sessionId)
+    } catch (error) {
+      return { ok: false, reason: 'read-failed', detail: String(error?.message ?? error) }
+    }
+
+    const events = snapshot && Array.isArray(snapshot.events) ? snapshot.events : []
+    if (events.length === 0) return { ok: false, reason: 'empty-session' }
+
+    const header = (snapshot && (snapshot.header ?? snapshot.meta)) ?? {}
+    const cwd = String(header.cwd ?? snapshot?.cwd ?? '').trim()
+    const title =
+      String(givenTitle ?? '').trim() !== '' ? String(givenTitle).trim() : await titleOf(sessionId)
+
+    const info = digest(events)
+    const savedAt = Date.now()
+    const meta = {
+      sessionId,
+      title,
+      cwd,
+      savedAt,
+      savedAtText: savedAtText(savedAt),
+    }
+
+    // 先确定工作区：整理会话要建在同一个工作区里，接档也用它。
+    const registry = svc('workspaceRegistry')
+    let workspaceId = ''
+    if (registry && cwd !== '') {
+      try {
+        if (typeof registry.resolveByPath === 'function') {
+          const found = await registry.resolveByPath(cwd)
+          if (found && found.id) workspaceId = String(found.id)
+        }
+      } catch {
+        /* 找不到就留空，按 cwd 建 */
+      }
+    }
+
+    // 先用大模型写交接文档；失败或超时就退回结构化提取，不让存档落空。
+    let brief = ''
+    let briefMode = 'model'
+    if (options.useModel) {
+      try {
+        brief = await handoffInSession(sessionId, events, meta)
+      } catch (error) {
+        const detail = error?.message ?? String(error)
+        runtime.lastError = detail
+        runtime.lastErrorAt = Date.now()
+        console.warn('[session-archive] 模型整理失败，退回结构化提取：', detail)
+        brief = ''
+      }
+    }
+    if (brief === '') {
+      briefMode = 'extract'
+      brief = buildBrief(meta, info)
+    }
+
+    const archive = {
+      id: `arch-${savedAt.toString(36)}-${randomUUID().slice(0, 8)}`,
+      sessionId,
+      title,
+      cwd,
+      workspaceId,
+      savedAt,
+      stats: info.counts,
+      files: info.files.map(([path, count]) => ({ path, count })),
+      commands: info.commands,
+      tools: info.tools,
+      briefMode,
+      brief,
+    }
+
+    const saved = await withLock(async () => {
+      const all = await readArchives()
+      // 同一会话只留最新一份：按 sessionId 去重，不是按刚生成的 id。
+      const next = [archive, ...all.filter((item) => item && item.sessionId !== sessionId)]
+      await writeAtomic(ARCHIVES_PATH, next.slice(0, MAX_ARCHIVES))
+      return next.length
+    })
+
+    console.log('[session-archive] 已存档', sessionId, '→', archive.id, `(${saved} 条)`)
+
+    // 只有模型真的写出来才归档：降级出来的东西不值得拿会话去换。
+    let archived = false
+    if (options.autoArchive && briefMode === 'model') archived = await archiveSource(sessionId)
+
+    return { ok: true, archive, total: Math.min(saved, MAX_ARCHIVES), archived }
+  }
+
+  async function resumeArchive(id) {
+    const all = await readArchives()
+    const archive = all.find((item) => item && item.id === id)
+    if (!archive) return { ok: false, reason: 'not-found' }
+
+    const controller = svc('sessionController')
+    if (!controller || typeof controller.create !== 'function') {
+      return { ok: false, reason: 'session-controller-unavailable' }
+    }
+
+    // 优先与原会话同一个工作区；没有就用它当时的 cwd。
+    let created = null
+    const workspaceId = String(archive.workspaceId ?? '').trim()
+    if (workspaceId !== '') {
+      try {
+        created = await controller.create({ workspaceId })
+      } catch {
+        created = null
+      }
+    }
+    if (created === null && String(archive.cwd ?? '').trim() !== '') {
+      try {
+        created = await controller.create({ cwd: String(archive.cwd).trim() })
+      } catch {
+        created = null
+      }
+    }
+    if (created === null) {
+      try {
+        created = await controller.create({})
+      } catch (error) {
+        return { ok: false, reason: 'create-failed', detail: String(error?.message ?? error) }
+      }
+    }
+
+    const sessionId = String((created && (created.sessionId ?? created.id)) ?? '')
+    if (sessionId === '') return { ok: false, reason: 'create-failed' }
+
+    if (typeof controller.prompt === 'function') {
+      try {
+        await controller.prompt({
+          requestId: randomUUID(),
+          sessionId,
+          mode: 'queue',
+          content: [{ type: 'text', text: String(archive.brief ?? '') }],
+          clientTimeZone: 'Asia/Shanghai',
+        })
+      } catch (error) {
+        // 会话已经建好了，只是没把话送进去。把 sessionId 交回前端，让它提示用户手动发。
+        return {
+          ok: true,
+          sessionId,
+          title: archive.title,
+          promptFailed: true,
+          detail: String(error?.message ?? error),
+        }
+      }
+    }
+
+    console.log('[session-archive] 已接档', id, '→', sessionId)
+    return { ok: true, sessionId, title: archive.title }
+  }
+
+  ctx.effect(() => {
+    const webServer = svc('webServer')
+    if (!webServer || typeof webServer.register !== 'function') {
+      console.warn('[session-archive] webServer 不可用，存档面板未启用')
+      return () => {}
+    }
+
+    const guard = (req, res) => {
+      if (!isLoopbackHost(req.headers?.host)) {
+        sendJson(res, 403, { ok: false, reason: 'forbidden-host' })
+        return false
+      }
+      if (req.headers?.['x-dsh-client'] !== '1') {
+        sendJson(res, 400, { ok: false, reason: 'missing-client-header' })
+        return false
+      }
+      return true
+    }
+
+    const disposers = []
+
+    disposers.push(
+      webServer.register({
+        kind: 'exact',
+        path: ROUTE_LIST,
+        handler: async (req, res) => {
+          if (!guard(req, res)) return
+          try {
+            const all = await readArchives()
+            sendJson(res, 200, {
+              ok: true,
+              archives: all.map((item) => ({
+                id: item.id,
+                sessionId: item.sessionId,
+                title: item.title,
+                cwd: item.cwd,
+                workspaceId: item.workspaceId,
+                savedAt: item.savedAt,
+                stats: item.stats,
+                briefMode: item.briefMode,
+                brief: item.brief,
+              })),
+            })
+          } catch (error) {
+            sendJson(res, 500, { ok: false, reason: 'list-failed', detail: String(error?.message ?? error) })
+          }
+        },
+      }),
+    )
+
+    disposers.push(
+      webServer.register({
+        kind: 'exact',
+        path: ROUTE_SAVE,
+        handler: async (req, res) => {
+          if (!guard(req, res)) return
+          const params = query(req)
+          const sessionId = (params.get('session') ?? '').trim()
+          if (sessionId === '') {
+            sendJson(res, 400, { ok: false, reason: 'missing-session' })
+            return
+          }
+          // 整理要读完整会话、还要跑两个子智能体，可能十几分钟。
+          // 长连接会被浏览器或服务器掐断，所以立刻返回任务号，让它在后台跑。
+          const jobId = `job-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`
+          jobs.set(jobId, {
+            id: jobId,
+            sessionId,
+            state: 'running',
+            startedAt: Date.now(),
+            finishedAt: 0,
+            error: '',
+            archive: null,
+            archived: false,
+          })
+
+          saveArchive(sessionId, params.get('title') ?? '')
+            .then((result) => {
+              const job = jobs.get(jobId)
+              if (!job) return
+              job.finishedAt = Date.now()
+              job.archived = result.archived === true
+              if (result.ok) {
+                job.state = 'done'
+                job.archive = result.archive
+              } else {
+                job.state = 'failed'
+                job.error = result.reason ?? 'save-failed'
+              }
+            })
+            .catch((error) => {
+              const job = jobs.get(jobId)
+              if (!job) return
+              job.finishedAt = Date.now()
+              job.state = 'failed'
+              job.error = String(error?.message ?? error)
+            })
+
+          sendJson(res, 202, { ok: true, pending: true, jobId })
+        },
+      }),
+    )
+
+    disposers.push(
+      webServer.register({
+        kind: 'exact',
+        path: ROUTE_DELETE,
+        handler: async (req, res) => {
+          if (!guard(req, res)) return
+          const id = (query(req).get('id') ?? '').trim()
+          if (id === '') {
+            sendJson(res, 400, { ok: false, reason: 'missing-id' })
+            return
+          }
+          try {
+            const removed = await withLock(async () => {
+              const all = await readArchives()
+              const next = all.filter((item) => item && item.id !== id)
+              if (next.length === all.length) return false
+              await writeAtomic(ARCHIVES_PATH, next)
+              return true
+            })
+            sendJson(res, removed ? 200 : 404, { ok: removed, reason: removed ? undefined : 'not-found' })
+          } catch (error) {
+            sendJson(res, 500, { ok: false, reason: 'delete-failed', detail: String(error?.message ?? error) })
+          }
+        },
+      }),
+    )
+
+    disposers.push(
+      webServer.register({
+        kind: 'exact',
+        path: ROUTE_RESUME,
+        handler: async (req, res) => {
+          if (!guard(req, res)) return
+          const id = (query(req).get('id') ?? '').trim()
+          if (id === '') {
+            sendJson(res, 400, { ok: false, reason: 'missing-id' })
+            return
+          }
+          try {
+            const result = await resumeArchive(id)
+            sendJson(res, result.ok ? 200 : 409, result)
+          } catch (error) {
+            sendJson(res, 500, { ok: false, reason: 'resume-failed', detail: String(error?.message ?? error) })
+          }
+        },
+      }),
+    )
+
+    disposers.push(
+      webServer.register({
+        kind: 'exact',
+        path: ROUTE_SEEN,
+        handler: async (req, res) => {
+          if (!guard(req, res)) return
+          const params = query(req)
+          const rows = Number.parseInt(params.get('rows') ?? '0', 10)
+          runtime.clientSeenAt = Date.now()
+          runtime.clientRows = Number.isFinite(rows) ? rows : 0
+          runtime.clientNote = (params.get('note') ?? '').slice(0, 200)
+          sendJson(res, 200, { ok: true })
+        },
+      }),
+    )
+
+    disposers.push(
+      webServer.register({
+        kind: 'exact',
+        path: ROUTE_STATUS,
+        handler: async (req, res) => {
+          if (!guard(req, res)) return
+          const all = await readArchives()
+          sendJson(res, 200, {
+            ok: true,
+            clientSeenAt: runtime.clientSeenAt,
+            clientRows: runtime.clientRows,
+            clientNote: runtime.clientNote,
+            lastError: runtime.lastError,
+            lastErrorAt: runtime.lastErrorAt,
+            archives: all.length,
+          })
+        },
+      }),
+    )
+
+    // 编辑存档正文：面板里改完直接落盘。
+    disposers.push(
+      webServer.register({
+        kind: 'exact',
+        path: ROUTE_UPDATE,
+        handler: async (req, res) => {
+          if (!guard(req, res)) return
+          if (req.method !== 'POST') {
+            sendJson(res, 405, { ok: false, reason: 'method-not-allowed' })
+            return
+          }
+          let body = {}
+          try {
+            body = await readJsonBody(req, 512 * 1024)
+          } catch (error) {
+            sendJson(res, 400, { ok: false, reason: 'bad-body', detail: String(error?.message ?? error) })
+            return
+          }
+          const id = String(body.id ?? '').trim()
+          const brief = typeof body.brief === 'string' ? body.brief : ''
+          if (id === '') {
+            sendJson(res, 400, { ok: false, reason: 'missing-id' })
+            return
+          }
+          if (brief.trim() === '') {
+            sendJson(res, 400, { ok: false, reason: 'empty-brief' })
+            return
+          }
+          try {
+            const found = await withLock(async () => {
+              const all = await readArchives()
+              if (!all.some((item) => item && item.id === id)) return null
+              const next = all.map((item) =>
+                item && item.id === id
+                  ? { ...item, brief, briefMode: 'edited', editedAt: Date.now() }
+                  : item,
+              )
+              await writeAtomic(ARCHIVES_PATH, next)
+              return next.find((item) => item && item.id === id) ?? null
+            })
+            sendJson(res, found ? 200 : 404, found ? { ok: true, archive: found } : { ok: false, reason: 'not-found' })
+          } catch (error) {
+            sendJson(res, 500, { ok: false, reason: 'update-failed', detail: String(error?.message ?? error) })
+          }
+        },
+      }),
+    )
+
+    // 查询后台整理任务的进度。
+    disposers.push(
+      webServer.register({
+        kind: 'exact',
+        path: ROUTE_JOB,
+        handler: async (req, res) => {
+          if (!guard(req, res)) return
+          const id = (query(req).get('id') ?? '').trim()
+          const job = jobs.get(id)
+          if (!job) {
+            sendJson(res, 404, { ok: false, reason: 'not-found' })
+            return
+          }
+          sendJson(res, 200, {
+            ok: true,
+            id: job.id,
+            sessionId: job.sessionId,
+            state: job.state,
+            startedAt: job.startedAt,
+            finishedAt: job.finishedAt,
+            error: job.error,
+            archive: job.archive,
+            archived: job.archived,
+          })
+        },
+      }),
+    )
+
+    return () => {
+      for (const dispose of disposers) {
+        try {
+          dispose?.()
+        } catch {
+          /* 已经释放 */
+        }
+      }
+    }
+  }, 'session-archive: routes')
+}

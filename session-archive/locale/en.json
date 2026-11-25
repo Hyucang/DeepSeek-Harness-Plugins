@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Go Board",
+    "description": "Condense a session into an archive, then resume a new session from it with the context carried over.",
+    "detail": "docs/DETAIL.md"
+  }
+}

@@ -1,0 +1,6 @@
+# 会话存档：会话行菜单里一个「存档此会话」，侧边栏一个「会话存档」面板。
+# 存档只做结构化精炼，不调模型、不产生费用；数据落在 ~/.dsh/session-archive/archives.json。
+- insert:
+    - id: session-archive-host
+      name: '@local/session-archive'
+      config: {}

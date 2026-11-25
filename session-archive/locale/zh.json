@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "棋盘",
+    "description": "把一条会话精炼成存档，下次从存档一键接档新建会话，背景自动带过去。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}
