@@ -117,6 +117,21 @@ const services = {
     async resolveByPath() {
       return { id: 'ws-1' }
     },
+    async list() {
+      return [
+        { id: 'ws-1', name: '插件', path: 'E:/DeepSeek插件' },
+        { id: 'ws-2', name: '小任务', path: 'E:/DeepSeek工作区/小任务' },
+      ]
+    },
+  },
+  // AgentPresetRegistry.list 是 Remote 方法，返回 Promise —— 不 await 就永远是空列表。
+  agentPresets: {
+    async list() {
+      return [
+        { id: 'standard', name: '标准模式' },
+        { id: 'cordis', name: '创造模式' },
+      ]
+    },
   },
 }
 
@@ -225,6 +240,12 @@ check('正文含命令段', brief.includes('跑过的命令'))
 check('正文含跑过的命令', brief.includes('node test.mjs'))
 check('读文件不算动过的文件', !brief.includes('README.md'))
 check('正文含接手须知', brief.includes('接手须知'))
+
+console.log('\n[3b] 接档目标')
+const targets = await call('/session-archive/targets')
+check('工作区列表拿到了', targets.body.workspaces?.length === 2, JSON.stringify(targets.body.workspaces))
+check('预设列表拿到了（要 await 远程方法）', targets.body.presets?.length === 2, JSON.stringify(targets.body.presets))
+check('预设 id 对得上', targets.body.presets?.[1]?.id === 'cordis', targets.body.presets?.[1]?.id)
 
 console.log('\n[4] 列表')
 const listed = await call('/session-archive/list')
