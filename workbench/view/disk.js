@@ -744,18 +744,35 @@ var CX = 520, CY = 420;
             : (st === "done")   ? "spoke-done" : "spoke-live";
 
     /* 一粒光走完整条道：蓄 → 发 → 走 → 收。
-       它与针之间有真实的前后关系：针一直在它后头追，追上的那一刻，正是它走完的那一刻。
+       它与针之间有真实的前后关系：针一直在它后头追，追上的那一刻，正是它消失的那一刻。
        所以「被吸收」不是凭空消失 —— 是追上了。
 
        上一版出闸是一段 0.78 秒的匀速滑行。匀速没有起止，读作「平移」，不读作「运行」。
        改成两段：先在卦的内缘聚气一秒，气满了再一息出膛 ——
        有了「攒」和「放」，那个点才像被什么东西推出去的。
 
-       周期六秒。走到 a + 90° 时被追上，针须正在那里，故 B = (a + 180) / 60 − 5.4。
-       八位算出来各差 0.75 秒，与针天然同步。 */
+       周期六秒。B 定的是相位：B = (a + 180) / 60 − 5.4，八位各差 0.75 秒，与针天然同步。
+
+       【追上的时刻算准了没有】针尖基准角 −74.6°、走 60°/秒；点落轨 1.38 秒、
+       在 1.38→5.4 之间从 a 顺时针漂到 a+90（22.4°/秒）。角相等解出来是
+       37.61·Δ = 187.7 → Δ = 4.9907 秒（Δ 是点自己周期里的时刻），与卦位无关。
+       旧版的收走写在 5.30～5.39 秒，外晕更晚到 5.52 —— 针 4.99 秒已经压上去，
+       光点却还亮半秒，「被吞」读成了「过一会自己灭」。
+       今把本体、外晕、尾弧一起挪到 4.99 秒，收到干净只留 0.04 秒；
+       相遇角 a+80.8°（4.9907 秒时 ramp = (4.9907−1.38)/4.02 ≈ .898）。 */
     var DRIFT = 90;                        /* 环上要走的角度：四分之一圈 */
     var SA = .23;                          /* 落轨（1.38 秒） */
     var SB = .90;                          /* 在轨走完、被收（5.4 秒） */
+    /* 追上的时刻与相遇角：由针 60°/秒、点 22.39°/秒解出，见上面注释。
+       4.9907 秒 / 6 = .83178；收到干净留 0.04 秒（.0067）→ .8385。
+       环从相遇弹开，用 0.33 秒散尽（与充能涟漪同长）。 */
+    var HIT_T   = 4.9907;
+    var HIT_DEG = 80.84;                    /* 相遇处相对卦位角转过的度数 */
+    var T_HIT   = f(HIT_T / 6);             /* .8318 */
+    var T_GONE  = f((HIT_T + 0.04) / 6);    /* .8385 */
+    var T_RING  = f((HIT_T + 0.08) / 6);    /* .8451 */
+    var T_RING2 = f((HIT_T + 0.19) / 6);    /* .8634 */
+    var T_GONE2 = f((HIT_T + 0.33) / 6);    /* .8868 */
     var BK = ((a + 180) / 60 - 5.4 + 12) % 6;
     var B2 = nb(BK);
     /* 蓄能自「正上一发发射之时」起算，故整条时间轴后移一拍：
@@ -964,32 +981,42 @@ var CX = 520, CY = 420;
         /* 尾巴：跟着走的一小段弧。有它，点才像在轨道上「走」而不是「浮」 */
         '<path class="mt-tail" d="' + arcRel(R_SEC, -22, -2) + '">' +
           '<animate attributeName="opacity" values="0;0;.32;.32;0;0" ' +
-          'keyTimes="0;.24;.29;.86;.90;1" dur="6s" begin="' + B2 + '" ' +
+          'keyTimes="0;.24;.29;' + T_HIT + ';' + T_GONE + ';1" dur="6s" begin="' + B2 + '" ' +
           'repeatCount="indefinite"/></path>' +
 
         /* 外晕：让它是一粒光，不是一颗石子。落轨那一瞬略亮，是「到位」的一下 */
         '<circle cy="0" r="6.4" fill="var(--live)" opacity="0">' + rideX() +
           '<animate attributeName="opacity" values="0;0;.21;.14;0;0" ' +
-          'keyTimes="0;.18;.24;.28;.885;.92;1" dur="6s" begin="' + B2 + '" ' +
+          'keyTimes="0;.18;.24;.28;' + T_HIT + ';' + T_GONE + ';1" dur="6s" begin="' + B2 + '" ' +
           'repeatCount="indefinite"/></circle>' +
 
-        /* 被收走那一瞬：一圈极淡的散开。是「收」，所以只有一圈、极短 */
-        '<circle cy="0" r="2.2" fill="none" stroke="var(--live)" stroke-width=".9" opacity="0">' +
-          rideX() +
-          '<animate attributeName="r" values="2;2;9;11.5;13.5" keyTimes="0;.896;.900;.906;.920" ' +
-          'dur="6s" begin="' + B2 + '" repeatCount="indefinite"/>' +
-          '<animate attributeName="opacity" values="0;0;.85;.55;0;0" keyTimes="0;.896;.900;.906;.920;1" ' +
-          'dur="6s" begin="' + B2 + '" repeatCount="indefinite"/></circle>' +
-
-        /* 本体：一粒实的。落轨后一路收到被吸走 —— 是收小的，不是熄掉的 */
+        /* 本体：一粒实的。落轨后走到被针吞掉 —— 先缩一下再没，收小的那个动作
+           留在 0.04 秒里，只当是「被压住」，不是「自己缩小」。 */
         '<circle cy="0" r="3" fill="var(--live)" opacity="0">' + rideX() +
           '<animate attributeName="r" values="4.6;3;3;1.2;1.2" ' +
-          'keyTimes="0;.23;.884;.898;1" ' +
+          'keyTimes="0;.23;' + T_HIT + ';' + T_GONE + ';1" ' +
           'dur="6s" begin="' + B2 + '" repeatCount="indefinite"/>' +
           '<animate attributeName="opacity" values="0;.95;.95;0;0" ' +
-          'keyTimes="0;.17;.884;.898;1" dur="6s" begin="' + B2 + '" ' +
+          'keyTimes="0;.17;' + T_HIT + ';' + T_GONE + ';1" dur="6s" begin="' + B2 + '" ' +
           'repeatCount="indefinite"/></circle>' +
-        '</g></g>');
+        '</g>' +
+
+        /* 被吞掉那一下：从相遇点弹出一圈浅环，与充能时每颗粒子落进充能点
+           弹的那圈同一个做法（细线、r 3→13、.33 秒）。它留在原地散开，
+           故另起一层、角度写死成相遇角 —— 跟着点漂的话，环会往边上溜。 */
+        '<g transform="rotate(' + f(a + HIT_DEG) + ')">' +
+          '<circle cy="0" r="3" fill="none" stroke="var(--live)" stroke-width="1.5" opacity="0">' +
+            rideX() +
+            /* keyTimes 必须首 0 尾 1，SMIL 才认；少写那个 1，整条 r 动画会被丢掉 ——
+               环就只剩透明度在变，看着是「原地闪」，不是「扩出去」。 */
+            '<animate attributeName="r" values="2.5;3;11;13;13" ' +
+            'keyTimes="0;' + T_HIT + ';' + T_RING + ';' + T_GONE2 + ';1" ' +
+            'dur="6s" begin="' + B2 + '" repeatCount="indefinite"/>' +
+            '<animate attributeName="opacity" values="0;0;.72;.34;0;0" ' +
+            'keyTimes="0;' + T_HIT + ';' + T_RING + ';' + T_RING2 + ';' + T_GONE2 + ';1" ' +
+            'dur="6s" begin="' + B2 + '" repeatCount="indefinite"/></circle>' +
+        '</g>' +
+        '</g>');
 
       /* ── 蓄的主体：这三根爻本身 ──
          爻只做一件事：整块转深，走到九成即满 —— 之后亮的是涡与中心。
