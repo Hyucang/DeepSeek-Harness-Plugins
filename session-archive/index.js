@@ -771,8 +771,25 @@ export function apply(ctx, config) {
 
     const header = (snapshot && (snapshot.header ?? snapshot.meta)) ?? {}
     const source = metaOf(events, header)
-    const cwd = source.cwd
+    let cwd = source.cwd
     const sourcePreset = source.preset
+
+    // 找会话控制器要这条会话的归属信息：它的列表里每条会话都带着 workspaceId。
+    let liveRow = null
+    {
+      const controller = svc('sessionController')
+      if (controller && typeof controller.list === 'function') {
+        try {
+          const page = await controller.list({})
+          liveRow = ((page && page.items) || []).find((item) => item && item.sessionId === sessionId) ?? null
+          if (liveRow !== null && cwd === '') {
+            cwd = String(liveRow.cwd ?? liveRow.path ?? liveRow.worktreePath ?? '').trim()
+          }
+        } catch {
+          /* 拿不到就算了 */
+        }
+      }
+    }
     const title =
       String(givenTitle ?? '').trim() !== '' ? String(givenTitle).trim() : await titleOf(sessionId)
 
@@ -786,21 +803,45 @@ export function apply(ctx, config) {
       savedAtText: savedAtText(savedAt),
     }
 
-    // 先确定工作区：整理会话要建在同一个工作区里，接档也用它。
+    // 确定这条会话属于哪个工作区。三条路，按可靠性从高到低试。
     const registry = svc('workspaceRegistry')
     let workspaceId = ''
-    if (registry && cwd !== '') {
+
+    // 1) 最硬：会话控制器直接说它属于谁。
+    if (liveRow !== null) {
+      const direct = liveRow.workspaceId ?? liveRow.workspace?.id
+      if (direct !== undefined && direct !== null && String(direct) !== '') workspaceId = String(direct)
+    }
+
+    // 2) 次硬：哪个工作区的会话清单里列着它。
+    if (workspaceId === '' && registry && typeof registry.list === 'function') {
       try {
-        if (typeof registry.resolveByPath === 'function') {
-          const found = await registry.resolveByPath(cwd)
-          const id = found?.id ?? found?.workspaceId ?? found?.key
-          if (id !== undefined && id !== null && String(id) !== '') workspaceId = String(id)
+        const all = (await registry.list()) || []
+        for (const workspace of all) {
+          const ids = workspace?.sessionIds
+          if (Array.isArray(ids) && ids.includes(sessionId)) {
+            workspaceId = String(workspace.id ?? '')
+            if (cwd === '') cwd = String(workspace.path ?? '').trim()
+            break
+          }
         }
       } catch {
-        /* 下面再用列表兜底 */
+        /* 继续下一条路 */
       }
     }
-    // resolveByPath 认不出来时，按路径在工作区列表里比一遍。
+
+    // 3) 退回按路径问注册表。
+    if (workspaceId === '' && registry && cwd !== '' && typeof registry.resolveByPath === 'function') {
+      try {
+        const found = await registry.resolveByPath(cwd)
+        const id = found?.id ?? found?.workspaceId ?? found?.key
+        if (id !== undefined && id !== null && String(id) !== '') workspaceId = String(id)
+      } catch {
+        /* 继续下一条路 */
+      }
+    }
+
+    // 4) 最后按 path 在工作区列表里比一遍。
     if (workspaceId === '' && registry && cwd !== '' && typeof registry.list === 'function') {
       try {
         const all = (await registry.list()) || []

@@ -118,6 +118,14 @@ const services = {
     async prompt(options) {
       controllerCalls.push(['prompt', options])
     },
+    async list() {
+      // 会话列表直接带着归属：存档要能从这儿认出工作区。
+      return {
+        items: [
+          { sessionId: 'session-old-1', running: false, workspaceId: 'ws-1', cwd: 'E:/DeepSeek插件' },
+        ],
+      }
+    },
   },
   workspaceRegistry: {
     async resolveByPath() {
