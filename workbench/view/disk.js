@@ -2611,7 +2611,9 @@ var CX = 520, CY = 420;
   }
   /* 来处提醒：卦上那圈线。颜色与粗细都可调；宿位那边不受影响（它用自己的四象色）。 */
   var ORIGIN_DEF_C = '#C39A5E';
-  var ORIGIN_MIN_W = 6, ORIGIN_MAX_W = 20, ORIGIN_STEP_W = 1;
+  /* 提醒线的粗细上下限。下限给到 1 —— 比本体（2，运行中 2.8）还细，
+     真调到那儿整条会被爻线盖住，等于把提醒关掉；要的是这个「能关到底」的余地。 */
+  var ORIGIN_MIN_W = 1, ORIGIN_MAX_W = 20, ORIGIN_STEP_W = 1;
   var ORIGIN_PAL = ['#C39A5E', '#C63A26', '#35A87E', '#4A72DE', '#6E97F0'];
   /* which: 'gua' 是经卦区那八位，'seat' 是重卦区那六十四格 —— 各存一份 */
   function originOf(which){
@@ -2630,7 +2632,7 @@ var CX = 520, CY = 420;
     var box = originOf(which);
     var v = box && box.w;
     if (typeof v !== "number" || !isFinite(v)) return (which === 'seat') ? 4.8 : 11.5;
-    return Math.min(20, Math.max(2, Math.round(v * 10) / 10));
+    return Math.min(ORIGIN_MAX_W, Math.max(ORIGIN_MIN_W, Math.round(v * 10) / 10));
   }
   function setOrigin(which, patch){
     var all = settingsNow();
@@ -3057,7 +3059,7 @@ var CX = 520, CY = 420;
       var spec = String(owd.getAttribute('data-zoriginw') || '').split(':');
       var whichW = spec[0] === 'seat' ? 'seat' : 'gua';
       var stepW = Number(spec[1]) || 0;
-      var nextW = Math.min(20, Math.max(2, Math.round((originWidthNow(whichW) + stepW) * 10) / 10));
+      var nextW = Math.min(ORIGIN_MAX_W, Math.max(ORIGIN_MIN_W, Math.round((originWidthNow(whichW) + stepW) * 10) / 10));
       setOrigin(whichW, { w: nextW });
       afterSettingChange(false);
       reopenZoneNow();
