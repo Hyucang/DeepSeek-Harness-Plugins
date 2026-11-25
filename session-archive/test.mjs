@@ -95,6 +95,20 @@ const EVENTS_RAW = [
       source: { kind: 'user' },
     },
   },
+  {
+    // DSH 压缩上下文后塞回来的英文摘要块，也不该被当成用户原话。
+    type: 'user/message',
+    data: {
+      content: [
+        {
+          type: 'text',
+          text: 'This is an automatically generated checkpoint condensing an earlier span of the conversation to free up context.\n\n<compacted-summary>\n## Primary Request and Intent\n- do stuff\n</compacted-summary>',
+        },
+      ],
+      role: 'user',
+      source: { kind: 'user' },
+    },
+  },
 ]
 
 /** 真实事件都带 seq，用它定位新回复；下标会因上下文压缩而漂。 */
@@ -244,6 +258,7 @@ check('正文含背景段', brief.includes('背景与目标'))
 check('结构化路径抓到了用户原话', brief.includes('做一个会话存档插件'))
 check('用户轮次统计正确', saved.body.archive?.stats?.user === 3, saved.body.archive?.stats?.user)
 check('system-reminder 被剥掉了', !brief.includes('available_skills'))
+check('压缩摘要没混进正文', !brief.includes('Primary Request and Intent'))
 check('提醒块后面的真话留住了', brief.includes('真正的需求在这里'))
 check('降级时不归档', saved.body.archived !== true, saved.body.archived)
 check('正文含结论段', brief.includes('已经得出的结论'))

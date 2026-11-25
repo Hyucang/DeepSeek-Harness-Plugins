@@ -176,12 +176,25 @@ function messageOf(data) {
   return { role, text: textOf(content) }
 }
 
-/** DSH 会自动往会话里注入 system-reminder（英文技能清单之类），那不是用户说的话。 */
+/** DSH 会自动往会话里注入各种系统文本，它们不是用户说的话。 */
 const REMINDER_RE = /<system-reminder>[\s\S]*?<\/system-reminder>/gi
+/** 上下文压缩后塞回来的那份摘要块，也是注入的。 */
+const COMPACTED_RE = /<compacted-summary>[\s\S]*?<\/compacted-summary>/gi
 
-/** 剥掉自动注入的提醒块，只留真人写的内容。 */
+/**
+ * 剥掉自动注入的内容，只留真人写的话。
+ *
+ * 除了 system-reminder，还有 compaction 塞回来的「This is an automatically generated
+ * checkpoint…」+ <compacted-summary> 一大段英文——那是 DSH 的压缩产物，
+ * 被当成用户原话写进交接书就完全跑偏了。
+ */
 function stripReminders(text) {
-  return String(text ?? '').replace(REMINDER_RE, '').trim()
+  const raw = String(text ?? '')
+  if (/automatically generated checkpoint/i.test(raw)) return ''
+  return raw
+    .replace(REMINDER_RE, '')
+    .replace(COMPACTED_RE, '')
+    .trim()
 }
 
 /** 事件流里最大的 seq。用它做「新回复」的分界线，比数组下标可靠：
@@ -772,7 +785,7 @@ export function apply(ctx, config) {
     const header = (snapshot && (snapshot.header ?? snapshot.meta)) ?? {}
     const source = metaOf(events, header)
     let cwd = source.cwd
-    const sourcePreset = source.preset
+    let sourcePreset = source.preset
 
     // 找会话控制器要这条会话的归属信息：它的列表里每条会话都带着 workspaceId。
     let liveRow = null
@@ -784,6 +797,9 @@ export function apply(ctx, config) {
           liveRow = ((page && page.items) || []).find((item) => item && item.sessionId === sessionId) ?? null
           if (liveRow !== null && cwd === '') {
             cwd = String(liveRow.cwd ?? liveRow.path ?? liveRow.worktreePath ?? '').trim()
+          }
+          if (liveRow !== null && sourcePreset === '') {
+            sourcePreset = String(liveRow.agentPreset ?? liveRow.preset ?? '').trim()
           }
         } catch {
           /* 拿不到就算了 */
@@ -855,14 +871,26 @@ export function apply(ctx, config) {
     // 先用大模型写交接文档；失败或超时就退回结构化提取，不让存档落空。
     let brief = ''
     let briefMode = 'model'
+    let fallbackReason = ''
     if (options.useModel) {
       try {
         brief = await handoffInSession(sessionId, events, meta)
       } catch (error) {
-        const detail = error?.message ?? String(error)
-        runtime.lastError = detail
+        fallbackReason = error?.message ?? String(error)
+        runtime.lastError = fallbackReason
         runtime.lastErrorAt = Date.now()
-        console.warn('[session-archive] 模型整理失败，退回结构化提取：', detail)
+        console.warn('[session-archive] 模型整理失败，退回结构化提取：', fallbackReason)
+        // 落一份盘：runtime 会随重启清空，写文件才查得到历史原因。
+        try {
+          await mkdir(DATA_DIR, { recursive: true })
+          await writeFile(
+            join(DATA_DIR, 'errors.log'),
+            `${new Date().toISOString()}\t${fallbackReason}\n`,
+            { flag: 'a' },
+          )
+        } catch {
+          /* 记不下来也不影响存档 */
+        }
         brief = ''
       }
     }
@@ -887,6 +915,7 @@ export function apply(ctx, config) {
       commands: info.commands,
       tools: info.tools,
       briefMode,
+      fallbackReason,
       brief,
     }
 
@@ -1082,6 +1111,7 @@ export function apply(ctx, config) {
                 savedAt: item.savedAt,
                 stats: item.stats,
                 briefMode: item.briefMode,
+                fallbackReason: item.fallbackReason,
                 // 标题始终与正文对齐：老存档也按正文第一行重算，不用重新整理。
                 title:
                   item.briefMode === 'model' ? titleFromBrief(item.brief, item.title) : item.title,

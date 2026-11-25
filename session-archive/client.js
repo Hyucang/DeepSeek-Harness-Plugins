@@ -226,9 +226,18 @@ window.__ModuleLoader__.load({
       if (jobId === '') throw new Error('没有拿到任务号')
 
       const startedAt = Date.now()
+      let lastNoticeAt = 0
       // 和 Host 侧的上限对齐，多给 5 分钟余量。
       while (Date.now() - startedAt < 35 * 60 * 1000) {
         await new Promise((resolve) => setTimeout(resolve, 3000))
+
+        // 一分钟报一次进度，否则用户不知道是在跑还是卡死了。
+        const elapsed = Date.now() - startedAt
+        if (elapsed - lastNoticeAt >= 60 * 1000) {
+          lastNoticeAt = elapsed
+          showFlash(`还在整理… 已等 ${Math.round(elapsed / 60000)} 分钟（会话越长越久，别关页面）`)
+        }
+
         const job = await api(`${ROUTE_JOB}?id=${encodeURIComponent(jobId)}`)
 
         if (job.state === 'done') {
