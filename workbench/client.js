@@ -2361,6 +2361,65 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
           inject: () => ({ t: translate, open: openWorkbench, listPanels }),
         }, FrameStatusBar),
       );
+
+      /* ── 起来就在盘上 ──
+         布局是「刷新即重置」的（见 ui-layout 文档）：重启之后中栏回到「看一条会话」，
+         侧栏也回到展开的 280。这块盘要的是打开就在，故在本次启动的头几秒替它占位：
+         中栏摆到盘上，侧栏收成那条窄轨。
+
+         只做一次 —— sessionStorage 记着本页已经摆过，改代码热重载时不会把
+         正在看会话的人拽回盘上。万一宿主的 sessionStorage 跨启动也留着，
+         另加一条「页面刚起来不到三秒」的旁证，保证重启后一定摆得成。 */
+      ctx.effect(() => {
+        const BOOT_KEY = 'dsh-wb-boot-v1';
+        let seen = false;
+        try { seen = window.sessionStorage.getItem(BOOT_KEY) === '1'; } catch (error) { seen = false; }
+        let fresh = true;
+        try { fresh = window.performance.now() < 3000; } catch (error) { fresh = false; }
+        if (seen && !fresh) return;
+        try { window.sessionStorage.setItem(BOOT_KEY, '1'); } catch (error) { /* 无痕：照做一次 */ }
+
+        /* 侧栏现在有多宽：折叠是 0（Windows 原生标题栏）或 56（那条窄轨），
+           展开是 264～420。认框架自己那份三栏 grid —— 它的第二列是 minmax，
+           这个特征别处没有，比顺着按钮往上爬可靠。 */
+        const sidebarWidth = () => {
+          let nodes = [];
+          try { nodes = document.querySelectorAll('[style*="grid-template-columns"]'); } catch (error) { return null; }
+          for (let i = 0; i < nodes.length; i++) {
+            const cols = (nodes[i].style && nodes[i].style.gridTemplateColumns) || '';
+            if (cols.indexOf('minmax') < 0) continue;
+            const first = parseFloat(cols);
+            if (Number.isFinite(first)) return first;
+          }
+          return null;
+        };
+
+        let tries = 0;
+        let settled = false;
+        const land = () => {
+          tries += 1;
+          const here = activePanelFromStore();
+          /* null 就是「正在看一条会话」—— 正是要替它让位的状态 */
+          if (!here.known || here.id === null) openWorkbench();
+
+          let folded = false;
+          const width = sidebarWidth();
+          if (width === null) folded = true;          /* 还没排出来，下一步再量 */
+          else if (width > 120) {
+            try { ctx.layout.toggleSidebar(); folded = true; } catch (error) {
+              console.error('workbench: could not collapse the sidebar', error);
+            }
+          } else folded = true;                        /* 本来就收着 */
+
+          const now = activePanelFromStore();
+          const onDisk = now.known && now.id === PANEL_ID;
+          if ((onDisk || !now.known) && folded && width !== null) settled = true;
+          if (!settled && tries < 10) setTimeout(land, 120);
+        };
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(land, 40));
+        else setTimeout(land, 60);
+        return () => {};
+      }, 'workbench: open on boot');
     }
 
     return {
