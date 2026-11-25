@@ -695,8 +695,12 @@ export function apply(ctx, config) {
 
     const task = skillInstalled
       ? [
-          '请用 subagent（子智能体）调用 project-handoff 技能，',
-          '按该技能的**完整流程**执行——包括它要求的「写完之后让另一个子智能体审查、再修订」这一步。',
+          '请用 subagent_fork 来做——fork 模式的子智能体会**继承本次会话的完整上下文**，',
+          '这正是整理交接书需要的。让它调用 project-handoff 技能，按该技能的完整流程执行',
+          '（包括写完之后的审查与修订）。',
+          '',
+          '注意：普通的 subagent 是独立上下文，看不到本次会话的内容，不能用它；',
+          '如果 fork 不可用，就由你自己直接按技能写。',
         ].join('\n')
       : [
           '请用子智能体来做。这台机器上没有安装 project-handoff 技能，按下面的规范写：',
