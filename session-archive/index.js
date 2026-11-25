@@ -833,12 +833,12 @@ export function apply(ctx, config) {
   }
 
   /** 接档时可选的目标：工作区和预设。拿不到的就返回空列表，前端只是少一个下拉。 */
-  function listTargets() {
+  async function listTargets() {
     let workspaces = []
     const registry = svc('workspaceRegistry')
     if (registry && typeof registry.list === 'function') {
       try {
-        const items = registry.list() || []
+        const items = (await registry.list()) || []
         workspaces = items
           .map((item) => ({
             id: String(item?.id ?? ''),
@@ -851,6 +851,8 @@ export function apply(ctx, config) {
       }
     }
 
+    // AgentPresetRegistry 上的 list/select 是 Remote 方法，返回 Promise——必须 await，
+    // 否则拿到的是 Promise，Array.isArray 永远是 false，预设列表就永远是空的。
     let presets = []
     const agentPresets = svc('agentPresets')
     if (agentPresets) {
@@ -858,19 +860,21 @@ export function apply(ctx, config) {
         const fn = agentPresets[method]
         if (typeof fn !== 'function') continue
         try {
-          const value = fn.call(agentPresets)
+          const value = await fn.call(agentPresets)
           const arr = Array.isArray(value)
             ? value
             : value && Array.isArray(value.items)
               ? value.items
-              : value && Array.isArray(value.values)
-                ? value.values
-                : undefined
-          if (arr !== undefined) {
+              : value && Array.isArray(value.presets)
+                ? value.presets
+                : value && Array.isArray(value.values)
+                  ? value.values
+                  : undefined
+          if (arr !== undefined && arr.length > 0) {
             presets = arr
               .map((item) => ({
                 id: String(item?.id ?? item?.key ?? ''),
-                name: String(item?.name ?? item?.id ?? ''),
+                name: String(item?.name ?? item?.label ?? item?.id ?? ''),
               }))
               .filter((item) => item.id !== '')
             break
@@ -999,6 +1003,9 @@ export function apply(ctx, config) {
                 savedAt: item.savedAt,
                 stats: item.stats,
                 briefMode: item.briefMode,
+                // 标题始终与正文对齐：老存档也按正文第一行重算，不用重新整理。
+                title:
+                  item.briefMode === 'model' ? titleFromBrief(item.brief, item.title) : item.title,
                 brief: item.brief,
               })),
             })
@@ -1207,7 +1214,7 @@ export function apply(ctx, config) {
         handler: async (req, res) => {
           if (!guard(req, res)) return
           try {
-            sendJson(res, 200, { ok: true, ...listTargets() })
+            sendJson(res, 200, { ok: true, ...(await listTargets()) })
           } catch (error) {
             sendJson(res, 500, { ok: false, reason: 'targets-failed', detail: String(error?.message ?? error) })
           }

@@ -140,4 +140,17 @@ export const SKILLS_ZH = {
   'skill-creator': '保存可复用技能',
   'talking-head-guide': '口播与访谈剪辑指导',
   transcription: '转录与字幕',
+  // ── DSH Remote（远程控制其它 Harness） ──
+  remote_create_session: '远程新建一个空会话',
+  remote_download_file: '从远程工作区下载文件到本机',
+  remote_get_operation: '查询一次远程操作的凭据',
+  remote_interrupt_session: '请求中断远程会话',
+  remote_list_hosts: '列出可连接的远程主机',
+  remote_list_sessions: '列出某个工作区的会话',
+  remote_list_workspaces: '列出远程主机上的工作区',
+  remote_read_session: '读取远程会话的历史与状态',
+  remote_send_message: '给远程会话发送任务消息',
+  remote_upload_file: '把本地文件上传到远程工作区',
+  remote_wait_sessions: '等待远程会话状态变化',
+  subagent_claude_code: '把任务交给 Claude Code 子代理',
 }
