@@ -102,7 +102,9 @@ window.__ModuleLoader__.load({
         'background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);' +
         'font-size:12px;line-height:19px;' +
         'font-family:var(--dsw-font-mono,ui-monospace,SFMono-Regular,Menlo,monospace)}',
-      '.sa-editRow{display:flex;align-items:center;gap:6px}',
+      '.sa-editRow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}',
+      '.sa-pick .sa-editRow{margin-top:2px}',
+      '.sa-btn{flex:none}',
       '.sa-pick{margin-top:10px;display:flex;flex-direction:column;gap:8px;' +
         'padding:10px 12px;border-radius:8px;background:var(--dsw-alias-bg-layer-2)}',
       '.sa-pickRow{display:flex;align-items:center;gap:8px;font-size:12px}',
@@ -270,6 +272,23 @@ window.__ModuleLoader__.load({
         h('circle', { cx: 4, cy: 4, r: 1.9, fill: 'currentColor', stroke: 'none' }),
         h('circle', { cx: 12, cy: 12, r: 1.9, fill: 'currentColor', stroke: 'none' }),
       )
+    }
+
+    /** 内置预设没有 name 字段，中文名要在这里补；自定义预设自带 name。 */
+    const PRESET_LABELS = {
+      standard: '标准模式',
+      ptc: 'PTC 模式',
+      minimal: '极简模式',
+      cordis: '创造模式',
+      dispatcher: '调度台',
+      distiller: '要求精炼',
+    }
+
+    function presetLabel(preset) {
+      const name = String(preset?.name ?? '').trim()
+      if (name !== '') return name
+      const id = String(preset?.id ?? '')
+      return PRESET_LABELS[id] ?? id
     }
 
     /* ── 主入口：会话标题右侧 ─────────────────────────────── */
@@ -577,10 +596,12 @@ window.__ModuleLoader__.load({
                       value: pickPreset,
                       onChange: (event) => setPickPreset(event.target.value),
                     },
-                    h('option', { value: '' }, '默认'),
-                    ...(targets?.presets ?? []).map((preset) =>
-                      h('option', { key: preset.id, value: preset.id }, preset.name),
-                    ),
+                    h('option', { value: '' }, '不指定（用 DSH 当前默认）'),
+                    ...[...(targets?.presets ?? [])]
+                      .sort((a, b) => Number(a?.order ?? 999) - Number(b?.order ?? 999))
+                      .map((preset) =>
+                        h('option', { key: preset.id, value: preset.id }, presetLabel(preset)),
+                      ),
                   ),
                 ),
                 targets === null

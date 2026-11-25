@@ -874,7 +874,9 @@ export function apply(ctx, config) {
             presets = arr
               .map((item) => ({
                 id: String(item?.id ?? item?.key ?? ''),
-                name: String(item?.name ?? item?.label ?? item?.id ?? ''),
+                // name 是可选的：内置预设往往没有，界面上的中文名由前端 i18n 补。
+                name: String(item?.name ?? ''),
+                order: Number.isFinite(Number(item?.order)) ? Number(item.order) : 999,
               }))
               .filter((item) => item.id !== '')
             break
