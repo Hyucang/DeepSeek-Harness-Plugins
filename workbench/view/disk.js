@@ -3228,13 +3228,40 @@ var CX = 520, CY = 420;
       { x: Math.round(window.innerWidth / 2), y: Math.round(window.innerHeight / 2) });
   }
 
+  /* 双击落在盘里还是盘外：按几何算，不看 target。
+     盘内（含盘缘刻度与那道刻度带）一律不响应 —— 那儿每一寸都贴着可点之物，
+     双击容易被读成「连点两下别的东西」。要留的是盘外那一圈留白。
+     盘心换算到屏幕坐标、半径跟着缩放走，窄窗与放大时都不失真。 */
+  function inDisk(event){
+    try {
+      if (!diskEl || typeof diskEl.getScreenCTM !== 'function') return false;
+      /* 盘的边界就认那圈「刻度带」自己的圆（.scale-hit，r = 盘缘 + 16）：
+         半径与圆心都从它身上读，外加半个带宽 —— 盘缘刻度与整条带子都算盘内。
+         不写死常量：R_RING 是画盘那一层里的局部变量，这里够不着（踩过）。 */
+      var edge = diskEl.querySelector('.scale-hit');
+      if (!edge || !edge.r || !edge.r.baseVal) return false;
+      var ctm = diskEl.getScreenCTM();
+      if (!ctm) return false;
+      var pt = diskEl.createSVGPoint();
+      pt.x = edge.cx.baseVal.value;
+      pt.y = edge.cy.baseVal.value;
+      var c = pt.matrixTransform(ctm);
+      var k = Math.hypot(ctm.a, ctm.b) || 1;        /* 用户单位 → 屏幕像素 */
+      var band = parseFloat(edge.getAttribute('stroke-width')) || 0;
+      var outer = (edge.r.baseVal.value + band / 2) * k;
+      return Math.hypot(event.clientX - c.x, event.clientY - c.y) <= outer;
+    } catch (error) { return false; }
+  }
+
   wbEl.addEventListener('dblclick', function(event){
     /* 设置盘只管设置：在这儿双击别叫出「搜会话」 */
     if (opts.settingsMode) return;
-    /* 只有落在「空处」才算：席、经卦、入口、太极都是别人的地盘，
-       连点两下交给它们自己。盘心之外的留白也算空处。 */
-    if (hitOf(event.target)) return;
     if (!findVeil.hidden) return;
+    /* 盘内不认。以前只避开「席、经卦、入口、太极」这些 target，
+       盘心的留白仍算空处 —— 于是盘面上到处都是能双击的地方。 */
+    if (inDisk(event)) return;
+    /* 盘外仍要避开会点之物（盘缘外的字号、脚注之类） */
+    if (hitOf(event.target)) return;
     openFind();
   });
   findInput.addEventListener('input', renderFind);
