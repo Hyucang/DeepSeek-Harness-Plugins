@@ -108,6 +108,17 @@
     /* 开机时刻：重绘时按墙钟把旋转拨回去，机关才不会走一会儿又回到原点 */
     var BOOT = (typeof performance !== 'undefined' && typeof performance.now === 'function')
       ? performance.now() : Date.now();
+
+    /* ── 默认值：必须写在「第一次 build()」之前 ──
+       build() 就在本函数中段调用一次（首绘），而下面这些原先声明在它后头：
+       var 是提升但不初始化，首绘那一刻全读成 undefined，于是
+       `--zhi-ent: undefined`、`--zhi-origin-c: undefined` 被写进内联样式 ——
+       入口色与提醒色整盘失效，要等某次重绘才补上。
+       设置盘只画一次、不重绘，所以它永远停在错的那一版（这才是「两盘不同步」的真因）。 */
+    var ZHI_ENT_DEF = '#2E5A8A';        /* 入口靛青：挂了功能的那几支 */
+    var ZHI_ORIGIN_DEF = '#7C5CD6';     /* 来处紫：刚从某块面板回来 */
+    var ECHO_MIN = 1.1, ECHO_MAX = 2.6; /* 两处扩散幅度的上下限 */
+    var GUA_PW_DEF = 1.58, SEAT_PW_DEF = 1.4;
     /* 本次挂载从「账本」接着走；上一个盘留下的 since 已经不可比，作废 */
     PHASE.since = null;
     /* 开机那一刻模块求值时存储可能还没就绪：挂载时再问一次（一次 getItem，不算开销）。
@@ -2349,14 +2360,13 @@ var CX = 520, CY = 420;
   /* 地支入口的颜色：挂了功能的那几支用它，空着的仍是灰。
      默认靛青 —— 盘上唯一那种亮蓝（--live）是「正在运行」，入口不能用它，
      否则转起来分不清「这儿有东西」和「这儿在跑」。 */
-  var ZHI_ENT_DEF = '#2E5A8A';
+  /* 默认值在 mountDisk 开头就定了（那里有说明）：这儿只管读。 */
   function zhiColorNow(){
     var v = settingsNow().zhiColor;
     return (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v)) ? v : ZHI_ENT_DEF;
   }
   /* 来处提醒的色：十二支那边不再用残影 —— 环一转，残影扩出去就看不见了。
      改成直接把这个字换成一个显眼的颜色。默认紫：与入口靛青、运行亮蓝都隔得开。 */
-  var ZHI_ORIGIN_DEF = '#7C5CD6';
   function zhiOriginColorNow(){
     var v = settingsNow().zhiOriginColor;
     return (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v)) ? v : ZHI_ORIGIN_DEF;
@@ -2366,8 +2376,6 @@ var CX = 520, CY = 420;
   /* 两处扩散各扩到多大（倍数），各存一份、各调各的。
      经卦一格三十度、三爻横宽四十来点，1.58 刚好；重卦六十四格挤在一条带上，
      邻格中心只隔 24px，默认压到 1.4，不然峰值会扑到隔壁。 */
-  var ECHO_MIN = 1.1, ECHO_MAX = 2.6;
-  var GUA_PW_DEF = 1.58, SEAT_PW_DEF = 1.4;
   function echoPowerNow(key, def){
     var v = settingsNow()[key];
     return (typeof v === 'number' && isFinite(v)) ? Math.min(ECHO_MAX, Math.max(ECHO_MIN, v)) : def;
@@ -2536,8 +2544,19 @@ var CX = 520, CY = 420;
           settingsMode: true,
           onPick: function(p, at){ zoneOpen(p, at); }
         });
-      } else {
-        refreshSdk();
+      }
+      /* 每次打开都同步一次，不只是「已经挂过」的时候：
+         这块盘只画一次就不动了，不 update 的话它永远停在第一次挂载时的数据上 ——
+         主盘后来新加的入口、刚跑起来的会话，它一概看不见。
+         两盘要「看着是同一块盘」，靠的就是这一下。 */
+      refreshSdk();
+      /* 来处紫也带过去：主盘那支此刻正亮着，设置盘就亮同一支。
+         代价只是那块小盘重画一次（它本来就在画），不额外占什么。 */
+      if (sdkDisk && typeof sdkDisk.markOrigin === 'function'){
+        try {
+          if (ORIGIN) sdkDisk.markOrigin(ORIGIN);
+          else if (typeof sdkDisk.clearOrigin === 'function') sdkDisk.clearOrigin();
+        } catch (error) {}
       }
     } catch (error) {
       try { window.__sdkErr = String((error && error.message) || error); } catch (e2) {}

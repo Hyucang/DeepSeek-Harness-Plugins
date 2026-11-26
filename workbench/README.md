@@ -41,6 +41,25 @@ DSH 的布局是「刷新即重置」的：`activePanelId` 只在内存里、初
 | 右旁注「制器 · 二十八宿」 | **DSH 自己的**设置 | 点一下（或聚焦回车）即开 DSH 设置，与「易」不是一回事 |
 | 盘外空白 | 搜会话 | 双击，打字回车。**只在盘外**：盘内（含盘缘刻度与刻度带）双击一律不响应 |
 
+## 设置盘与主盘：同一副颜色，只有动效不同
+
+两块盘是两次 `mountDisk`，配色各写在自己那个 `.wb` 的内联样式上（`--zhi-ent`、
+`--zhi-origin-c`、`--gua-pw`、`--seat-pw`）。要「看着是同一块盘」，得管住两件事：
+
+1. **默认值必须写在第一次 `build()` 之前**。`build()` 在 `mountDisk` 中段调一次（首绘），
+   而 `ZHI_ENT_DEF` / `ZHI_ORIGIN_DEF` / `ECHO_MIN` / `ECHO_MAX` / `GUA_PW_DEF` / `SEAT_PW_DEF`
+   原先声明在它后头 —— `var` 提升但不初始化，首绘全读成 `undefined`，
+   `--zhi-ent: undefined` 直接写进内联样式，入口色与提醒色整盘失效。
+   主盘靠后续 `update()` 重绘自己补上，设置盘只画一次、不重绘，永远停在错的那一版：
+   这就是「主盘有色、设置盘没色」的真因。现在这几个默认值搬到 `mountDisk` 开头。
+2. **设置盘每次打开都同步一次**（`openSetDisk` → `refreshSdk()`，不再只在「已挂过」时同步），
+   入口、会话状态、配色都跟着主盘走；并把当前的「来处」交给它（`sdkDisk.markOrigin(ORIGIN)`），
+   主盘那支亮着紫，设置盘也亮同一支紫。代价只是那块小盘多画一次。
+
+动效相反：设置盘**只认静止** —— `settingsMode` 给根节点加 `.is-set`（`animation: none !important`），
+再 `pauseAnimations()` 把 SMIL 冻在 0 秒。实测地支环 `animation-name: none`、
+字 `scale: none`、重卦 `transform: none`、SMIL `getCurrentTime() = 0`。
+
 ## 双击开「搜会话」只认盘外
 
 判定按几何走，不看点到的是哪个元素：把 `.scale-hit`（盘缘 + 16 的那圈刻度带）的圆心
