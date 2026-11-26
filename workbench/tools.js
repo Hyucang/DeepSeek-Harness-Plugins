@@ -152,6 +152,54 @@ export function apply(ctx, config) {
     return built
   }
 
+  /** 取一条会话「最近说了什么」：从事件流里倒着找第一段带文字的。 */
+  function lastLineOf(snapshot) {
+    const events = (snapshot && snapshot.events) || []
+    for (let i = events.length - 1; i >= 0; i--) {
+      const event = events[i]
+      if (!event || typeof event.type !== 'string') continue
+      if (event.type !== 'user/message' && event.type !== 'assistant/message') continue
+      const data = event.data || {}
+      const blocks = Array.isArray(data.content) ? data.content : []
+      const text = blocks
+        .filter((block) => block && block.type === 'text' && typeof block.text === 'string')
+        .map((block) => block.text)
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+      if (text !== '') return text.slice(0, 48)
+    }
+    return ''
+  }
+
+  /**
+   * 给最近活动的几条补一句「最近在说什么」。
+   * 只看标题很容易派错，模型为此还得额外跑一次检索；把这一句直接摆在清单上，
+   * 一次就能判断归属。只补几条、每条最多等 400ms —— 清单是快路径的前置，不能被它拖住。
+   */
+  async function recentLines(rows, limit) {
+    const out = new Map()
+    const query = pick('sessionQuery')
+    if (query === undefined || typeof query.readSurface !== 'function') return out
+    const top = rows
+      .slice()
+      .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
+      .slice(0, limit)
+    await Promise.all(top.map(async (row) => {
+      try {
+        const snapshot = await Promise.race([
+          query.readSurface(row.sessionId),
+          new Promise((resolve) => setTimeout(() => resolve(null), 400)),
+        ])
+        const line = lastLineOf(snapshot)
+        if (line !== '') out.set(row.sessionId, line)
+      } catch {
+        /* 单条读不到就算了，摘要只是锦上添花 */
+      }
+    }))
+    return out
+  }
+
   async function buildLedger(options = {}) {
     const registry = pick('workspaceRegistry')
     const controller = pick('sessionController')
@@ -216,8 +264,19 @@ export function apply(ctx, config) {
           running: Boolean(summary && summary.running),
           blank: Boolean(summary && summary.blank),
           live: Boolean(summary && summary.agentAvailable),
+          recent: '',
         })
       }
+    }
+    /* 最近在说什么：只给最近活动的八条，够判断归属了 */
+    try {
+      const recent = await recentLines(rows, 8)
+      for (const row of rows) {
+        const line = recent.get(row.sessionId)
+        if (line !== undefined) row.recent = line
+      }
+    } catch {
+      /* 拿不到就没有这一栏 */
     }
     return rows
   }
@@ -264,7 +323,8 @@ export function apply(ctx, config) {
           ? `  ·  触发词：${row.triggers.join('、')}`
           : ''
         lines.push(
-          `- ${row.title || '(无标题)'}  ·  ${flags.join(' · ') || '—'}  ·  id=${shortId(row.sessionId)}${triggers}`,
+          `- ${row.title || '(无标题)'}  ·  ${flags.join(' · ') || '—'}  ·  id=${shortId(row.sessionId)}${triggers}`
+            + (row.recent ? `  ·  最近：${row.recent}` : ''),
         )
       }
     }

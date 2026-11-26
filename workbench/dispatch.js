@@ -359,7 +359,7 @@ export function applyDispatch(ctx, options = {}) {
     return removed
   }
 
-  async function composePrompt(text, manifest) {
+  async function composePrompt(text, manifest, delivered) {
     const rules = (await ensureCompactRules()).trim()
     const lines = [
       '【派发规矩】',
@@ -368,6 +368,16 @@ export function applyDispatch(ctx, options = {}) {
       '【本次请求】',
       text,
     ]
+    /* 前半段已经由确定性路由投妥的那几条，得告诉模型 ——
+       不然它会把整段再派一遍，目标会话里就多出一条重复的。 */
+    if (Array.isArray(delivered) && delivered.length > 0) {
+      lines.push('', '【已经派出去的】')
+      lines.push('下面这几条刚才已经投妥，不要再派一遍；只处理【本次请求】里剩下的事：')
+      for (const one of delivered) {
+        const brief = String(one.text || '').replace(/\s+/g, ' ').trim().slice(0, 60)
+        lines.push('- ' + one.row.workspace + '/' + (one.row.title || '(无标题)') + '：' + brief)
+      }
+    }
     const images = Array.isArray(manifest) ? manifest : []
     if (images.length > 0) {
       lines.push('', '【附件】')
@@ -703,11 +713,17 @@ export function applyDispatch(ctx, options = {}) {
     if (best !== null) return { row: best.row, kind: best.kind }
     // 「工作区/标题」整串出现
     for (const row of rows) {
-      if (row.title !== '' && body.includes(row.workspace + '/' + row.title)) return { row, kind: 'label' }
+      const label = String(row.title || '').trim()
+      if (label.length < 2) continue
+      if (body.includes(row.workspace + '/' + label)) return { row, kind: 'label' }
     }
-    // 标题原样出现（取最长的那个，避免「话题」命中「话题清单」这类短标题）
+    /* 只认标题：三字以下不算 —— 「话题」这种两个字的标题，随便一句话都能沾上，
+       猜错的代价比多叫一次模型大得多。剩下的交给模型去查内容。 */
     const byTitle = rows
-      .filter((row) => row.title !== '' && body.includes(row.title))
+      .filter((row) => {
+        const label = String(row.title || '').trim()
+        return label.length >= 3 && body.includes(label)
+      })
       .sort((a, b) => b.title.length - a.title.length)
     if (byTitle.length > 0) {
       const first = byTitle[0]
@@ -754,65 +770,129 @@ export function applyDispatch(ctx, options = {}) {
   }
   const offDeliver = onDeliver((sessionId) => noteTarget(sessionId))
 
+  /* 三十秒内「同一句话派给同一个会话」不重复投：连点两下不该派两次。
+     窗口很短，回执里会写明，真想再派一次等半分钟。 */
+  const recentSends = new Map()
+  const SEND_DEDUPE_MS = 30000
+
+  function sendKey(sessionId, text) {
+    return String(sessionId) + '|' + String(text || '').replace(/\s+/g, ' ').trim()
+  }
+  function seenRecently(key) {
+    const at = recentSends.get(key)
+    if (at === undefined) return false
+    if (Date.now() - at > SEND_DEDUPE_MS) {
+      recentSends.delete(key)
+      return false
+    }
+    return true
+  }
+  function rememberSend(key) {
+    recentSends.set(key, Date.now())
+    if (recentSends.size > 200) {
+      const cut = Date.now() - SEND_DEDUPE_MS
+      for (const [oldKey, at] of recentSends) if (at < cut) recentSends.delete(oldKey)
+    }
+  }
+
+  /** 把一句话投给一条会话。失败必须留下原因 —— 静默吞掉，人只会看到「转圈很久」。 */
+  async function deliverTo(controller, sessionId, text) {
+    const key = sendKey(sessionId, text)
+    if (seenRecently(key)) return { ok: true, reason: '刚才已派过' }
+    try {
+      await controller.prompt({
+        requestId: randomUUID(),
+        sessionId,
+        mode: 'queue',
+        content: [{ type: 'text', text: String(text) }],
+        clientTimeZone: 'Asia/Shanghai',
+      }, new AbortController().signal)
+    } catch (error) {
+      return { ok: false, reason: String((error && error.message) || error) }
+    }
+    rememberSend(key)
+    return { ok: true, reason: '' }
+  }
+
+  function receiptOf(delivered, failures) {
+    const lines = []
+    for (const one of delivered) {
+      lines.push('已派给 ' + one.row.workspace + '/' + (one.row.title || '(无标题)')
+        + (one.note ? '（' + one.note + '）' : ''))
+    }
+    for (const bad of failures) {
+      lines.push('没投出去：' + bad.row.workspace + '/' + (bad.row.title || '(无标题)')
+        + ' —— ' + bad.reason)
+    }
+    return lines.join('\n')
+  }
+
   async function runDispatch(text, images, keep) {
     const parts = Array.isArray(images) ? images : []
-    // 先试确定性路由：命中就不叫模型，一两条语句直接投过去。
-    if (parts.length === 0) {
+    const controller = service('sessionController')
+    const canSend = controller !== undefined && typeof controller.prompt === 'function'
+    const delivered = []
+    const failures = []
+    let rest = String(text || '')
+
+    /* 带图的不走确定性路由：图只有模型那条路能带过去。 */
+    if (parts.length === 0 && canSend) {
+      let rows = []
       try {
         /* 派发这一刻重新读一遍：10 秒的缓存会让人刚删完就再发，
            结果照旧派给那条已经删掉的会话。派发本来就不频繁，读一次不亏。 */
-        const rows = await ledgerRows({ fresh: true })
-        const items = splitNumbered(text)
-        if (items.length >= 2 && !wantsNewSession(text)) {
-          // 多件事：每一件各自找目标，全都命中才走确定性；有一条没中就让模型接手。
-          const plans = items.map((item) => ({ item, hit: routeDeterministic(rows, item) }))
-          if (plans.every((plan) => plan.hit !== null && plan.hit.row.sessionId !== '')) {
-            const controller2 = service('sessionController')
-            if (controller2 !== undefined && typeof controller2.prompt === 'function') {
-              const lines = []
-              for (const plan of plans) {
-                await controller2.prompt({
-                  requestId: randomUUID(),
-                  sessionId: plan.hit.row.sessionId,
-                  mode: 'queue',
-                  content: [{ type: 'text', text: plan.item }],
-                  clientTimeZone: 'Asia/Shanghai',
-                }, new AbortController().signal)
-                noteTarget(plan.hit.row.sessionId)
-                lines.push('已派给 ' + plan.hit.row.workspace + '/' + (plan.hit.row.title || '(无标题)'))
-              }
-              return { sessionId: plans[0].hit.row.sessionId, reply: lines.join('\n'), kept: false, routeKind: 'items' }
-            }
-          }
-        }
-        const single = items.length === 1 ? items[0] : text
-        const hit = wantsNewSession(text) ? null : routeDeterministic(rows, single)
-        if (hit !== null && hit.row.sessionId !== '') {
-          const controller = service('sessionController')
-          if (controller !== undefined && typeof controller.prompt === 'function') {
-            await controller.prompt({
-              requestId: randomUUID(),
-              sessionId: hit.row.sessionId,
-              mode: 'queue',
-              content: [{ type: 'text', text: String(single) }],
-              clientTimeZone: 'Asia/Shanghai',
-            }, new AbortController().signal)
-            noteTarget(hit.row.sessionId)
-            return {
-              sessionId: hit.row.sessionId,
-              reply: '已派给 ' + hit.row.workspace + '/' + (hit.row.title || '(无标题)'),
-              kept: false,
-              routeKind: hit.kind,
-            }
-          }
-        }
+        rows = await ledgerRows({ fresh: true })
       } catch (error) {
-        console.warn('[workbench] 确定性路由跳过：', error && error.message ? error.message : error)
+        console.warn('[workbench] 台账读不到，这一轮全交给模型：', error && error.message ? error.message : error)
       }
+
+      /* 逐条分流：能定死的先投出去，定不下来的才留给模型。
+         以前是「有一条没中，整条就退回去叫模型」，前面算好的那几条白费了。 */
+      const items = splitNumbered(text)
+      const blocks = items.length >= 2 ? items : [String(text || '')]
+      const inviting = wantsNewSession(text)
+      const left = []
+
+      for (const block of blocks) {
+        /* 「新建一个…」这类话注定要开会话，别抢着按标题投 */
+        if (inviting || rows.length === 0) { left.push(block); continue }
+        const hit = routeDeterministic(rows, block)
+        if (hit === null || !hit.row || String(hit.row.sessionId || '') === '') {
+          left.push(block)
+          continue
+        }
+        const sent = await deliverTo(controller, hit.row.sessionId, block)
+        if (sent.ok) {
+          delivered.push({ row: hit.row, text: block, note: sent.reason })
+          noteTarget(hit.row.sessionId)
+        } else {
+          /* 投不进去：把原因记下来，这一条也交回模型 —— 它还能新开一条。 */
+          failures.push({ row: hit.row, reason: sent.reason })
+          left.push(block)
+        }
+      }
+
+      if (left.length === 0) {
+        return {
+          sessionId: delivered.length > 0 ? delivered[0].row.sessionId : '',
+          reply: receiptOf(delivered, failures),
+          kept: false,
+          routeKind: items.length >= 2 ? 'items' : 'deterministic',
+        }
+      }
+      rest = left.length === 1 ? left[0] : left.map((one, i) => (i + 1) + '、' + one).join('\n')
     }
+
     const { token, manifest } = beginAttachments(images)
     try {
-      return await runOnce(await composePrompt(text, manifest), preset, images, keep, token)
+      const result = await runOnce(await composePrompt(rest, manifest, delivered), preset, images, keep, token)
+      /* 前半段已经投妥/投失败的，也得写进回执 —— 不然用户只看到模型那一半。 */
+      if (delivered.length > 0 || failures.length > 0) {
+        const head = receiptOf(delivered, failures)
+        const tail = String((result && result.reply) || '').trim()
+        result.reply = [head, tail].filter(Boolean).join('\n')
+      }
+      return result
     } finally {
       /* runOnce 收了尾巴；这里只兜底清一次（token 已删也无害） */
       endAttachments(token)
