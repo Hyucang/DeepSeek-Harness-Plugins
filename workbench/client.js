@@ -27,7 +27,7 @@ window.__ModuleLoader__.load({
     const EMPTY_ROWS = {};
 
     const ZH = {
-      noDispatcher: '调度台没装，太极暂时派不了活',
+      noDispatcher: '派发接口没起来，盘心暂时派不出去',
       crashed: '盘裂了',
       panel: '八卦盘',
       running: '正在运行',
@@ -48,8 +48,8 @@ window.__ModuleLoader__.load({
       diskError: '盘组件没有加载成功，刷新一次试试。',
       idleLabel: '待命',
       seatCount: '{n} 个会话',
-      dispatchTitle: '调度台',
-      dispatchPlaceholder: '要对调度台说什么…（回车发送，Shift+回车换行；图可直接粘贴、拖入）',
+      dispatchTitle: '派发',
+      dispatchPlaceholder: '说一件事，派给对应的会话…（回车派发，Shift+回车换行；图可直接粘贴、拖入）',
       imgPick: '图片',
       imgDrop: '松手就贴上',
       imgType: '这个格式看不了，只收 PNG / JPG / WebP / GIF。',
@@ -60,10 +60,32 @@ window.__ModuleLoader__.load({
       send: '发送',
       sending: '正在发送…',
       cancel: '取消',
+      close: '收起',
+      /* 太极两半与两枚鱼眼 */
+      actDispatch: '派发',
+      actRefine: '精炼',
+      actRules: '派发规矩',
+      actLog: '派发记录',
+      refineTitle: '精炼',
+      refinePlaceholder: '写一条规矩，精炼后进「派发规矩」…（回车精炼，Shift+回车换行）',
+      refineGo: '精炼',
+      refining: '精炼中…',
+      refineOk: '已精炼进「派发规矩」',
+      refineFail: '精炼失败',
+      rulesTitle: '派发规矩',
+      rulesEmpty: '还没有派发规矩 —— 点太极黑半边写一条',
+      rulesEdit: '编辑',
+      rulesSave: '保存',
+      rulesSaving: '保存中…',
+      rulesCancel: '取消',
+      rulesSaved: '已保存，下次派发就用它（不用再精炼）',
+      rulesHint: '派发时按这一份走 · 改完直接生效',
+      logTitle: '派发记录',
+      logEmpty: '还没有派发记录',
     };
 
     const EN = {
-      noDispatcher: 'The dispatcher plugin is not installed, so the centre cannot dispatch yet',
+      noDispatcher: 'The dispatch route is not up, so the centre cannot dispatch right now',
       crashed: 'The disk broke',
       panel: 'Bagua Disk',
       running: 'Running',
@@ -84,8 +106,8 @@ window.__ModuleLoader__.load({
       diskError: 'The disk did not load. Try reloading.',
       idleLabel: 'Standby',
       seatCount: '{n} sessions',
-      dispatchTitle: 'Dispatcher',
-      dispatchPlaceholder: 'Say something to the dispatcher… (Enter to send, Shift+Enter for a new line; paste or drop images)',
+      dispatchTitle: 'Dispatch',
+      dispatchPlaceholder: 'Say one thing and it routes it… (Enter to dispatch, Shift+Enter for a new line; paste or drop images)',
       imgPick: 'Image',
       imgDrop: 'Drop to attach',
       imgType: 'That format is not readable — PNG / JPG / WebP / GIF only.',
@@ -96,6 +118,27 @@ window.__ModuleLoader__.load({
       send: 'Dispatch',
       sending: 'Dispatching…',
       cancel: 'Cancel',
+      close: 'Close',
+      actDispatch: 'Dispatch',
+      actRefine: 'Tighten',
+      actRules: 'Route sheet',
+      actLog: 'History',
+      refineTitle: 'Tighten',
+      refinePlaceholder: 'One rule, tightened into the route sheet… (Enter to tighten, Shift+Enter for a new line)',
+      refineGo: 'Tighten',
+      refining: 'Tightening…',
+      refineOk: 'Tightened into the route sheet',
+      refineFail: 'Tightening failed',
+      rulesTitle: 'Route sheet',
+      rulesEmpty: 'No route sheet yet — click the dark half of the taiji',
+      rulesEdit: 'Edit',
+      rulesSave: 'Save',
+      rulesSaving: 'Saving…',
+      rulesCancel: 'Cancel',
+      rulesSaved: 'Saved — the next dispatch uses it (no re-tightening)',
+      rulesHint: 'This is what dispatch follows · edits apply at once',
+      logTitle: 'History',
+      logEmpty: 'No dispatch yet',
     };
 
     // ------------------------------------------------------------------ helpers
@@ -408,7 +451,7 @@ window.__ModuleLoader__.load({
 
     const DISK_URL = '/workbench/disk.js';
     /** 盘脚本的版本号：每次改盘都改这里，浏览器就不会拿旧缓存。 */
-    const DISK_REV = '2026-11-26a2';
+    const DISK_REV = '2026-11-26a3';
     let diskApiPromise = null;
 
     /** Load the plain browser script once; it registers `window.DshDisk`. */
@@ -742,6 +785,9 @@ window.__ModuleLoader__.load({
         const order = {
           text: value,
           images: shots.map((shot) => ({ mediaType: shot.mediaType, data: shot.data, name: shot.name })),
+          /* 派完删不删：盘设置那一格说了算。说「保留」时这一次不删，
+             派完仍是「保留」—— 它现在是一条设置，不再是一次性的开关。 */
+          keep: props.dropAfter === false,
         };
         if (typeof props.onDispatchStart === 'function') props.onDispatchStart();
         /* 框立刻收起、盘上开扫：发给调度台要等它那边有空，框杵在眼前
@@ -872,6 +918,270 @@ window.__ModuleLoader__.load({
         ),
       );
     }
+
+    /* ── 派发后删除 ──
+       开关在设置盘（点太极那一格）。存的是 dispatchDrop（true ＝ 删），
+       派发接口收的是 keep（true ＝ 留）—— 两者相反，只在这儿翻一次。 */
+    function dispatchDropNow() {
+      try {
+        const raw = window.localStorage.getItem('dsh-wb-settings-v1');
+        if (!raw) return true;
+        const saved = JSON.parse(raw);
+        return !(saved && saved.dispatchDrop === false);
+      } catch (error) {
+        return true;
+      }
+    }
+
+    /** 一张纸：遮罩、标题、右上收起。规矩、记录、精炼都用它。 */
+    function Modal(props) {
+      const closeRef = useRef(props.onClose);
+      closeRef.current = props.onClose;
+      useEffect(() => {
+        const onKey = (event) => {
+          if (event.key !== 'Escape') return;
+          if (typeof closeRef.current === 'function') closeRef.current();
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+      }, []);
+      return h('div', {
+        className: 'dsh-wb-mask',
+        onClick: (event) => {
+          if (event.target === event.currentTarget && typeof props.onClose === 'function') props.onClose();
+        },
+      },
+        h('div', {
+          className: 'dsh-wb-dlg' + (props.wide ? ' is-wide' : ''),
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': props.title,
+        },
+          h('div', { className: 'dsh-wb-dlg-head' },
+            h('span', { className: 'dsh-wb-dlg-title' }, props.title),
+            h('button', {
+              type: 'button',
+              className: 'dsh-wb-dlg-x',
+              onClick: props.onClose,
+              'aria-label': props.closeLabel || 'close',
+            }, '×'),
+          ),
+          props.children,
+        ),
+      );
+    }
+
+    /** 黑半边：写一条规矩，让 distiller 压成要点，覆盖「派发规矩」。 */
+    function RefineDialog(props) {
+      const t = typeof props.t === 'function' ? props.t : (key) => key;
+      const [text, setText] = useState('');
+      const [busy, setBusy] = useState(false);
+      const [note, setNote] = useState(null);
+      const areaRef = useRef(null);
+      const doneRef = useRef(0);
+      useEffect(() => {
+        if (areaRef.current && typeof areaRef.current.focus === 'function') areaRef.current.focus();
+        return () => { if (doneRef.current) clearTimeout(doneRef.current); };
+      }, []);
+      const submit = async () => {
+        const value = text.trim();
+        if (value === '' || busy) return;
+        setBusy(true);
+        setNote(null);
+        if (typeof props.onBusy === 'function') props.onBusy(true);
+        try {
+          const response = await fetch('/dispatcher/rule', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-dsh-client': '1' },
+            body: JSON.stringify({ text: value }),
+          });
+          const body = await response.json().catch(() => ({}));
+          if (!response.ok || body.ok !== true) throw new Error(body.error || body.reason || ('HTTP ' + response.status));
+          setNote({ kind: 'ok', text: t('refineOk') });
+          doneRef.current = setTimeout(() => {
+            if (typeof props.onClose === 'function') props.onClose();
+          }, 1100);
+        } catch (cause) {
+          const raw = String(cause && cause.message ? cause.message : cause);
+          setNote({ kind: 'err', text: t('refineFail') + '：' + raw });
+          setBusy(false);
+        } finally {
+          if (typeof props.onBusy === 'function') props.onBusy(false);
+        }
+      };
+      return h(Modal, { title: t('refineTitle'), onClose: props.onClose, closeLabel: t('close') },
+        h('textarea', {
+          ref: areaRef,
+          className: 'dsh-wb-dlg-text' + ' dsh-wb-sheet-text',
+          rows: 6,
+          placeholder: t('refinePlaceholder'),
+          value: text,
+          onChange: (event) => setText(event.target.value),
+          onKeyDown: (event) => {
+            if (event.key === 'Enter' && !event.shiftKey) {
+              event.preventDefault();
+              void submit();
+            }
+          },
+        }),
+        note === null ? null : h('p', {
+          className: note.kind === 'err' ? 'dsh-wb-dlg-error' : 'dsh-wb-dlg-note',
+        }, note.text),
+        h('div', { className: 'dsh-wb-dlg-actions' },
+          h('button', { type: 'button', className: 'dsh-wb-dlg-btn', onClick: props.onClose, disabled: busy }, t('rulesCancel')),
+          h('button', {
+            type: 'button',
+            className: 'dsh-wb-dlg-btn is-primary',
+            onClick: () => void submit(),
+            disabled: busy || text.trim() === '',
+          }, busy ? t('refining') : t('refineGo')),
+        ),
+      );
+    }
+
+    /** 黑半边的白点：派发规矩。看是原文，点编辑改成自己的话 —— 存下去就生效，不再过模型。 */
+    function RulesSheet(props) {
+      const t = typeof props.t === 'function' ? props.t : (key) => key;
+      const [text, setText] = useState('');
+      const [saved, setSaved] = useState('');
+      const [loading, setLoading] = useState(true);
+      const [editing, setEditing] = useState(false);
+      const [busy, setBusy] = useState(false);
+      const [note, setNote] = useState(null);
+      const areaRef = useRef(null);
+      useEffect(() => {
+        let alive = true;
+        fetch('/dispatcher/state', { headers: { accept: 'application/json' } })
+          .then((response) => response.json())
+          .then((body) => {
+            if (!alive || !body || body.ok !== true) return;
+            const compact = body.compact && typeof body.compact.text === 'string' ? body.compact.text : '';
+            const value = compact !== '' ? compact : (typeof body.rules === 'string' ? body.rules : '');
+            setText(value);
+            setSaved(value);
+            setLoading(false);
+          })
+          .catch(() => { if (alive) setLoading(false); });
+        return () => { alive = false; };
+      }, []);
+      useEffect(() => {
+        if (editing && areaRef.current && typeof areaRef.current.focus === 'function') areaRef.current.focus();
+      }, [editing]);
+      const save = async () => {
+        const value = text.trim();
+        if (value === '' || busy) return;
+        setBusy(true);
+        setNote(null);
+        try {
+          const response = await fetch('/dispatcher/compact', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-dsh-client': '1' },
+            body: JSON.stringify({ text: value }),
+          });
+          const body = await response.json().catch(() => ({}));
+          if (!response.ok || body.ok !== true) throw new Error(body.error || body.reason || ('HTTP ' + response.status));
+          setText(value);
+          setSaved(value);
+          setEditing(false);
+          setNote({ kind: 'ok', text: t('rulesSaved') });
+        } catch (cause) {
+          setNote({ kind: 'err', text: String(cause && cause.message ? cause.message : cause) });
+        } finally {
+          setBusy(false);
+        }
+      };
+      return h(Modal, { title: t('rulesTitle'), onClose: props.onClose, closeLabel: t('close'), wide: true },
+        loading
+          ? h('p', { className: 'dsh-wb-dlg-note' }, '…')
+          : (text.trim() === '' && !editing
+            ? h('p', { className: 'dsh-wb-dlg-note' }, t('rulesEmpty'))
+            : (editing
+              ? h('textarea', {
+                ref: areaRef,
+                className: 'dsh-wb-dlg-text dsh-wb-sheet-text is-tall',
+                value: text,
+                spellCheck: false,
+                onChange: (event) => setText(event.target.value),
+              })
+              : h('div', { className: 'dsh-wb-sheet-body' }, text))),
+        h('p', { className: 'dsh-wb-dlg-hint' }, t('rulesHint')),
+        note === null ? null : h('p', {
+          className: note.kind === 'err' ? 'dsh-wb-dlg-error' : 'dsh-wb-dlg-note',
+        }, note.text),
+        h('div', { className: 'dsh-wb-dlg-actions' },
+          editing
+            ? h('button', {
+              type: 'button',
+              className: 'dsh-wb-dlg-btn',
+              disabled: busy,
+              onClick: () => { setText(saved); setEditing(false); setNote(null); },
+            }, t('rulesCancel'))
+            : null,
+          h('button', {
+            type: 'button',
+            className: 'dsh-wb-dlg-btn' + (editing ? ' is-primary' : ''),
+            disabled: busy || (editing && text.trim() === ''),
+            onClick: editing ? () => void save() : () => { setEditing(true); setNote(null); },
+          }, editing ? (busy ? t('rulesSaving') : t('rulesSave')) : t('rulesEdit')),
+        ),
+      );
+    }
+
+    /** 白半边的墨点：派发记录。数据库不存正文，只有一来一回两行。 */
+    function LogSheet(props) {
+      const t = typeof props.t === 'function' ? props.t : (key) => key;
+      const [log, setLog] = useState([]);
+      const [loading, setLoading] = useState(true);
+      useEffect(() => {
+        let alive = true;
+        fetch('/dispatcher/state', { headers: { accept: 'application/json' } })
+          .then((response) => response.json())
+          .then((body) => {
+            if (!alive || !body || body.ok !== true) return;
+            setLog(Array.isArray(body.log) ? body.log : []);
+            setLoading(false);
+          })
+          .catch(() => { if (alive) setLoading(false); });
+        return () => { alive = false; };
+      }, []);
+      const pairs = [];
+      let current = null;
+      for (const entry of log) {
+        if (!entry || typeof entry !== 'object') continue;
+        if (entry.role === 'user') {
+          if (current !== null) pairs.push(current);
+          current = { at: entry.at, said: String(entry.text || ''), reply: '' };
+        } else if (entry.role === 'assistant' && current !== null) {
+          current.reply = String(entry.text || '');
+          pairs.push(current);
+          current = null;
+        }
+      }
+      if (current !== null) pairs.push(current);
+      pairs.reverse();
+      const stamp = (at) => {
+        if (!Number.isFinite(at) || at <= 0) return '';
+        const date = new Date(at);
+        return pad2(date.getHours()) + ':' + pad2(date.getMinutes());
+      };
+      return h(Modal, { title: t('logTitle'), onClose: props.onClose, closeLabel: t('close'), wide: true },
+        loading
+          ? h('p', { className: 'dsh-wb-dlg-note' }, '…')
+          : (pairs.length === 0
+            ? h('p', { className: 'dsh-wb-dlg-note' }, t('logEmpty'))
+            : h('div', { className: 'dsh-wb-log' }, pairs.map((item, index) => h('div', {
+              className: 'dsh-wb-log-item',
+              key: String(item.at || index) + '-' + index,
+            },
+              h('div', { className: 'dsh-wb-log-top' },
+                h('span', { className: 'dsh-wb-log-t' }, stamp(item.at)),
+                h('span', { className: 'dsh-wb-log-said' }, item.said),
+              ),
+              h('div', { className: 'dsh-wb-log-reply' }, item.reply || '…'),
+            )))),
+      );
+    }
+
 
     /** 盘设置里给工作区换了象：以本地那份为准，盖过按路径分出来的象。
         写成函数声明，靠提升落地 —— 若写成组件里的 const，用到它的 useMemo
@@ -1132,7 +1442,8 @@ window.__ModuleLoader__.load({
       }), [t]);
 
       const [tip, setTip] = useState(null);
-      const [dialogOpen, setDialogOpen] = useState(false);
+      /* 现在开着哪一张纸：dispatch / refine / rules / log，一次只开一张 */
+      const [sheet, setSheet] = useState(null);
       /* 派发失败时把框叫回来要用的东西：原文、图、原因 */
       const [dialogRestore, setDialogRestore] = useState(null);
       const diskHandle = useRef(null);
@@ -1166,6 +1477,14 @@ window.__ModuleLoader__.load({
       }, [workspaces]);
 
       const onHover = useCallback((payload, point) => {
+        if (payload.kind === 'taiji') {
+          const act = typeof payload.act === 'string' ? payload.act : '';
+          const label = act === 'refine' ? t('actRefine')
+            : act === 'rules' ? t('actRules')
+              : act === 'log' ? t('actLog') : t('actDispatch');
+          setTip({ kind: 'entry', x: point.x, y: point.y, title: label });
+          return;
+        }
         if (payload.kind === 'session') {
           const row = byId[payload.id];
           if (!row) { setTip(null); return; }
@@ -1218,15 +1537,21 @@ window.__ModuleLoader__.load({
 
       const onPick = useCallback((payload) => {
         if (payload.kind === 'taiji') {
-          /* 太极只开对话框：在这儿说一句，发去调度台，人不离盘。
-             开框的同时，整盘用力转一小段再回位 —— 机器上弦的那一下。 */
-          /* 框照开：调度台在不在，不能拿「那条会话 id 拿到了没」来判 ——
-             那个 id 是挂载时问一次的，路由稍晚起来就永远是空，
-             结果太极点了没反应（比报错更糟）。真派不出去，发的时候再说：
+          /* 太极就是入口本身：
+               白半边 → 派发（在这儿说一句，发出去，人不离盘）
+               黑半边 → 精炼（写一条规矩，压成要点进「派发规矩」）
+               黑半边的白点 → 派发规矩   白半边的墨点 → 派发记录
+             上弦那一下由盘自己点出来（两枚鱼眼不转），这里只管开纸。 */
+          const act = typeof payload.act === 'string' && payload.act !== '' ? payload.act : 'dispatch';
+          if (act === 'rules' || act === 'log' || act === 'refine') {
+            setDialogRestore(null);
+            setSheet(act);
+            return;
+          }
+          /* 框照开：路由稍晚起来时也照开，真派不出去发的时候再说 ——
              404 走 onMissing，只提示一句，不红闪、不当失败。 */
-          /* 上弦那一下由盘自己点出来，这里只管开框（点太极就是新写一单，不带旧草稿） */
           setDialogRestore(null);
-          setDialogOpen(true);
+          setSheet('dispatch');
           return;
         }
         if (payload.kind === 'workspace') {
@@ -1257,7 +1582,7 @@ window.__ModuleLoader__.load({
       /* 派不出去：把框叫回来，字还在，原因也写在里面 */
       const onDispatchFail = useCallback((text, shots, message) => {
         setDialogRestore({ text, shots, error: message });
-        setDialogOpen(true);
+        setSheet('dispatch');
       }, []);
       const onDispatchEnd = useCallback((ok) => {
         const handle = diskHandle.current;
@@ -1265,6 +1590,16 @@ window.__ModuleLoader__.load({
         if (typeof handle.scanStop === 'function') handle.scanStop();
         /* 派不成：太极外圈红闪几下，别让人以为它还在转 */
         if (!ok && typeof handle.failFlash === 'function') handle.failFlash(2400);
+      }, []);
+      /* 精炼：只让太极外圈闪琥珀色那口气 —— 不推开，没有东西离开盘心 */
+      const onRefineBusy = useCallback((on) => {
+        const handle = diskHandle.current;
+        if (!handle) return;
+        if (on) {
+          if (typeof handle.refineStart === 'function') handle.refineStart();
+        } else if (typeof handle.refineStop === 'function') {
+          handle.refineStop();
+        }
       }, []);
 
       const onMenu = useCallback((payload, point) => {
@@ -1336,21 +1671,35 @@ window.__ModuleLoader__.load({
           }),
         ),
         tipNode,
-        dialogOpen
+        sheet === 'dispatch'
           ? h(DispatcherDialog, {
               t,
               restore: dialogRestore,
-              onClose: () => { setDialogOpen(false); setDialogRestore(null); },
+              dropAfter: dispatchDropNow(),
+              onClose: () => { setSheet(null); setDialogRestore(null); },
               onDispatchStart,
               onDispatchEnd,
               onRestore: onDispatchFail,
               onMissing: (message) => {
-                setDialogOpen(false);
+                setSheet(null);
                 setDialogRestore(null);
                 if (typeof onDispatchEnd === 'function') onDispatchEnd(false);
                 setTip({ kind: 'entry', x: 480, y: 380, title: message });
               },
             })
+          : null,
+        sheet === 'refine'
+          ? h(RefineDialog, {
+              t,
+              onBusy: onRefineBusy,
+              onClose: () => setSheet(null),
+            })
+          : null,
+        sheet === 'rules'
+          ? h(RulesSheet, { t, onClose: () => setSheet(null) })
+          : null,
+        sheet === 'log'
+          ? h(LogSheet, { t, onClose: () => setSheet(null) })
           : null,
       );
     }
@@ -1463,6 +1812,34 @@ window.__ModuleLoader__.load({
 }
 .dsh-wb-dlg-btn:disabled { opacity: 0.5; cursor: default; }
 .dsh-wb-dlg-btn:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+
+/* 派发规矩 / 派发记录 / 精炼：同一张纸，宽一些，正文自己滚 */
+.dsh-wb-dlg.is-wide { width: min(620px, 100%); }
+.dsh-wb-dlg-head { display: flex; align-items: center; gap: 10px; }
+.dsh-wb-dlg-head .dsh-wb-dlg-title { flex: 1 1 auto; min-width: 0; }
+.dsh-wb-dlg-x {
+  flex: 0 0 auto; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px;
+  background: transparent; color: var(--dsw-alias-label-secondary);
+  font-size: 15px; line-height: 1; cursor: pointer;
+}
+.dsh-wb-dlg-x:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-border-l1); }
+.dsh-wb-dlg-note { margin: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.dsh-wb-dlg-hint { margin: -4px 0 0; font-size: 11.5px; color: var(--dsw-alias-label-secondary); opacity: .82; }
+.dsh-wb-sheet-text { font-family: var(--wb-mono); font-size: 12.5px; line-height: 1.85; min-height: 184px; }
+.dsh-wb-sheet-text.is-tall { min-height: 340px; }
+.dsh-wb-sheet-body {
+  max-height: 56vh; overflow: auto; padding: 12px 14px; border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--wb-line);
+  font-family: var(--wb-mono); font-size: 12.5px; line-height: 1.85;
+  white-space: pre-wrap; word-break: break-word;
+}
+.dsh-wb-log { display: flex; flex-direction: column; max-height: 56vh; overflow: auto; margin: 0 -4px; }
+.dsh-wb-log-item { display: flex; flex-direction: column; gap: 3px; padding: 10px 4px; border-bottom: 1px solid var(--wb-line); }
+.dsh-wb-log-item:last-child { border-bottom: 0; }
+.dsh-wb-log-top { display: flex; align-items: baseline; gap: 8px; }
+.dsh-wb-log-t { flex: 0 0 auto; font-size: 11px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.dsh-wb-log-said { flex: 1 1 auto; min-width: 0; font-size: 13px; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
+.dsh-wb-log-reply { font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-secondary); white-space: pre-line; overflow-wrap: anywhere; }
 
 /* 悬停浮层 */
 .dsh-wb-tip {

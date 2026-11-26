@@ -18,6 +18,7 @@
 
 import { appendFile, readFile, stat, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
+import { applyDispatch } from './dispatch.js'
 
 const ROUTE_ACTIVITY = '/workbench/activity'
 /** 八卦盘组件（静态文件），由本机 loopback 提供给浏览器半。 */
@@ -173,7 +174,7 @@ function seedFromSession(session) {
   return current
 }
 
-export function apply(ctx) {
+export function apply(ctx, config) {
   ctx.inject(['webServer'], (scope) => {
     const webServer = typeof scope.get === 'function' ? scope.get('webServer') : undefined
     if (webServer === undefined) {
@@ -345,6 +346,22 @@ export function apply(ctx) {
       }
     }, 'workbench: disk route')
 
+    /* 派发：原来是「会话调度台」那块插件，现在并进盘里 ——
+       白半边派发、黑半边精炼，规矩与记录从那两枚鱼眼开。
+       路由仍旧在 /dispatcher/*：规矩、记录、精炼缓存都还是原来那几个文件。 */
+    scope.effect(() => applyDispatch(ctx, {
+      webServer,
+      config: {
+        workspacePath: config && config.dispatchWorkspacePath,
+        title: (config && config.dispatchTitle) || '调度台',
+        preset: (config && config.dispatchPreset) || 'dispatcher',
+        distillerPreset: (config && config.distillerPreset) || 'distiller',
+        dispatcherEffort: (config && config.dispatcherEffort) || 'low',
+        aliasesFile: config && config.aliasesFile,
+        rulesFile: config && config.rulesFile,
+        logFile: config && config.logFile,
+      },
+    }), 'workbench: dispatch routes')
 
     console.log('[workbench] 执行进度接口已就绪：' + ROUTE_ACTIVITY)
     console.log('[workbench] 八卦盘组件已挂载：' + ROUTE_DISK)

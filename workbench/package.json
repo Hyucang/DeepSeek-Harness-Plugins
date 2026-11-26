@@ -1,18 +1,24 @@
 {
   "name": "@local/dsh-workbench",
-  "version": "2.8.4",
+  "version": "2.9.0",
   "private": true,
   "type": "module",
-  "description": "Bagua Disk: a full-page session overview drawn on one bagua disk, with workspace filters, the sidebar workspace menu, and a status bar that always leads back.",
+  "description": "Bagua Disk: one bagua disk for the whole session board — plus dispatch and refine on the two halves of the taiji, with the route sheet and the dispatch log on its two eyes.",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
+    "./tools": "./tools.js",
+    "./restrict": "./restrict.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
     "index.js",
     "client.js",
+    "dispatch.js",
+    "tools.js",
+    "restrict.js",
+    "attachments.js",
     "cordis.patch.yml",
     "locale/*.json",
     "view",
