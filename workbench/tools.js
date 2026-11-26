@@ -76,6 +76,20 @@ export function splitItems(text) {
 // 自检用：把拆分逻辑露一手（开发探针会读它）。
 globalThis.__dpSplitItems = splitItems
 
+/* 投递成功的旁听席：派发那头挂了钩子，据此知道「真派给了哪几条会话」。
+   观察者出什么事都不许影响投递本身，故一律吞掉。 */
+const deliverWatchers = []
+
+/** 谁投递成功了，通知一声。返回一个摘钩子的函数。 */
+export function onDeliver(fn) {
+  if (typeof fn !== 'function') return () => {}
+  deliverWatchers.push(fn)
+  return () => {
+    const at = deliverWatchers.indexOf(fn)
+    if (at >= 0) deliverWatchers.splice(at, 1)
+  }
+}
+
 export function apply(ctx, config) {
   /** 触发词表：用户给自己常用任务起的固定说法 → 目标会话。 */
   const aliasesFile = config && typeof config.aliasesFile === 'string' ? config.aliasesFile : ''
@@ -445,7 +459,7 @@ export function apply(ctx, config) {
     const requestId = globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function'
       ? globalThis.crypto.randomUUID()
       : `${Date.now()}-${Math.random().toString(16).slice(2)}`
-    return controller.prompt(
+    const sent = await controller.prompt(
       {
         requestId,
         sessionId,
@@ -455,6 +469,14 @@ export function apply(ctx, config) {
       },
       signal,
     )
+    for (const fn of deliverWatchers.slice()) {
+      try {
+        fn(sessionId, token)
+      } catch {
+        /* 旁听的错不算投递的错 */
+      }
+    }
+    return sent
   }
 
   ctx.tools.register(defineTool({

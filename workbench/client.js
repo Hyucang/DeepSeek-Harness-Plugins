@@ -451,7 +451,7 @@ window.__ModuleLoader__.load({
 
     const DISK_URL = '/workbench/disk.js';
     /** 盘脚本的版本号：每次改盘都改这里，浏览器就不会拿旧缓存。 */
-    const DISK_REV = '2026-11-26a5';
+    const DISK_REV = '2026-11-26a6';
     let diskApiPromise = null;
 
     /** Load the plain browser script once; it registers `window.DshDisk`. */
@@ -801,7 +801,9 @@ window.__ModuleLoader__.load({
           });
           const body = await response.json().catch(() => ({}));
           if (!response.ok || body.ok !== true) throw new Error(body.error || body.reason || ('HTTP ' + response.status));
-          if (typeof props.onDispatchEnd === 'function') props.onDispatchEnd(true);
+          /* 真派给了哪几条会话：盘上要拿它演「找到了」 */
+          const targets = Array.isArray(body.targets) ? body.targets : [];
+          if (typeof props.onDispatchEnd === 'function') props.onDispatchEnd(true, targets);
         } catch (cause) {
           const raw = String(cause && cause.message ? cause.message : cause);
           /* 路由不在（调度台没装/没开）不是「派发失败」，别红闪，只提示 */
@@ -1587,17 +1589,22 @@ window.__ModuleLoader__.load({
          扫描一直转到调度台那边真派完为止。 */
       const onDispatchStart = useCallback(() => {
         const handle = diskHandle.current;
-        if (handle && typeof handle.scanStart === 'function') handle.scanStart();
+        if (!handle) return;
+        if (typeof handle.workStart === 'function') handle.workStart('dispatch');
+        if (typeof handle.scanStart === 'function') handle.scanStart();
       }, []);
       /* 派不出去：把框叫回来，字还在，原因也写在里面 */
       const onDispatchFail = useCallback((text, shots, message) => {
         setDialogRestore({ text, shots, error: message });
         setSheet('dispatch');
       }, []);
-      const onDispatchEnd = useCallback((ok) => {
+      const onDispatchEnd = useCallback((ok, targets) => {
         const handle = diskHandle.current;
         if (!handle) return;
+        /* 找到了：先让那几条各自演（与扫描收手同时，衔接得上） */
+        if (ok && Array.isArray(targets) && targets.length && typeof handle.spot === 'function') handle.spot(targets);
         if (typeof handle.scanStop === 'function') handle.scanStop();
+        if (typeof handle.workStop === 'function') handle.workStop();
         /* 派不成：太极外圈红闪几下，别让人以为它还在转 */
         if (!ok && typeof handle.failFlash === 'function') handle.failFlash(2400);
       }, []);
@@ -1612,9 +1619,11 @@ window.__ModuleLoader__.load({
         const handle = diskHandle.current;
         if (!handle) return;
         if (on) {
+          if (typeof handle.workStart === 'function') handle.workStart('refine');
           if (typeof handle.refineStart === 'function') handle.refineStart();
-        } else if (typeof handle.refineStop === 'function') {
-          handle.refineStop();
+        } else {
+          if (typeof handle.refineStop === 'function') handle.refineStop();
+          if (typeof handle.workStop === 'function') handle.workStop();
         }
       }, []);
 

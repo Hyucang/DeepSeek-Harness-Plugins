@@ -20,6 +20,7 @@ import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { createHash, randomUUID } from 'node:crypto'
 import { beginAttachments, bindSession, endAttachments, resolveAttachments } from './attachments.js'
+import { onDeliver } from './tools.js'
 
 const DEFAULT_RULES = `- 「插件」工作区里，每条会话对应一个固定插件的制作；说到某个插件就派到它那条会话。
 - 要做的插件还没有会话 → 在那个工作区新建一条。
@@ -716,6 +717,20 @@ export function applyDispatch(ctx, options = {}) {
     return /新建|新开|建一个|建条|做一个|开一个/.test(String(text || ''))
   }
 
+  /* 本轮派发真投给了哪几条会话。盘上拿它演「找到了」。
+     三条路都记：确定性单条、确定性多条（dispatch_items 的等价物）、以及
+     dispatcher 会话里模型自己调工具 —— 后者靠 tools.js 的旁听钩子。
+     只在本轮派发开着的时候记；精炼不记（它不针对某条会话）。 */
+  let targets = []
+  let dispatchOpen = false
+  function noteTarget(id) {
+    const key = String(id ?? '')
+    if (key === '') return
+    if (dispatchOpen !== true) return
+    if (!targets.includes(key)) targets.push(key)
+  }
+  const offDeliver = onDeliver((sessionId) => noteTarget(sessionId))
+
   async function runDispatch(text, images, keep) {
     const parts = Array.isArray(images) ? images : []
     // 先试确定性路由：命中就不叫模型，一两条语句直接投过去。
@@ -738,6 +753,7 @@ export function applyDispatch(ctx, options = {}) {
                   content: [{ type: 'text', text: plan.item }],
                   clientTimeZone: 'Asia/Shanghai',
                 }, new AbortController().signal)
+                noteTarget(plan.hit.row.sessionId)
                 lines.push('已派给 ' + plan.hit.row.workspace + '/' + (plan.hit.row.title || '(无标题)'))
               }
               return { sessionId: plans[0].hit.row.sessionId, reply: lines.join('\n'), kept: false, routeKind: 'items' }
@@ -756,6 +772,7 @@ export function applyDispatch(ctx, options = {}) {
               content: [{ type: 'text', text: String(single) }],
               clientTimeZone: 'Asia/Shanghai',
             }, new AbortController().signal)
+            noteTarget(hit.row.sessionId)
             return {
               sessionId: hit.row.sessionId,
               reply: '已派给 ' + hit.row.workspace + '/' + (hit.row.title || '(无标题)'),
@@ -794,6 +811,7 @@ export function applyDispatch(ctx, options = {}) {
   }, 20000)
 
   const disposers = []
+  try { disposers.push(offDeliver) } catch { /* 没有就算了 */ }
 
   function route(path, handler, label) {
     try {
@@ -833,6 +851,8 @@ export function applyDispatch(ctx, options = {}) {
       rulesFile,
       compact: readCompactCache() || null,
       log: readLog(),
+      /* 盘上据此演「找到了」：派给了哪几条会话。逐条报，不等齐。 */
+      targets: targets.slice(),
       busy,
       active,
       running: [...inFlight.values()],
@@ -950,6 +970,9 @@ export function applyDispatch(ctx, options = {}) {
       return
     }
     active += 1
+    /* 新一单：名单清空，本轮只记这一单的目标 */
+    targets = []
+    dispatchOpen = true
     const startedAt = Date.now()
     const ticket = randomUUID()
     inFlight.set(ticket, { said: text === '' ? '（见附图）' : text, at: startedAt })
@@ -960,14 +983,22 @@ export function applyDispatch(ctx, options = {}) {
       const tail = result.kept === true ? '（会话留着）' : ''
       const reply = (result.reply !== '' ? result.reply : '（调度台没有回复）') + tail
       const log = appendLog({ role: 'assistant', text: reply, at: Date.now(), sessionId: result.sessionId })
-      sendJson(res, 200, { ok: true, reply, sessionId: result.sessionId, ms: Date.now() - startedAt, log })
+      sendJson(res, 200, {
+        ok: true,
+        reply,
+        sessionId: result.sessionId,
+        targets: targets.slice(),
+        ms: Date.now() - startedAt,
+        log,
+      })
     } catch (error) {
       const message = String(error && error.message ? error.message : error)
       const reply = '派发失败：' + message
       const log = appendLog({ role: 'assistant', text: reply, at: Date.now() })
-      sendJson(res, 200, { ok: false, error: message, reply, log })
+      sendJson(res, 200, { ok: false, error: message, reply, targets: targets.slice(), log })
     } finally {
       active -= 1
+      dispatchOpen = false
       inFlight.delete(ticket)
     }
   }, 'send route')
