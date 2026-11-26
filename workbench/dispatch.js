@@ -587,6 +587,27 @@ export function applyDispatch(ctx, options = {}) {
   /** 读一份「工作区/标题」台账，给确定性路由用（与工具侧同源，但不做模型判断）。 */
   let ledgerMemo = { at: 0, rows: [] }
 
+  /**
+   * 已归档的会话 = 用户删掉的。
+   *
+   * 它们仍留在工作区的 sessionIds 里 —— 「工作区增强」删会话时故意不摘归属
+   * （摘了归档一旦失效，那条会话就会以「未分组」的样子复活），只往
+   * archivedSessionIds 里记一笔。所以台账必须自己滤掉，否则会派到一条
+   * 已经不在的会话上：投递无声无息地失败，人还以为派出去了。
+   */
+  function archivedNow() {
+    const file = process.env.DSH_HOME
+      ? join(process.env.DSH_HOME, 'storages', 'workspace.json')
+      : join(homedir(), '.dsh', 'storages', 'workspace.json')
+    try {
+      const parsed = JSON.parse(readFileSync(file, 'utf8'))
+      const list = parsed && parsed.global && parsed.global.archivedSessionIds
+      return new Set(Array.isArray(list) ? list.map(String) : [])
+    } catch {
+      return new Set()
+    }
+  }
+
   async function ledgerRows(options = {}) {
     if (options.fresh !== true && ledgerMemo.rows.length > 0 && Date.now() - ledgerMemo.at < 10000) {
       return ledgerMemo.rows
@@ -624,8 +645,10 @@ export function applyDispatch(ctx, options = {}) {
       }
     }
     const rows = []
+    const archived = archivedNow()
     for (const workspace of workspaces) {
       for (const id of workspace.sessionIds || []) {
+        if (archived.has(String(id))) continue
         const title = titles.get(id) || ''
         rows.push({
           sessionId: id,
@@ -736,7 +759,9 @@ export function applyDispatch(ctx, options = {}) {
     // 先试确定性路由：命中就不叫模型，一两条语句直接投过去。
     if (parts.length === 0) {
       try {
-        const rows = await ledgerRows()
+        /* 派发这一刻重新读一遍：10 秒的缓存会让人刚删完就再发，
+           结果照旧派给那条已经删掉的会话。派发本来就不频繁，读一次不亏。 */
+        const rows = await ledgerRows({ fresh: true })
         const items = splitNumbered(text)
         if (items.length >= 2 && !wantsNewSession(text)) {
           // 多件事：每一件各自找目标，全都命中才走确定性；有一条没中就让模型接手。

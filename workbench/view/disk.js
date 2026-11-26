@@ -3985,8 +3985,10 @@ var CX = 520, CY = 420;
     snapSeated();
     SPOT_SEEN = {};
     SPOT_Q = [];
+    SPOT_AT = {};
     SPOT_FIRST = true;
     spotTries = 0;
+    spotSeatTries = 0;
     /* 上一轮还在演（连续派发）：把它收干净再开新的一轮。
        那几个类也得摘 —— 半路掐掉的话，被藏起来的那一卦会一直藏着。 */
     SPOT_TOKEN += 1;
@@ -4018,7 +4020,12 @@ var CX = 520, CY = 420;
   var SPOT_FIRST = true;
   var SPOT_TOKEN = 0;
   var SEATED_BEFORE = {};
-  var spotTimer = 0, spotTries = 0;
+  var spotTimer = 0, spotTries = 0, spotSeatTries = 0;
+  /* 每个 id 是何时入队的 —— 等「落脚点」时按它算等了多久 */
+  var SPOT_AT = {};
+  /* 等落脚点的上限。派发结果回来时数据常慢半拍，卦位还没画出来；
+     这一小段就是留给它的，等到了才演得出「赴位」。 */
+  var SPOT_WAIT_MS = 1000;
 
   function spotLayer(){
     if (spotEl) return spotEl;
@@ -5021,23 +5028,61 @@ var CX = 520, CY = 420;
 
   var TRANS = { 'void': trVoid, beam: trBeam, fold: trFold, arc: trArc, seep: trSeep };
 
+  /* 数据里这条会话现在是什么状态：判断它「该不该上席」用 */
+  function sessNow(id){
+    var ss = (DATA && DATA.sessions) || [];
+    for (var i = 0; i < ss.length; i++){
+      if (String(ss[i].id) === String(id)) return ss[i];
+    }
+    return null;
+  }
+
   function spotRun(){
     spotTimer = 0;
     if (!SPOT_Q.length || !diskEl) return;
-    var ready = [], wait = [];
+    var ready = [], waitLong = [], waitSeat = [];
+    var now = Date.now();
     for (var i = 0; i < SPOT_Q.length; i++){
-      var g = spotGeomOf(SPOT_Q[i]);
-      if (g) ready.push(g); else wait.push(SPOT_Q[i]);
+      var id = SPOT_Q[i];
+      var g = spotGeomOf(id);
+      if (!g){ waitLong.push(id); continue; }
+      if (g.gua){ ready.push(g); continue; }
+      /* 有格子、没卦位：分两种。
+         · 数据里还查不到它，或状态还没翻（wait）—— 数据在路上，等一等；
+         · 数据里已经是 live 了，却仍没有卦位 —— 那是席满了，它本来就上不去，
+           立刻演短的那段，别让人对着空盘干等。 */
+      var s = sessNow(id);
+      var wantSeat = !s || s.s === 'wait';
+      var at = SPOT_AT[id] || now;
+      if (wantSeat && now - at < SPOT_WAIT_MS){ waitSeat.push(id); continue; }
+      ready.push(g);
     }
-    SPOT_Q = wait;
+    SPOT_Q = waitLong.concat(waitSeat);
     var first = SPOT_FIRST && ready.length > 0;
     for (var k = 0; k < ready.length; k++) playSpot(ready[k]);
     if (first) SPOT_FIRST = false;
     if (SPOT_Q.length){
-      /* 会话还没上盘（数据慢半拍）：等一等再看，别把这段动画吞了 */
-      if (spotTries++ < 28) spotTimer = setTimeout(spotRun, 250);
-      else { SPOT_Q = []; spotTries = 0; }
-    } else spotTries = 0;
+      if (waitLong.length){
+        /* 连格子都还没有（会话还没上盘）：照旧慢等，别把这段动画吞了 */
+        if (spotTries++ < 28) spotTimer = setTimeout(spotRun, 250);
+        else { SPOT_Q = []; spotTries = 0; spotSeatTries = 0; }
+      } else if (spotSeatTries++ < 24){
+        /* 只等落脚点：查得勤一点，数据一到位就开演，不拖 */
+        spotTimer = setTimeout(spotRun, 60);
+      } else {
+        /* 等够了：剩下的按现状演完（席满上不去的，本来就该走短的那段） */
+        var rest = SPOT_Q;
+        SPOT_Q = [];
+        spotSeatTries = 0;
+        for (var m = 0; m < rest.length; m++){
+          var gm = spotGeomOf(rest[m]);
+          if (gm) playSpot(gm);
+        }
+      }
+    } else {
+      spotTries = 0;
+      spotSeatTries = 0;
+    }
   }
 
   /* 派发那头发回来的目标会话 id：哪条真派出去了就排哪条，可并存 */
@@ -5470,6 +5515,7 @@ var CX = 520, CY = 420;
          跟单文件里看到的不一样（那边演示台不按色，一律蓝）。
          而且压暗那份差事已经交给那层白遮罩了 —— 这一格只要保持本色就够突出。 */
       if (hold){ LIVE_EARLY[id] = 1; repaint = true; }
+      if (!SPOT_AT[id]) SPOT_AT[id] = Date.now();
       SPOT_Q.push(id);
       added++;
     }
