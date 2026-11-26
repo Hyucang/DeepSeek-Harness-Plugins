@@ -372,6 +372,11 @@ var CX = 520, CY = 420;
      结果一到就翻蓝的话，后面的亮暗全建立在这一下突变上，看着一卡一卡。 */
   var PAINT_MEMO = {};
   var HOLD = {};
+  /* 提前翻色：派发命中的那位如果本来就坐在八卦位上（「在位」那一段），
+     它不必等数据推送 —— 结果一到就按运行蓝画。
+     这样这一段动画取到的色就是蓝的，不再是格子上那点候旨橙。
+     只是画的时候覆盖一份拷贝，不动宿主的数据；演完即撤。 */
+  var LIVE_EARLY = {};
   var ST_TOKENS = ['live', 'wait', 'done', 'unread', 'stale', 'void', 'idle'];
   var LAST_ZHI = null;
   var RAW_SESSIONS = null;
@@ -388,8 +393,31 @@ var CX = 520, CY = 420;
      期间来的更新先记下，收尾时补一次。 */
   if (wbEl && wbEl.classList.contains('is-launch')) { pendingBuild = true; return; }
   /* 画之前先记住眼下这一版盘上的色与状：被按住的那几位要照旧画 */
-  try { memoPaintNow(); } catch (error) {}
+  /* 「按住旧色」那一套现在不再启用（结果一到就翻蓝，见 api.spot），
+     那么这一趟备忘就是白跑 —— 64 个格子挨个问 computedStyle 不便宜。
+     真有人按住时才记。 */
+  (function(){
+    for (var hk in HOLD){ if (HOLD[hk]) { try { memoPaintNow(); } catch (error) {} return; } }
+  })();
   var SESS = DATA.sessions;
+
+  /* 提前翻色的那几位，按运行色画（见 LIVE_EARLY）。
+     只换这一份拷贝：宿主的数据不动，下一次数据自己变成 live 时也还是它。 */
+  try {
+    var earlyOn = false;
+    for (var ek = 0; ek < SESS.length; ek++){ if (LIVE_EARLY[SESS[ek].id]) { earlyOn = true; break; } }
+    if (earlyOn){
+      SESS = SESS.map(function(x){
+        if (!LIVE_EARLY[x.id]) return x;
+        if (x.s === 'live' && !x.unread) return x;
+        var y = {};
+        for (var k in x) y[k] = x[k];
+        y.s = 'live';
+        y.unread = false;
+        return y;
+      });
+    }
+  } catch (error) {}
 
   /* 来处扩散的幅度：写成变量，样式里只认这两条。
      挂在宿主元素上（不是 .wb）：整盘每次重建都换一个 .wb，
@@ -4079,6 +4107,20 @@ var CX = 520, CY = 420;
   }
 
   /* 一条会话此刻在盘上的落点：重卦那一格、以及（若已上盘）八卦那一位 */
+  /* 运行蓝：这一段动画的色一律取它，不取格子上那点旧色。
+     宿主若注入了 --live 就用宿主的，没有就退回盘上已在跑的那一格。 */
+  function liveColor(){
+    var c = '';
+    try { c = String(getComputedStyle(wbEl).getPropertyValue('--live') || '').trim(); } catch (error) { c = ''; }
+    if (!c && diskEl){
+      try {
+        var el = diskEl.querySelector('.g64.live') || diskEl.querySelector('.gua.live');
+        if (el) c = getComputedStyle(el).color || '';
+      } catch (error) {}
+    }
+    return c || '#6E97F0';
+  }
+
   function spotGeomOf(id){
     var cell = null, gua = null;
     try { cell = diskEl.querySelector('.g64[data-session="' + id + '"]'); } catch (error) { cell = null; }
@@ -4393,6 +4435,9 @@ var CX = 520, CY = 420;
     /* 圆心：从它「原本」在的地方扩 —— 本来在八卦位就从那儿扩；
        原本在重卦区的从重卦那一格扩，扩完才塌缩、才传送。 */
     var fromGua = wasSeated && seated;
+    /* 「在位」这一段一律用运行蓝：它已经翻过来了，不从格子上取旧色 ——
+       那条路取到的是候旨橙，波纹一橙一蓝地跳，就是那个 bug。 */
+    if (fromGua) color = liveColor();
     var px = fromGua ? g.gx : g.cx;
     var py = fromGua ? g.gy : g.cy;
     if (!isFinite(px) || !isFinite(py)){
@@ -4556,9 +4601,11 @@ var CX = 520, CY = 420;
       /* 按过色的：这一下才翻运行色（重建后新的一格淡回、卦位亮一记） */
       if (c.g && HOLD[c.g.id]){
         try { releasePaint(c.g.id); } catch (error) {}
+        if (c.g.id != null) LIVE_EARLY[String(c.g.id)] = 0;
         setTimeout(function(){ try { c.group.remove(); } catch (error) {} }, 460);
         return;
       }
+      if (c.g && c.g.id != null) LIVE_EARLY[String(c.g.id)] = 0;
       try { c.guaEl.classList.remove('is-hidden'); } catch (error) {}
       try { c.guaEl.classList.add('is-spot'); } catch (error) {}
       setTimeout(function(){ try { c.guaEl.classList.remove('is-spot'); } catch (error) {} }, 700);
@@ -5071,19 +5118,23 @@ var CX = 520, CY = 420;
   /* 落定：翻运行色。重建一次最稳（席位、辐条、四方文案一起对齐），
      重建之后重卦那一格与八卦那一位是同一帧换的色 —— 天然同步，不会有先后。
      这也是整场唯一的一次变色。 */
+  /* 重画一次（击穿 LAST_HTML 缓存），并把 SMIL 的钟按回原位 ——
+     重画会把钟拉回 0 号位，静物模式（探针/演示台）不该因为翻个色就自己转起来。 */
+  function repaintNow(){
+    var paused = false;
+    try { paused = diskEl && diskEl.animationsPaused ? diskEl.animationsPaused() : false; } catch (error) {}
+    LAST_HTML = null;
+    try { build(); } catch (error) {}
+    try { if (paused && diskEl && diskEl.pauseAnimations) diskEl.pauseAnimations(); } catch (error) {}
+  }
+
   function releasePaint(id, opts2){
     if (!id) return;
     var was = HOLD[id];
     HOLD[id] = 0;
     if (!was) return;
     var quiet = Boolean(opts2 && opts2.quiet);   /* 本来就在席上的：格子没离开过，别再淡入一次 */
-    /* 重画会把 SMIL 的钟拉回 0 号位：本来按停着的，画完再按回去 ——
-       静物模式（演示台）不该因为翻个色就自己转起来 */
-    var paused = false;
-    try { paused = diskEl.animationsPaused ? diskEl.animationsPaused() : false; } catch (error) {}
-    LAST_HTML = null;          /* 强制重画：DOM 现在是按旧色改过的，缓存认不出来 */
-    try { build(); } catch (error) {}
-    try { if (paused && diskEl.pauseAnimations) diskEl.pauseAnimations(); } catch (error) {}
+    repaintNow();
     var cell = cellOf(id), gua = guaOf(id);
     if (!quiet && cell && cell.animate){
       var op = 1;
@@ -5307,6 +5358,9 @@ var CX = 520, CY = 420;
              少这一手，那个卦位就再也不出现了。 */
           try { if (c.guaEl) c.guaEl.classList.remove('is-hidden'); } catch (error) {}
           try { if (cellAnim) cellAnim.cancel(); } catch (error) {}
+          /* 「提前翻色」到这儿撤：数据此刻已经是 live，撤掉之后画出来还是蓝的；
+             不撤的话，这条以后结束（done）还会一直显示成在跑。 */
+          if (g && g.id != null) LIVE_EARLY[String(g.id)] = 0;
           setTimeout(function(){
             if (token !== SPOT_TOKEN || !spotEl) return;
             try { group.remove(); } catch (error) {}
@@ -5382,8 +5436,13 @@ var CX = 520, CY = 420;
     ], { duration: 300, fill: 'forwards' });
 
     setTimeout(function(){
+      /* 「提前翻色」到这儿就撤：数据此刻一般已经是 live 了，
+         就算还没到，盘面也已经画成蓝的（这一支收手不重画）。
+         不撤的话，这条以后结束（done）还会一直显示成在跑。 */
+      var gid = (c.g && c.g.id != null) ? String(c.g.id) : '';
+      if (gid) LIVE_EARLY[gid] = 0;
       if (token !== SPOT_TOKEN || !spotEl) return;
-      releasePaint(c.g.id, { quiet: true });
+      releasePaint(gid, { quiet: true });
       try { if (c.guaEl) c.guaEl.classList.remove('is-hidden'); } catch (error) {}
       setTimeout(function(){
         if (token !== SPOT_TOKEN || !spotEl) return;
@@ -5400,16 +5459,23 @@ var CX = 520, CY = 420;
     if (opts.settingsMode || !diskEl) return;
     var list = (typeof ids === 'string') ? [ids] : (Array.isArray(ids) ? ids : []);
     var hold = (opts2 && typeof opts2.hold === 'boolean') ? opts2.hold : true;
-    var added = 0;
+    var added = 0, repaint = false;
     for (var i = 0; i < list.length; i++){
       var id = (list[i] == null) ? '' : String(list[i]);
       if (id === '' || SPOT_SEEN[id]) continue;
       SPOT_SEEN[id] = 1;
-      if (hold){ HOLD[id] = 1; try { paintHold(id); } catch (error) {} }
+      /* 结果一到就翻蓝 —— 「在位」「赴位」都是这样。
+         原先「赴位」按住旧色，是想让「亮起 → 暗 → 灭 → 飞过去 → 炸开翻蓝」
+         这一串有颜色的落差；但按住时动画取到的是候旨橙，波纹一橙一蓝地跳，
+         跟单文件里看到的不一样（那边演示台不按色，一律蓝）。
+         而且压暗那份差事已经交给那层白遮罩了 —— 这一格只要保持本色就够突出。 */
+      if (hold){ LIVE_EARLY[id] = 1; repaint = true; }
       SPOT_Q.push(id);
       added++;
     }
     if (!added) return;
+    /* 先把「在位」的那几位画成蓝，再起手 —— 不然波纹取色时还是候旨橙 */
+    if (repaint){ try { repaintNow(); } catch (error) {} }
     /* 别等那一拍：扫描一收就起手，两段才接得上 */
     if (!spotTimer) spotTimer = setTimeout(spotRun, 16);
   };
