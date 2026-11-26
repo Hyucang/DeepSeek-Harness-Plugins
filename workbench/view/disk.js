@@ -4423,6 +4423,14 @@ var CX = 520, CY = 420;
       });
       return;
     }
+    /* 本来就在八卦位：只有「选中」这一下 —— 不传送、不隐藏、也不动它自己的透明度。
+       收回来之后才翻色。 */
+    if (!teleport && fromGua && style === 'spot' && transName() === 'beam'){
+      seqSeatedPick({
+        g: g, guaEl: g.gua, px: px, py: py, color: color, group: group, token: token
+      });
+      return;
+    }
 
     /* 传送起手时刻：各家的选中长短不同，塌缩得等它演完 */
     var teleAt = 1350;
@@ -4991,8 +4999,14 @@ var CX = 520, CY = 420;
      所以先记住这一版盘上的「色与状」，派到的那几位按住不动，
      等整段动画落定（releasePaint）才一起翻。 */
   function memoPaintNow(){
-    if (!diskEl) return;
-    var cells = diskEl.querySelectorAll('.g64[data-session]');
+    /* 首绘那一次 diskEl 还没赋上（它是 build 末尾才拿到的），
+       所以这里不能只认 diskEl —— 否则第一次更新之前没有任何备忘可按住。 */
+    var root = diskEl;
+    if (!root){
+      try { root = shadow.querySelector('#disk'); } catch (error) { root = null; }
+    }
+    if (!root) return;
+    var cells = root.querySelectorAll('.g64[data-session]');
     var seen = {};   /* 同一种状态色是一样的：每个状态只问一次 computed style */
     for (var i = 0; i < cells.length; i++){
       var el = cells[i], id = el.getAttribute('data-session');
@@ -5005,7 +5019,16 @@ var CX = 520, CY = 420;
       if (el.style && el.style.color) col = el.style.color;
       else if (seen[st] !== undefined) col = seen[st];
       else { try { col = getComputedStyle(el).color || ''; } catch (error) { col = ''; } seen[st] = col; }
-      PAINT_MEMO[id] = { st: st, color: col };
+      /* 连整条 class 一起记下来，不只记状态词。
+         只记状态词的话，画回去要重新猜一遍（done→stale、unread→live…），
+         猜错就是那一下「先青后橙」—— 记原样最省事，也绝对不会错。 */
+      var rec = { st: st, color: col, cls: el.getAttribute('class') || '', guaCls: '', guaColor: '' };
+      var gua = guaOf(id);
+      if (gua){
+        rec.guaCls = gua.getAttribute('class') || '';
+        try { rec.guaColor = gua.style.color || getComputedStyle(gua).color || ''; } catch (error) { rec.guaColor = ''; }
+      }
+      PAINT_MEMO[id] = rec;
     }
   }
   function swapSt(el, st){
@@ -5026,31 +5049,34 @@ var CX = 520, CY = 420;
     }
     return null;
   }
-  /* 把某一位按旧色画回来：重卦那一格、八卦那一位都算 */
+  /* 把某一位按旧样画回来：重卦那一格、八卦那一位都算。
+     原样还原 class 与行内色 —— 不猜、不换算。 */
   function paintHold(id){
     var m = PAINT_MEMO[id];
     if (!m) return;
     var cell = cellOf(id);
     if (cell){
-      swapSt(cell, m.st);
+      if (m.cls) cell.setAttribute('class', m.cls); else swapSt(cell, m.st);
       if (m.color) cell.style.color = m.color;
     }
     var gua = guaOf(id);
-    if (gua){
-      swapSt(gua, m.st === 'done' ? 'stale' : m.st);
-      if (m.color) gua.style.color = m.color;
+    if (gua && m.guaCls){
+      gua.setAttribute('class', m.guaCls);
+      if (m.guaColor) gua.style.color = m.guaColor;
     }
   }
   function paintHolds(){
     for (var id in HOLD){ if (HOLD[id]) { try { paintHold(id); } catch (error) {} } }
   }
   /* 落定：翻运行色。重建一次最稳（席位、辐条、四方文案一起对齐），
-     重建后新的一格淡回、卦位再亮一记 —— 这也是整场唯一的一次变色。 */
-  function releasePaint(id){
+     重建之后重卦那一格与八卦那一位是同一帧换的色 —— 天然同步，不会有先后。
+     这也是整场唯一的一次变色。 */
+  function releasePaint(id, opts2){
     if (!id) return;
     var was = HOLD[id];
     HOLD[id] = 0;
     if (!was) return;
+    var quiet = Boolean(opts2 && opts2.quiet);   /* 本来就在席上的：格子没离开过，别再淡入一次 */
     /* 重画会把 SMIL 的钟拉回 0 号位：本来按停着的，画完再按回去 ——
        静物模式（演示台）不该因为翻个色就自己转起来 */
     var paused = false;
@@ -5059,14 +5085,16 @@ var CX = 520, CY = 420;
     try { build(); } catch (error) {}
     try { if (paused && diskEl.pauseAnimations) diskEl.pauseAnimations(); } catch (error) {}
     var cell = cellOf(id), gua = guaOf(id);
-    if (cell && cell.animate){
+    if (!quiet && cell && cell.animate){
       var op = 1;
       try { op = parseFloat(getComputedStyle(cell).opacity); if (!isFinite(op)) op = 1; } catch (error) { op = 1; }
       try { cell.animate([{ opacity: 0 }, { opacity: op }], { duration: 420, easing: 'ease-out' }); } catch (error) {}
     }
+    /* 卦位只把「藏起来」这件事收掉，不再加 is-spot ——
+       那道 is-spot 是 brightness(1.6)，蓝上再加一道亮会翻成青，
+       看着就是「先青一下再回蓝」。翻色本身就是那一下确认，够了。 */
     if (gua){
-      try { gua.classList.add('is-spot'); } catch (error) {}
-      setTimeout(function(){ try { gua.classList.remove('is-spot'); } catch (error) {} }, 700);
+      try { gua.classList.remove('is-hidden'); } catch (error) {}
     }
   }
 
@@ -5103,7 +5131,7 @@ var CX = 520, CY = 420;
        而滤镜在这 1.5 秒里每帧都要重栅格化一次，是白白吃掉的帧。 */
     var op0 = 1;
     try { op0 = parseFloat(getComputedStyle(cellEl).opacity); if (!isFinite(op0)) op0 = 1; } catch (error) { op0 = 1; }
-    spotRunAnim(cellEl, [
+    var cellAnim = spotRunAnim(cellEl, [
       { opacity: op0, offset: 0,   easing: 'cubic-bezier(.2,.7,.3,1)' },
       { opacity: 1,   offset: k1,  easing: 'linear' },
       { opacity: 1,   offset: k2,  easing: 'cubic-bezier(.55,0,.85,1)' },
@@ -5273,6 +5301,12 @@ var CX = 520, CY = 420;
           /* 复制的那份淡掉，同时翻色 —— 旧色与运行蓝交叠着换，不跳 */
           spotRunAnim(bars, [{ opacity: 1 }, { opacity: 0 }], { duration: 240, easing: 'linear', fill: 'forwards' });
           releasePaint(g.id);
+          /* 兜底：万一这一条没按色（外部直接调 api.spot、或 build 被推迟），
+             releasePaint 会提前返回，那么这里得自己把两样东西收拾干净 ——
+             卦位还挂着 is-hidden、格子还压着一条 fill:forwards 的 0 透明动画。
+             少这一手，那个卦位就再也不出现了。 */
+          try { if (c.guaEl) c.guaEl.classList.remove('is-hidden'); } catch (error) {}
+          try { if (cellAnim) cellAnim.cancel(); } catch (error) {}
           setTimeout(function(){
             if (token !== SPOT_TOKEN || !spotEl) return;
             try { group.remove(); } catch (error) {}
@@ -5282,11 +5316,90 @@ var CX = 520, CY = 420;
     }, T);
   }
 
+  /* ───────────── 本来就在八卦位：只有「被选中」这一下 ─────────────
+     它已经在席上了，没有「从别处来」这回事 —— 所以不藏卦位、不发车、
+     也不动它自己的透明度（它还在呼吸，一动就是「卦位没了」）。
+     只剩三件：光罩下来、波纹推出去一次、收回来；收回来的那一拍翻色。
+     颜色按到这一刻才放，而翻色是一次整体重画 ——
+     重卦那一格与八卦这一位在同一帧换色，天然同步，不会一个先一个后。 */
+  function seqSeatedPick(c){
+    var token = c.token, group = c.group, color = c.color;
+    var px = c.px, py = c.py;
+    var T2 = 1180;            /* 比传送那一段短：不用留出飞的时间 */
+    var k1 = .46, k2 = .56;
+    var hole = 54;
+    var soft = tintTo(color, .16);
+
+    /* 别处压下：洞开在卦位上，这一位就自然成为全盘唯一还「实」的地方 */
+    var veil = document.createElementNS(NSVG, 'path');
+    veil.setAttribute('d',
+      'M-20,-20 H1060 V860 H-20 Z ' +
+      'M' + (px + hole) + ',' + py +
+      ' a' + hole + ',' + hole + ' 0 1,0 ' + (-2 * hole) + ',0' +
+      ' a' + hole + ',' + hole + ' 0 1,0 ' + (2 * hole) + ',0 Z');
+    veil.setAttribute('fill', 'var(--bg)');
+    veil.setAttribute('fill-rule', 'evenodd');
+    veil.setAttribute('opacity', '0');
+    group.appendChild(veil);
+    spotRunAnim(veil, [
+      { opacity: 0,  offset: 0,   easing: 'cubic-bezier(.2,.7,.3,1)' },
+      { opacity: .58, offset: k1, easing: 'linear' },
+      { opacity: .58, offset: k2, easing: 'cubic-bezier(.45,0,.7,1)' },
+      { opacity: 0,  offset: 1 },
+    ], { duration: T2, fill: 'forwards' });
+
+    /* 波纹：与派发那一段同一条曲线 —— 快扩、慢漂、快收，全 linear */
+    var wave = spotCircle(px, py, 11, soft, 3, 0);
+    group.appendChild(wave);
+    spotRunAnim(wave, [
+      { r: '11px', strokeWidth: '3px',    opacity: 0,   offset: 0,   easing: 'linear' },
+      { r: '29px', strokeWidth: '1.9px',  opacity: .6,  offset: .06, easing: 'linear' },
+      { r: '35px', strokeWidth: '1.15px', opacity: .48, offset: .13, easing: 'linear' },
+      { r: '54px', strokeWidth: '0.55px', opacity: .38, offset: .87, easing: 'linear' },
+      { r: '2px',  strokeWidth: '0.3px',  opacity: 0,   offset: .97, easing: 'linear' },
+      { r: '2px',  strokeWidth: '0.3px',  opacity: 0,   offset: 1 },
+    ], { duration: T2, fill: 'forwards' });
+
+    var wave2 = spotCircle(px, py, 8, soft, 1.8, 0);
+    group.appendChild(wave2);
+    spotRunAnim(wave2, [
+      { r: '8px',  strokeWidth: '1.8px',  opacity: 0,   offset: 0,   easing: 'linear' },
+      { r: '20px', strokeWidth: '1.05px', opacity: .24, offset: .06, easing: 'linear' },
+      { r: '24px', strokeWidth: '0.65px', opacity: .18, offset: .13, easing: 'linear' },
+      { r: '40px', strokeWidth: '0.3px',  opacity: .09, offset: .87, easing: 'linear' },
+      { r: '2px',  strokeWidth: '0.25px', opacity: 0,   offset: .97, easing: 'linear' },
+      { r: '2px',  strokeWidth: '0.25px', opacity: 0,   offset: 1 },
+    ], { duration: T2, delay: 140, fill: 'forwards' });
+
+    var haze = spotCircle(px, py, 4, color, 0, 0);
+    haze.setAttribute('fill', color);
+    haze.setAttribute('filter', 'blur(2.5px) saturate(.9)');
+    group.appendChild(haze);
+    spotRunAnim(haze, [
+      { r: '4px',  opacity: .24, offset: 0,   easing: 'cubic-bezier(.2,.62,.32,1)' },
+      { r: '13px', opacity: .14, offset: .35, easing: 'linear' },
+      { r: '22px', opacity: 0,   offset: 1 },
+    ], { duration: 300, fill: 'forwards' });
+
+    setTimeout(function(){
+      if (token !== SPOT_TOKEN || !spotEl) return;
+      releasePaint(c.g.id, { quiet: true });
+      try { if (c.guaEl) c.guaEl.classList.remove('is-hidden'); } catch (error) {}
+      setTimeout(function(){
+        if (token !== SPOT_TOKEN || !spotEl) return;
+        try { group.remove(); } catch (error) {}
+      }, 240);
+    }, T2);
+  }
+
   /* hold: true —— 这几位先按旧色画，落定才翻运行色（见 releasePaint） */
+  /* 派发完成：把派到的这几条交给「找到了」那一串。
+     hold 默认是开的 —— 结果一到就翻蓝的话，后面「亮起 / 压暗 / 收回」
+     全建立在这一下突变上，看着一卡一卡。确实要立即翻色的调用方写 {hold:false}。 */
   api.spot = function(ids, opts2){
     if (opts.settingsMode || !diskEl) return;
     var list = (typeof ids === 'string') ? [ids] : (Array.isArray(ids) ? ids : []);
-    var hold = Boolean(opts2 && opts2.hold);
+    var hold = (opts2 && typeof opts2.hold === 'boolean') ? opts2.hold : true;
     var added = 0;
     for (var i = 0; i < list.length; i++){
       var id = (list[i] == null) ? '' : String(list[i]);
