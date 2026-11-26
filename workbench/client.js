@@ -451,7 +451,7 @@ window.__ModuleLoader__.load({
 
     const DISK_URL = '/workbench/disk.js';
     /** 盘脚本的版本号：每次改盘都改这里，浏览器就不会拿旧缓存。 */
-    const DISK_REV = '2026-11-26a3';
+    const DISK_REV = '2026-11-26a4';
     let diskApiPromise = null;
 
     /** Load the plain browser script once; it registers `window.DshDisk`. */
@@ -877,8 +877,9 @@ window.__ModuleLoader__.load({
               }
             },
             onKeyDown: (event) => {
-              /* 回车即发；要换行就 Shift+回车 */
-              if (event.key === 'Enter' && !event.shiftKey) {
+              /* 回车即发；要换行就 Shift+回车。输入法在选字时的回车不算。 */
+              if (event.key === 'Enter' && !event.shiftKey
+                  && !(event.nativeEvent && event.nativeEvent.isComposing)) {
                 event.preventDefault();
                 void submit();
               }
@@ -971,24 +972,29 @@ window.__ModuleLoader__.load({
       );
     }
 
-    /** 黑半边：写一条规矩，让 distiller 压成要点，覆盖「派发规矩」。 */
+    /** 黑半边：写一条规矩，让 distiller 压成要点，覆盖「派发规矩」。
+        与派发同一条规矩：发出去就把纸收起来；真失败再把它叫回来，字还在。 */
     function RefineDialog(props) {
       const t = typeof props.t === 'function' ? props.t : (key) => key;
-      const [text, setText] = useState('');
+      const restore = props.restore || null;
+      const [text, setText] = useState(restore && typeof restore.text === 'string' ? restore.text : '');
       const [busy, setBusy] = useState(false);
-      const [note, setNote] = useState(null);
+      const [error, setError] = useState(restore && restore.error ? String(restore.error) : '');
       const areaRef = useRef(null);
-      const doneRef = useRef(0);
+      const aliveRef = useRef(true);
       useEffect(() => {
+        aliveRef.current = true;
         if (areaRef.current && typeof areaRef.current.focus === 'function') areaRef.current.focus();
-        return () => { if (doneRef.current) clearTimeout(doneRef.current); };
+        return () => { aliveRef.current = false; };
       }, []);
       const submit = async () => {
         const value = text.trim();
         if (value === '' || busy) return;
         setBusy(true);
-        setNote(null);
+        setError('');
         if (typeof props.onBusy === 'function') props.onBusy(true);
+        /* 框立刻收起、太极外圈开始闪：精炼要等模型，框杵在眼前像没发出去 */
+        if (typeof props.onClose === 'function') props.onClose();
         try {
           const response = await fetch('/dispatcher/rule', {
             method: 'POST',
@@ -997,14 +1003,15 @@ window.__ModuleLoader__.load({
           });
           const body = await response.json().catch(() => ({}));
           if (!response.ok || body.ok !== true) throw new Error(body.error || body.reason || ('HTTP ' + response.status));
-          setNote({ kind: 'ok', text: t('refineOk') });
-          doneRef.current = setTimeout(() => {
-            if (typeof props.onClose === 'function') props.onClose();
-          }, 1100);
+          if (typeof props.onDone === 'function') props.onDone(true);
         } catch (cause) {
-          const raw = String(cause && cause.message ? cause.message : cause);
-          setNote({ kind: 'err', text: t('refineFail') + '：' + raw });
-          setBusy(false);
+          const message = String(cause && cause.message ? cause.message : cause);
+          if (typeof props.onRestore === 'function') {
+            props.onRestore(value, message);
+          } else if (aliveRef.current) {
+            setError(t('refineFail') + '：' + message);
+            setBusy(false);
+          }
         } finally {
           if (typeof props.onBusy === 'function') props.onBusy(false);
         }
@@ -1012,21 +1019,21 @@ window.__ModuleLoader__.load({
       return h(Modal, { title: t('refineTitle'), onClose: props.onClose, closeLabel: t('close') },
         h('textarea', {
           ref: areaRef,
-          className: 'dsh-wb-dlg-text' + ' dsh-wb-sheet-text',
+          className: 'dsh-wb-dlg-text dsh-wb-sheet-text',
           rows: 6,
           placeholder: t('refinePlaceholder'),
           value: text,
           onChange: (event) => setText(event.target.value),
           onKeyDown: (event) => {
-            if (event.key === 'Enter' && !event.shiftKey) {
+            /* 回车就是精炼；要换行用 Shift+回车 */
+            if (event.key === 'Enter' && !event.shiftKey
+                && !(event.nativeEvent && event.nativeEvent.isComposing)) {
               event.preventDefault();
               void submit();
             }
           },
         }),
-        note === null ? null : h('p', {
-          className: note.kind === 'err' ? 'dsh-wb-dlg-error' : 'dsh-wb-dlg-note',
-        }, note.text),
+        error === '' ? null : h('p', { className: 'dsh-wb-dlg-error' }, error),
         h('div', { className: 'dsh-wb-dlg-actions' },
           h('button', { type: 'button', className: 'dsh-wb-dlg-btn', onClick: props.onClose, disabled: busy }, t('rulesCancel')),
           h('button', {
@@ -1446,6 +1453,8 @@ window.__ModuleLoader__.load({
       const [sheet, setSheet] = useState(null);
       /* 派发失败时把框叫回来要用的东西：原文、图、原因 */
       const [dialogRestore, setDialogRestore] = useState(null);
+      /* 精炼失败时同理：原文与原因 */
+      const [refineRestore, setRefineRestore] = useState(null);
       const diskHandle = useRef(null);
 
 
@@ -1545,6 +1554,7 @@ window.__ModuleLoader__.load({
           const act = typeof payload.act === 'string' && payload.act !== '' ? payload.act : 'dispatch';
           if (act === 'rules' || act === 'log' || act === 'refine') {
             setDialogRestore(null);
+            if (act === 'refine') setRefineRestore(null);
             setSheet(act);
             return;
           }
@@ -1591,6 +1601,12 @@ window.__ModuleLoader__.load({
         /* 派不成：太极外圈红闪几下，别让人以为它还在转 */
         if (!ok && typeof handle.failFlash === 'function') handle.failFlash(2400);
       }, []);
+      /* 精炼成功：框已经收起，用盘上那枚小提示说一句「进去了」 */
+      const onRefineDone = useCallback((ok) => {
+        if (!ok) return;
+        setTip({ kind: 'entry', x: 480, y: 380, title: t('refineOk') });
+        setTimeout(() => setTip(null), 2400);
+      }, [t]);
       /* 精炼：只让太极外圈闪琥珀色那口气 —— 不推开，没有东西离开盘心 */
       const onRefineBusy = useCallback((on) => {
         const handle = diskHandle.current;
@@ -1691,8 +1707,14 @@ window.__ModuleLoader__.load({
         sheet === 'refine'
           ? h(RefineDialog, {
               t,
+              restore: refineRestore,
               onBusy: onRefineBusy,
-              onClose: () => setSheet(null),
+              onDone: onRefineDone,
+              onRestore: (text, message) => {
+                setRefineRestore({ text, error: message });
+                setSheet('refine');
+              },
+              onClose: () => { setSheet(null); setRefineRestore(null); },
             })
           : null,
         sheet === 'rules'
