@@ -115,6 +115,7 @@ const EVENTS_RAW = [
 const EVENTS = EVENTS_RAW.map((event, index) => ({ ...event, seq: index + 1 }))
 
 const controllerCalls = []
+const permissionCalls = []
 const services = {
   sessionQuery: {
     async readSurface() {
@@ -162,6 +163,27 @@ const services = {
     },
   },
   // AgentPresetRegistry.list 是 Remote 方法，返回 Promise —— 不 await 就永远是空列表。
+  permissionPresets: {
+    async catalog() {
+      return {
+        options: [
+          { value: 'read-only', name: 'read-only' },
+          { value: 'workspace-write', name: 'workspace-write' },
+          { value: 'danger-full-access', name: 'danger-full-access' },
+          { value: 'auto', name: 'auto' },
+        ],
+        defaultPreset: 'workspace-write',
+      }
+    },
+    set(session, name) {
+      permissionCalls.push([session, name])
+    },
+  },
+  agents: {
+    get(sessionId) {
+      return { session: { id: sessionId } }
+    },
+  },
   agentPresets: {
     async list() {
       return [
@@ -207,17 +229,35 @@ for (const route of [
   '/session-archive/resume',
   '/session-archive/seen',
   '/session-archive/status',
+  '/session-archive/lineage',
 ]) {
   check(route, handlers.has(route))
 }
 
 /** 调一条路由，返回解析后的 JSON。 */
-async function call(path, search = '', map = handlers) {
+async function call(path, search = '', map = handlers, post) {
   const handler = map.get(path)
   if (!handler) throw new Error(`没有这条路由：${path}`)
   const req = {
     url: search === '' ? path : `${path}?${search}`,
     headers: { host: '127.0.0.1:13744', 'x-dsh-client': '1' },
+    method: post === undefined ? 'GET' : 'POST',
+  }
+  if (post !== undefined) {
+    // readJsonBody 走 req.on('data'|'end')：给它一个最小的事件壳，到微任务里再喂数据
+    const text = JSON.stringify(post)
+    const listeners = { data: [], end: [], error: [] }
+    req.on = (name, fn) => {
+      if (listeners[name]) listeners[name].push(fn)
+      if (name === 'end') {
+        queueMicrotask(() => {
+          listeners.data.forEach((f) => f(Buffer.from(text, 'utf8')))
+          listeners.end.forEach((f) => f())
+        })
+      }
+      return req
+    }
+    req.destroy = () => {}
   }
   let status = 0
   let raw = ''
@@ -240,8 +280,8 @@ async function call(path, search = '', map = handlers) {
 }
 
 /** 存档是后台任务：拿任务号，再轮询到完成。 */
-async function saveAndWait(sessionId, map = handlers) {
-  const start = await call('/session-archive/save', `session=${encodeURIComponent(sessionId)}`, map)
+async function saveAndWait(sessionId, map = handlers, extra = '') {
+  const start = await call('/session-archive/save', `session=${encodeURIComponent(sessionId)}${extra}`, map)
   const jobId = start.body.jobId
   if (typeof jobId !== 'string' || jobId === '') return { start, job: null }
   for (let i = 0; i < 300; i += 1) {
@@ -314,6 +354,119 @@ const removed = await call('/session-archive/delete', `id=${archiveId}`)
 check('HTTP 200', removed.status === 200, removed.status)
 const listed3 = await call('/session-archive/list')
 check('删干净了', listed3.body.archives.length === 0, listed3.body.archives.length)
+
+console.log('\n[7b] 落子：分到某一册谱')
+const p1 = await saveAndWait('session-seat-1')
+const p2 = await saveAndWait('session-seat-2')
+const seat1 = p1.job?.archive?.id ?? ''
+const seat2 = p2.job?.archive?.id ?? ''
+check('两条存档都在', seat1 !== '' && seat2 !== '', seat1 + '/' + seat2)
+
+const fresh = await call('/session-archive/list')
+check(
+  '新存档默认未分类',
+  fresh.body.archives.every((item) => (item.cat ?? '') === '' && (item.seq ?? 0) === 0),
+  JSON.stringify(fresh.body.archives.map((item) => [item.cat, item.seq])),
+)
+
+const first = await call('/session-archive/assign', `id=${encodeURIComponent(seat1)}&cat=b1`)
+check('落子 HTTP 200', first.status === 200, first.status)
+check('落在第一手', first.body.record?.seq === 1, JSON.stringify(first.body.record))
+
+const second = await call('/session-archive/assign', `id=${encodeURIComponent(seat2)}&cat=b1`)
+check('第二颗落在第二手', second.body.record?.seq === 2, JSON.stringify(second.body.record))
+
+const reAssign = await call('/session-archive/assign', `id=${encodeURIComponent(seat1)}&cat=b1`)
+check('已经在这一册的子不动座位', reAssign.body.record?.seq === 1, JSON.stringify(reAssign.body.record))
+
+const back = await call('/session-archive/assign', `id=${encodeURIComponent(seat1)}&cat=`)
+check('退回 HTTP 200', back.status === 200, back.status)
+check('退回后没有分类', (back.body.record?.cat ?? '') === '', JSON.stringify(back.body.record))
+
+const after = await call('/session-archive/list')
+const stillSeated = after.body.archives.find((item) => item.id === seat2)
+check('剩下的那手自动前移成第一手', stillSeated?.seq === 1, JSON.stringify(stillSeated?.seq))
+
+const badCat = await call('/session-archive/assign', `id=${encodeURIComponent(seat2)}&cat=Bad-Cat`)
+check('非法分类被拒', badCat.status === 400 && badCat.body.reason === 'missing-cat', badCat.status)
+
+const noId = await call('/session-archive/assign', 'cat=b1')
+check('缺 id 被拒', noId.status === 400 && noId.body.reason === 'missing-id', noId.status)
+
+const goneId = await call('/session-archive/assign', 'id=arch-none&cat=b1')
+check('不存在的存档被拒', goneId.status === 404 && goneId.body.reason === 'not-found', goneId.status)
+
+console.log('\n[7c] 接档血缘与回原存档')
+const linkSrc = await saveAndWait('session-link-src')
+const linkId = linkSrc.job?.archive?.id ?? ''
+await call('/session-archive/assign', `id=${encodeURIComponent(linkId)}&cat=b2`)
+const linkSeat = (await call('/session-archive/list')).body.archives.find((x) => x.id === linkId)
+check('源存档有了座位', linkSeat?.cat === 'b2' && linkSeat?.seq === 1, JSON.stringify([linkSeat?.cat, linkSeat?.seq]))
+
+const resumed2 = await call('/session-archive/resume', `id=${encodeURIComponent(linkId)}`)
+check('接档 HTTP 200', resumed2.status === 200, resumed2.status)
+const newSession = String(resumed2.body.sessionId ?? '')
+check('拿到新会话 id', newSession !== '', newSession)
+
+const lin1 = await call('/session-archive/lineage', `session=${encodeURIComponent(newSession)}`)
+check('新会话查得到血缘', lin1.body.archive?.id === linkId, JSON.stringify(lin1.body.archive))
+
+const countBefore = (await call('/session-archive/list')).body.archives.length
+const replaced = await saveAndWait(newSession, handlers, `&mode=replace&target=${encodeURIComponent(linkId)}`)
+check('回原存档跑完', replaced.job?.state === 'done', replaced.job?.state)
+check('任务回报 replace', replaced.job?.mode === 'replace', replaced.job?.mode)
+
+const afterRep = (await call('/session-archive/list')).body.archives
+const keptRep = afterRep.find((x) => x.id === linkId)
+check('原存档还在（id 没变）', Boolean(keptRep), JSON.stringify(afterRep.map((x) => x.id)))
+check('位置没挪', keptRep?.cat === 'b2' && keptRep?.seq === 1, JSON.stringify([keptRep?.cat, keptRep?.seq]))
+check('会话换成新的了', keptRep?.sessionId === newSession, keptRep?.sessionId)
+check('条数没有多出来', afterRep.length === countBefore, `${afterRep.length}/${countBefore}`)
+
+// 血缘被断（回原档之后不再问）
+await new Promise((resolve) => setTimeout(resolve, 60))
+const lin2 = await call('/session-archive/lineage', `session=${encodeURIComponent(newSession)}`)
+check('回原档后血缘清掉', lin2.body.archive === null, JSON.stringify(lin2.body.archive))
+
+console.log('\n[7d] 接档带权限与新需求（POST）')
+
+const postSrc = await saveAndWait('session-post-src')
+const postId = postSrc.job?.archive?.id ?? ''
+
+const tg2 = await call('/session-archive/targets')
+check('targets 带回权限目录', (tg2.body.permissions ?? []).length === 4, JSON.stringify((tg2.body.permissions ?? []).map((x) => x.id)))
+check('targets 带回默认权限', tg2.body.defaultPermission === 'workspace-write', tg2.body.defaultPermission)
+
+controllerCalls.length = 0
+permissionCalls.length = 0
+const postResume = await call('/session-archive/resume', '', handlers, {
+  id: postId,
+  permission: 'auto',
+  note: '把这一版的按钮挪到右边',
+})
+check('POST 接档 200', postResume.status === 200, JSON.stringify(postResume.body))
+check('回报用了 auto', postResume.body.permissionApplied === 'auto', postResume.body.permissionApplied)
+check('回报带了新需求', postResume.body.withNote === true, postResume.body.withNote)
+check('权限写到了会话上', permissionCalls.length === 1 && permissionCalls[0][1] === 'auto', JSON.stringify(permissionCalls.map((x) => x[1])))
+
+const postPromptCall = controllerCalls.find((x) => x[0] === 'prompt')
+const promptText = String(postPromptCall?.[1]?.content?.[0]?.text ?? '')
+check('首条消息含分隔与新需求标题', promptText.includes('## 这次的新需求'), promptText.slice(-60))
+check('首条消息含需求正文', promptText.includes('把这一版的按钮挪到右边'), promptText.slice(-40))
+
+// 不带新需求：还是只发交接书，不留空标题
+controllerCalls.length = 0
+permissionCalls.length = 0
+const plainResume = await call('/session-archive/resume', '', handlers, { id: postId })
+const plainPrompt = String(controllerCalls.find((x) => x[0] === 'prompt')?.[1]?.content?.[0]?.text ?? '')
+check('不带需求时不加标题', !plainPrompt.includes('这次的新需求'), plainPrompt.slice(-40))
+check('不带权限时不乱设', permissionCalls.length === 0, permissionCalls.length)
+check('GET 仍可用', (await call('/session-archive/resume', `id=${encodeURIComponent(postId)}`)).status === 200)
+
+// 收尾：别把这几条留给后面的删除断言
+for (const item of after.body.archives) {
+  await call('/session-archive/delete', `id=${encodeURIComponent(item.id)}`)
+}
 
 console.log('\n[8] 防御')
 const noHeader = await (async () => {

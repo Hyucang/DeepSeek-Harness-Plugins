@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Go Board",
-    "description": "Condense a session into an archive, then resume a new session from it with the context carried over.",
+    "description": "Distil a session into an archive, drop it in the inbox, then place it as a move on one of four real game records. Click a stone to read it, one tap to resume in a new session.",
     "detail": "docs/DETAIL.md"
   }
 }

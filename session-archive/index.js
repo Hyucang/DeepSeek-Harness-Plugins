@@ -22,6 +22,10 @@ export const inject = ['webServer', 'sessionQuery', 'sessionController', 'worksp
 
 const DATA_DIR = join(homedir(), '.dsh', 'session-archive')
 const ARCHIVES_PATH = join(DATA_DIR, 'archives.json')
+/** 接档血缘：新会话 id → 它接自哪条存档。存档时要靠它问用户"新建还是回原档"。 */
+const LINKS_PATH = join(DATA_DIR, 'links.json')
+/** 血缘只留最近这么多条，避免文件无限长。 */
+const MAX_LINKS = 500
 
 const ROUTE_LIST = '/session-archive/list'
 const ROUTE_SAVE = '/session-archive/save'
@@ -32,6 +36,8 @@ const ROUTE_STATUS = '/session-archive/status'
 const ROUTE_UPDATE = '/session-archive/update'
 const ROUTE_JOB = '/session-archive/job'
 const ROUTE_TARGETS = '/session-archive/targets'
+const ROUTE_ASSIGN = '/session-archive/assign'
+const ROUTE_LINEAGE = '/session-archive/lineage'
 
 /** 后台整理任务。整理要读完整会话再跑两个子智能体，可能十几分钟，不能靠一条长连接等。 */
 const jobs = new Map()
@@ -130,6 +136,31 @@ function withLock(fn) {
   return run
 }
 
+/**
+ * 一册谱里的手数必须是从 1 开始的连续整数：第 n 条存档 = 第 n 手。
+ * 删除或退回之后重排一遍，后面那些子整体前移一手。
+ */
+function reindexSeq(all) {
+  const groups = new Map()
+  for (const item of all) {
+    if (!item || typeof item.cat !== 'string' || item.cat === '') continue
+    if (!groups.has(item.cat)) groups.set(item.cat, [])
+    groups.get(item.cat).push(item)
+  }
+  for (const list of groups.values()) {
+    list.sort(
+      (a, b) =>
+        (Number(a.seq) || 0) - (Number(b.seq) || 0) ||
+        (Number(a.savedAt) || 0) - (Number(b.savedAt) || 0),
+    )
+    list.forEach((item, index) => {
+      item.seq = index + 1
+    })
+  }
+}
+
+/* ────────────────────────── 接档血缘 ────────────────────────── */
+
 async function readArchives() {
   try {
     const raw = await readFile(ARCHIVES_PATH, 'utf8')
@@ -141,6 +172,51 @@ async function readArchives() {
     return []
   }
 }
+
+/**
+ * 读链接表。文件不存在或坏了都当空表——它只是"要不要多问一句"的依据，
+ * 读不到就按"不是接档来的"处理，不会挡存档。
+ */
+async function readLinks() {
+  try {
+    const raw = await readFile(LINKS_PATH, 'utf8')
+    const parsed = JSON.parse(raw)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed
+    return {}
+  } catch {
+    return {}
+  }
+}
+
+/** 记一条血缘：这条新会话接自哪条存档。 */
+async function rememberLink(sessionId, archiveId) {
+  if (sessionId === '' || archiveId === '') return
+  await withLock(async () => {
+    const links = await readLinks()
+    links[sessionId] = { archiveId, at: Date.now() }
+    // 只留最近的若干条：v1 的值都是 { at }，按时间倒序砍尾。
+    const entries = Object.entries(links)
+    if (entries.length > MAX_LINKS) {
+      entries.sort((a, b) => (Number(b[1]?.at) || 0) - (Number(a[1]?.at) || 0))
+      const kept = Object.fromEntries(entries.slice(0, MAX_LINKS))
+      await writeAtomic(LINKS_PATH, kept)
+      return
+    }
+    await writeAtomic(LINKS_PATH, links)
+  })
+}
+
+/** 删一条血缘（原存档已不在、或已经用"回原档"消化掉之后）。 */
+async function forgetLink(sessionId) {
+  if (sessionId === '') return
+  await withLock(async () => {
+    const links = await readLinks()
+    if (!(sessionId in links)) return
+    delete links[sessionId]
+    await writeAtomic(LINKS_PATH, links)
+  })
+}
+
 
 /* ────────────────────────── 事件 → 结构化 ────────────────────────── */
 
@@ -555,16 +631,69 @@ function titleFromBrief(brief, fallback) {
  */
 function metaOf(events, header) {
   let cwd = String(header?.cwd ?? header?.meta?.cwd ?? '').trim()
-  let preset = String(header?.agentPreset ?? '').trim()
+  let preset = cellText(header?.agentPreset)
 
   for (const event of events) {
     if (!event || String(event.type ?? '') !== 'session') continue
     if (cwd === '') cwd = String(event.cwd ?? event.data?.cwd ?? '').trim()
-    if (preset === '') preset = String(event.agentPreset ?? event.data?.agentPreset ?? '').trim()
+    if (preset === '') preset = cellText(event.agentPreset ?? event.data?.agentPreset)
     break
   }
 
   return { cwd, preset }
+}
+
+/**
+ * DSH 把会话状态存成 { ver, seq, val } 的格子，读出来可能是格子也可能是裸值。
+ * 统一取字符串，省得各处都判一次。
+ */
+function cellText(value) {
+  if (value && typeof value === 'object' && 'val' in value) return String(value.val ?? '').trim()
+  return String(value ?? '').trim()
+}
+
+/**
+ * 会话用的预设散落在好几个地方：readSurface 的 rows、header、会话列表行、标题快照。
+ * 逐处找第一个非空的——位置随版本变，写死一处迟早读成空。
+ */
+function pickPreset(...holders) {
+  for (const holder of holders) {
+    if (!holder || typeof holder !== 'object') continue
+    for (const key of ['agentPreset', 'preset']) {
+      const value = cellText(holder[key])
+      if (value !== '') return value
+    }
+  }
+  return ''
+}
+
+/** 同理，workingDirectory 也常在 rows 里，cwd 兜底用。 */
+function pickCwd(...holders) {
+  for (const holder of holders) {
+    if (!holder || typeof holder !== 'object') continue
+    const value = cellText(holder.cwd ?? holder.workingDirectory ?? holder.path)
+    if (value !== '') return value
+  }
+  return ''
+}
+
+/**
+ * 最后一招：直接读会话缓存文件里的状态格子。
+ * 走 API 读不到预设时（不同版本的 readSurface 返回结构不一样），这是唯一可靠的来源。
+ * 只读、失败就当没有——不能因为读不到预设把存档挡下来。
+ */
+async function presetFromCache(sessionId) {
+  if (sessionId === '') return ''
+  const path = join(homedir(), '.dsh', 'storages', 'session_projcache', 'sessions', `${sessionId}.json`)
+  try {
+    const raw = await readFile(path, 'utf8')
+    const parsed = JSON.parse(raw)
+    const rows = parsed?.record?.rows ?? parsed?.rows ?? null
+    if (!rows || typeof rows !== 'object') return ''
+    return pickPreset(rows)
+  } catch {
+    return ''
+  }
 }
 
 function savedAtText(ms) {
@@ -788,7 +917,7 @@ export function apply(ctx, config) {
     }
   }
 
-  async function saveArchive(sessionId, givenTitle) {
+  async function saveArchive(sessionId, givenTitle, how = {}) {
     const sessionQuery = svc('sessionQuery')
     if (!sessionQuery || typeof sessionQuery.readSurface !== 'function') {
       return { ok: false, reason: 'session-query-unavailable' }
@@ -806,8 +935,14 @@ export function apply(ctx, config) {
 
     const header = (snapshot && (snapshot.header ?? snapshot.meta)) ?? {}
     const source = metaOf(events, header)
-    let cwd = source.cwd
-    let sourcePreset = source.preset
+    // 会话状态格子：readSurface 的返回里它可能在 rows / record.rows / state.rows。
+    const rows =
+      snapshot?.rows ??
+      snapshot?.record?.rows ??
+      snapshot?.state?.rows ??
+      null
+    let cwd = source.cwd || pickCwd(rows, header)
+    let sourcePreset = source.preset || pickPreset(rows, header)
 
     // 找会话控制器要这条会话的归属信息：它的列表里每条会话都带着 workspaceId。
     let liveRow = null
@@ -821,7 +956,7 @@ export function apply(ctx, config) {
             cwd = String(liveRow.cwd ?? liveRow.path ?? liveRow.worktreePath ?? '').trim()
           }
           if (liveRow !== null && sourcePreset === '') {
-            sourcePreset = String(liveRow.agentPreset ?? liveRow.preset ?? '').trim()
+            sourcePreset = pickPreset(liveRow)
           }
         } catch {
           /* 拿不到就算了 */
@@ -832,8 +967,10 @@ export function apply(ctx, config) {
     const src = await sourceInfo(sessionId)
     if (src !== null) {
       if (cwd === '') cwd = src.cwd
-      if (sourcePreset === '') sourcePreset = src.preset
+      if (sourcePreset === '') sourcePreset = cellText(src.preset)
     }
+    // 上面几条都没读到就翻缓存文件：这条会话用的哪个预设，不能让存档里留空。
+    if (sourcePreset === '') sourcePreset = await presetFromCache(sessionId)
 
     const title =
       String(givenTitle ?? '').trim() !== ''
@@ -954,10 +1091,40 @@ export function apply(ctx, config) {
 
     const saved = await withLock(async () => {
       const all = await readArchives()
+
+      // 回原存档：把它整条换成这次整理出来的内容，但座位（哪一册、第几手）不动。
+      const targetId = String(how?.targetId ?? '').trim()
+      const hitting = targetId === '' ? null : all.find((item) => item && item.id === targetId) ?? null
+      if (hitting !== null) {
+        archive.id = hitting.id
+        if (typeof hitting.cat === 'string' && hitting.cat !== '') {
+          archive.cat = hitting.cat
+          archive.seq = Number(hitting.seq) || 0
+        }
+        // 目标记录和新会话自己的旧记录都清掉：前者被这次覆盖，后者是同一会话的残影。
+        const rest = all.filter(
+          (item) => item && item.id !== hitting.id && item.sessionId !== sessionId,
+        )
+        const kept = [archive, ...rest]
+        const trimmed = kept.slice(0, MAX_ARCHIVES)
+        reindexSeq(trimmed)
+        await writeAtomic(ARCHIVES_PATH, trimmed)
+        return trimmed.length
+      }
+
       // 同一会话只留最新一份：按 sessionId 去重，不是按刚生成的 id。
+      const previous = all.find((item) => item && item.sessionId === sessionId)
+      // 它原本落在哪一册、第几手，重新整理后还坐那儿：座位不该因为重存而挪。
+      if (previous && typeof previous.cat === 'string' && previous.cat !== '') {
+        archive.cat = previous.cat
+        archive.seq = Number(previous.seq) || 0
+      }
       const next = [archive, ...all.filter((item) => item && item.sessionId !== sessionId)]
-      await writeAtomic(ARCHIVES_PATH, next.slice(0, MAX_ARCHIVES))
-      return next.length
+      // 先截断再重排：超出上限丢的是最旧的，别在谱上留一个空号
+      const kept = next.slice(0, MAX_ARCHIVES)
+      reindexSeq(kept)
+      await writeAtomic(ARCHIVES_PATH, kept)
+      return kept.length
     })
 
     console.log('[session-archive] 已存档', sessionId, '→', archive.id, `(${saved} 条)`)
@@ -1024,10 +1191,63 @@ export function apply(ctx, config) {
       }
     }
 
-    return { workspaces, presets }
+    // 权限预设：DSH 把「沙箱模式 + 审批策略」捆成一个下拉，目录由宿主给。
+    // catalog 是 Remote 方法，可能返回 Promise；auto 只在 Auto 集成在线时才出现。
+    let permissions = []
+    let defaultPermission = ''
+    const permissionPresets = svc('permissionPresets')
+    if (permissionPresets && typeof permissionPresets.catalog === 'function') {
+      try {
+        const catalog = await permissionPresets.catalog()
+        const options = Array.isArray(catalog?.options) ? catalog.options : []
+        permissions = options
+          .map((item) => ({
+            id: String(item?.value ?? item?.id ?? ''),
+            name: String(item?.name ?? ''),
+            note: String(item?.description ?? ''),
+          }))
+          .filter((item) => item.id !== '')
+        defaultPermission = String(catalog?.defaultPreset ?? '')
+      } catch {
+        permissions = []
+      }
+    }
+
+    return { workspaces, presets, permissions, defaultPermission }
   }
 
-  async function resumeArchive(id, workspaceOverride, presetOverride) {
+  /**
+   * 把用户选的权限预设写进新会话。
+   *
+   * DSH 的权限不是创建参数，而是「沙箱模式 + 审批策略」两个会话事实，
+   * 只能拿活着的 session 对象调 permissionPresets.set。刚建好的会话
+   * 可能还没登记进 agents，所以这里重试几次，别一上来就判死。
+   */
+  async function applyPermission(sessionId, name) {
+    const wanted = String(name ?? '').trim()
+    if (wanted === '') return { ok: false, reason: 'not-requested' }
+    const permissionPresets = svc('permissionPresets')
+    if (!permissionPresets || typeof permissionPresets.set !== 'function') {
+      return { ok: false, reason: 'service-unavailable' }
+    }
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      // 会话对象两条路都试：agents.get 拿 Agent 再取 session，sessions.get 直接拿 session。
+      const agent = typeof svc('agents')?.get === 'function' ? svc('agents').get(sessionId) : undefined
+      const session = (agent && agent.session) ?? (typeof svc('sessions')?.get === 'function' ? svc('sessions').get(sessionId) : undefined)
+      if (session !== undefined && session !== null) {
+        try {
+          permissionPresets.set(session, wanted)
+          return { ok: true, permission: wanted }
+        } catch (error) {
+          return { ok: false, reason: 'set-failed', detail: String(error?.message ?? error) }
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 60))
+    }
+    return { ok: false, reason: 'session-not-found' }
+  }
+
+  async function resumeArchive(id, workspaceOverride, presetOverride, extra = {}) {
     const all = await readArchives()
     const archive = all.find((item) => item && item.id === id)
     if (!archive) return { ok: false, reason: 'not-found' }
@@ -1073,6 +1293,18 @@ export function apply(ctx, config) {
     const sessionId = String((created && (created.sessionId ?? created.id)) ?? '')
     if (sessionId === '') return { ok: false, reason: 'create-failed' }
 
+    // 权限要在第一条消息之前落到会话上，否则 AI 第一轮还按老权限跑。
+    // 失败不拦流程：会话已经建好了，顶多是权限用 DSH 默认值。
+    const permission = await applyPermission(sessionId, extra.permission)
+    if (permission.ok !== true && permission.reason !== 'not-requested') {
+      console.warn('[session-archive] 权限没设上', permission.reason, permission.detail ?? '')
+    }
+
+    // 交接书 + 这次的新需求：一条消息发进去，AI 一上来就同时有背景和任务。
+    const note = String(extra.note ?? '').trim()
+    const brief = String(archive.brief ?? '')
+    const messageBody = note === '' ? brief : `${brief}\n\n---\n\n## 这次的新需求\n\n${note}`
+
     if (typeof controller.prompt === 'function') {
       // 和整理时同一个坑：prompt 的第二个参数是 AbortSignal，不传直接抛错。
       const abort = new AbortController()
@@ -1082,7 +1314,7 @@ export function apply(ctx, config) {
             requestId: randomUUID(),
             sessionId,
             mode: 'queue',
-            content: [{ type: 'text', text: String(archive.brief ?? '') }],
+            content: [{ type: 'text', text: messageBody }],
             clientTimeZone: 'Asia/Shanghai',
           },
           abort.signal,
@@ -1095,12 +1327,22 @@ export function apply(ctx, config) {
           title: archive.title,
           promptFailed: true,
           detail: String(error?.message ?? error),
+          permissionApplied: permission.ok === true ? permission.permission : '',
         }
       }
     }
 
+    // 记下血缘：这条新会话是从哪条存档接出来的。下次存档时前端据此多问一句。
+    await rememberLink(sessionId, archive.id)
+
     console.log('[session-archive] 已接档', id, '→', sessionId)
-    return { ok: true, sessionId, title: archive.title }
+    return {
+      ok: true,
+      sessionId,
+      title: archive.title,
+      permissionApplied: permission.ok === true ? permission.permission : '',
+      withNote: note !== '',
+    }
   }
 
   ctx.effect(() => {
@@ -1142,6 +1384,8 @@ export function apply(ctx, config) {
                 workspaceId: item.workspaceId,
                 agentPreset: item.agentPreset,
                 savedAt: item.savedAt,
+                cat: typeof item.cat === 'string' ? item.cat : '',
+                seq: Number(item.seq) || 0,
                 stats: item.stats,
                 briefMode: item.briefMode,
                 fallbackReason: item.fallbackReason,
@@ -1170,6 +1414,9 @@ export function apply(ctx, config) {
             sendJson(res, 400, { ok: false, reason: 'missing-session' })
             return
           }
+          // mode=replace 表示"回原存档"：target 是要覆盖的那条。默认新建。
+          const mode = (params.get('mode') ?? 'new').trim() === 'replace' ? 'replace' : 'new'
+          const targetId = mode === 'replace' ? (params.get('target') ?? '').trim() : ''
           // 整理要读完整会话、还要跑两个子智能体，可能十几分钟。
           // 长连接会被浏览器或服务器掐断，所以立刻返回任务号，让它在后台跑。
           const jobId = `job-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`
@@ -1184,15 +1431,19 @@ export function apply(ctx, config) {
             archived: false,
           })
 
-          saveArchive(sessionId, params.get('title') ?? '')
+          saveArchive(sessionId, params.get('title') ?? '', { mode, targetId })
             .then((result) => {
               const job = jobs.get(jobId)
               if (!job) return
               job.finishedAt = Date.now()
               job.archived = result.archived === true
+              job.mode = mode
               if (result.ok) {
                 job.state = 'done'
                 job.archive = result.archive
+                // 无论"新建"还是"回原档"，这条会话都已经有了归宿：
+                // 断掉血缘，下次存档直接更新自己那条，不再重复问。
+                forgetLink(sessionId).catch(() => {})
               } else {
                 job.state = 'failed'
                 job.error = result.reason ?? 'save-failed'
@@ -1207,6 +1458,115 @@ export function apply(ctx, config) {
             })
 
           sendJson(res, 202, { ok: true, pending: true, jobId })
+        },
+      }),
+    )
+
+    // 这条会话是不是接档来的？存档前问一句"新建还是回原档"要用。
+    disposers.push(
+      webServer.register({
+        kind: 'exact',
+        path: ROUTE_LINEAGE,
+        handler: async (req, res) => {
+          if (!guard(req, res)) return
+          const params = query(req)
+          const sessionId = (params.get('session') ?? '').trim()
+          if (sessionId === '') {
+            sendJson(res, 400, { ok: false, reason: 'missing-session' })
+            return
+          }
+          try {
+            const links = await readLinks()
+            const link = links[sessionId]
+            const archiveId = String(link?.archiveId ?? '')
+            if (archiveId === '') {
+              sendJson(res, 200, { ok: true, archive: null })
+              return
+            }
+            const all = await readArchives()
+            const archive = all.find((item) => item && item.id === archiveId) ?? null
+            if (archive === null) {
+              // 原存档被删了：这条链接作废，下次别再问。
+              await forgetLink(sessionId)
+              sendJson(res, 200, { ok: true, archive: null })
+              return
+            }
+            sendJson(res, 200, {
+              ok: true,
+              archive: {
+                id: archive.id,
+                title: archive.title,
+                cat: archive.cat ?? '',
+                seq: Number(archive.seq) || 0,
+                savedAt: Number(archive.savedAt) || 0,
+              },
+            })
+          } catch (error) {
+            sendJson(res, 500, { ok: false, reason: 'lineage-failed', detail: String(error?.message ?? error) })
+          }
+        },
+      }),
+    )
+
+    // 分到某一册谱（落一子）。cat 为空 = 从谱上退回，回到「落一子」。
+    disposers.push(
+      webServer.register({
+        kind: 'exact',
+        path: ROUTE_ASSIGN,
+        handler: async (req, res) => {
+          if (!guard(req, res)) return
+          const params = query(req)
+          const id = (params.get('id') ?? '').trim()
+          const cat = (params.get('cat') ?? '').trim()
+          const limit = Number(params.get('max') ?? 0) || 0
+          if (id === '') {
+            sendJson(res, 400, { ok: false, reason: 'missing-id' })
+            return
+          }
+          if (cat !== '' && !/^[a-z][a-z0-9_]{0,23}$/.test(cat)) {
+            sendJson(res, 400, { ok: false, reason: 'missing-cat' })
+            return
+          }
+          try {
+            const result = await withLock(async () => {
+              const all = await readArchives()
+              const index = all.findIndex((item) => item && item.id === id)
+              if (index < 0) return { ok: false, reason: 'not-found' }
+
+              const record = { ...all[index] }
+              if (cat !== '' && limit > 0 && record.cat !== cat) {
+                // 这一册的容量是棋谱的手数，满了就不能再落子
+                const used = all.filter((item) => item && item.cat === cat && item.id !== id).length
+                if (used >= limit) return { ok: false, reason: 'book-full' }
+              }
+              if (cat === '') {
+                delete record.cat
+                delete record.seq
+              } else if (record.cat !== cat) {
+                // 落到目标册的末尾：那一册现有的最大手数 + 1
+                let last = 0
+                for (const item of all) {
+                  if (!item || item.id === id || item.cat !== cat) continue
+                  last = Math.max(last, Number(item.seq) || 0)
+                }
+                record.cat = cat
+                record.seq = last + 1
+              }
+
+              all[index] = record
+              reindexSeq(all)
+              await writeAtomic(ARCHIVES_PATH, all)
+              const saved = all.find((item) => item && item.id === id) || record
+              return { ok: true, record: { id: saved.id, cat: saved.cat ?? '', seq: saved.seq ?? 0 } }
+            })
+            sendJson(res, result.ok ? 200 : 404, result)
+          } catch (error) {
+            sendJson(res, 500, {
+              ok: false,
+              reason: 'assign-failed',
+              detail: String(error?.message ?? error),
+            })
+          }
         },
       }),
     )
@@ -1227,6 +1587,8 @@ export function apply(ctx, config) {
               const all = await readArchives()
               const next = all.filter((item) => item && item.id !== id)
               if (next.length === all.length) return false
+              // 抽掉一手，后面那些手往前挪；不然谱上会留一个洞。
+              reindexSeq(next)
               await writeAtomic(ARCHIVES_PATH, next)
               return true
             })
@@ -1245,16 +1607,30 @@ export function apply(ctx, config) {
         handler: async (req, res) => {
           if (!guard(req, res)) return
           const params = query(req)
-          const id = (params.get('id') ?? '').trim()
-          if (id === '') {
+          // 新需求可能很长，放不进 URL：POST 走 body，GET 留着兼容旧调用。
+          let body = {}
+          if (req.method === 'POST') {
+            try {
+              body = await readJsonBody(req, 1024 * 1024)
+            } catch (error) {
+              sendJson(res, 400, { ok: false, reason: 'bad-body', detail: String(error?.message ?? error) })
+              return
+            }
+          }
+          const id = (req.method === 'POST' ? body.id : params.get('id')) ?? ''
+          if (String(id).trim() === '') {
             sendJson(res, 400, { ok: false, reason: 'missing-id' })
             return
           }
           try {
             const result = await resumeArchive(
-              id,
-              params.get('workspace') ?? '',
-              params.get('preset') ?? '',
+              String(id).trim(),
+              req.method === 'POST' ? body.workspace ?? '' : params.get('workspace') ?? '',
+              req.method === 'POST' ? body.preset ?? '' : params.get('preset') ?? '',
+              {
+                permission: req.method === 'POST' ? body.permission ?? '' : params.get('permission') ?? '',
+                note: req.method === 'POST' ? body.note ?? '' : params.get('note') ?? '',
+              },
             )
             sendJson(res, result.ok ? 200 : 409, result)
           } catch (error) {
@@ -1387,6 +1763,7 @@ export function apply(ctx, config) {
             error: job.error,
             archive: job.archive,
             archived: job.archived,
+            mode: job.mode ?? 'new',
           })
         },
       }),

@@ -1,6 +1,6 @@
 {
   "name": "@local/session-archive",
-  "version": "1.0.0",
+  "version": "1.2.1",
   "private": true,
   "type": "module",
   "description": "把一条会话精炼成存档，下次从存档一键接档新建会话，背景自动带过去。",
