@@ -376,6 +376,10 @@ var CX = 520, CY = 420;
      的那一格，只能是这次派发新建的会话：它还没有「原来什么样」可言，
      先按住候旨色，别让它在数据到的那一帧以运行蓝冒出来。 */
   var DISPATCH_WINDOW = 0;
+  /* 「在位」不等结果、由数据直接起手的那几位，还在演。
+     窗口要等它们演完才关 —— 不然第一位演到一半，窗口一关，
+     同一轮里后面的目标就没人认了。 */
+  var WAKING_IDS = {};
   /* 提前翻色：派发命中的那位如果本来就坐在八卦位上（「在位」那一段），
      它不必等数据推送 —— 结果一到就按运行蓝画。
      这样这一段动画取到的色就是蓝的，不再是格子上那点候旨橙。
@@ -3716,11 +3720,35 @@ var CX = 520, CY = 420;
       } catch (error) { sig = 'x' + Date.now() + Math.random(); }
       if (sig === LAST_UPDATE_SIG) return DATA.sessions.slice();
       LAST_UPDATE_SIG = sig;
+      /* 这一轮派发里，谁从「不在跑」变成了「在跑」—— 那多半就是刚被派到的老会话。
+         它已经在八卦位上、本来就在跑，「在位」那一段只是叠一层光：不翻色、不挡数据，
+         所以不必等派发结果点名，数据一到就演。上一版状态要在覆盖之前取。 */
+      var woke = null;
+      if (DISPATCH_WINDOW && payload.sessions){
+        var prevSt = {};
+        for (var pi = 0; pi < DATA.sessions.length; pi++){
+          var p0 = DATA.sessions[pi];
+          if (p0 && p0.id != null) prevSt[String(p0.id)] = p0.s;
+        }
+        for (var wi = 0; wi < payload.sessions.length; wi++){
+          var w0 = payload.sessions[wi] || {};
+          var wid = (w0.id == null) ? '' : String(w0.id);
+          if (wid === '') continue;
+          var wasSt = prevSt[wid];
+          /* 盘上原来没有它（新建，走赴位）、本来就跑着（状态没跃迁，不演）—— 都不算 */
+          if (!wasSt || wasSt === 'live') continue;
+          if (normSt(w0.status || w0.s) !== 'live') continue;
+          if (!woke) woke = [];
+          woke.push(wid);
+        }
+      }
       if (payload.sessions){ RAW_SESSIONS = payload.sessions; DATA.sessions = normalize(payload.sessions); }
       if (payload.tools)    { DATA.tools = payload.tools; }
       if (payload.labels)   DATA.labels = payload.labels;
       if (payload.workspaces) DATA.workspaces = payload.workspaces;
       build();
+      /* 画完了再起手：这时候那一格已经是运行蓝，波纹取色才对 */
+      if (woke) { try { wakeSeated(woke); } catch (error) {} }
       return DATA.sessions.slice();
     },
     /* 只改状态，不动席位：事件流里频繁调用时用它 */
@@ -4044,6 +4072,7 @@ var CX = 520, CY = 420;
        清掉，并强制下一次重画 —— 不然那几格会一直停在旧样上。 */
     HOLD = {};
     LIVE_EARLY = {};
+    WAKING_IDS = {};
     /* 这一轮起手了：到最后一个落定之前，盘上新冒出来的那位都是这次新建的 */
     DISPATCH_WINDOW = 1;
     LAST_HTML = null;
@@ -5341,11 +5370,13 @@ var CX = 520, CY = 420;
        新冒出来的在跑会话都会被当成「刚派的」先画成候旨，等一次落定才翻蓝。 */
     closeDispatchWindow();
   }
-  /* 这一轮派发什么时候算过去：手上没有按着的、也没有还在等落点的。 */
+  /* 这一轮派发什么时候算过去：手上没有按着的、没有还在等落点的、也没有
+     数据直接起手、还演到一半的「在位」。 */
   function closeDispatchWindow(){
     if (!DISPATCH_WINDOW) return;
     for (var k in HOLD){ if (HOLD[k]) return; }
     if (SPOT_Q.length) return;
+    for (var wk in WAKING_IDS){ if (WAKING_IDS[wk]) return; }
     DISPATCH_WINDOW = 0;
   }
 
@@ -5595,6 +5626,28 @@ var CX = 520, CY = 420;
      只剩三件：光罩下来、波纹推出去一次、收回来；收回来的那一拍翻色。
      颜色按到这一刻才放，而翻色是一次整体重画 ——
      重卦那一格与八卦这一位在同一帧换色，天然同步，不会一个先一个后。 */
+
+  /* 「在位」不等结果：数据说它开始跑了，那就演。
+     它本来就在八卦位上、本来就在跑 —— 这一段只是叠一层光，
+     不翻色、不按色、不重画（重画刚由 update 做完），波纹取的就是它自己的运行蓝。
+     结果稍后点到来时，这几位已经记进 SPOT_SEEN，api.spot 会跳过，不会演两遍。 */
+  function wakeSeated(ids){
+    var any = false;
+    for (var i = 0; i < ids.length; i++){
+      var id = String(ids[i]);
+      if (SPOT_SEEN[id]) continue;              /* 这一轮已经演过了（结果先到那种） */
+      if (SEATED_BEFORE[id] !== 1) continue;    /* 不在八卦位：那是赴位，交给结果 */
+      var g = spotGeomOf(id);
+      if (!g || !g.gua) continue;               /* 卦位这一帧还没画出来：先不演 */
+      SPOT_SEEN[id] = 1;
+      if (!SPOT_AT[id]) SPOT_AT[id] = Date.now();
+      WAKING_IDS[id] = 1;
+      any = true;
+      playSpot(g);
+    }
+    /* 真要开演了，扫描到这一刻才收 —— 与 spotRun 同一条规矩 */
+    if (any) settleScan();
+  }
   function seqSeatedPick(c){
     var token = c.token, group = c.group, color = c.color;
     var px = c.px, py = c.py;
@@ -5666,30 +5719,35 @@ var CX = 520, CY = 420;
       setTimeout(function(){
         if (token !== SPOT_TOKEN || !spotEl) return;
         try { group.remove(); } catch (error) {}
+        /* 这一位演完了：派发窗口可以关了（前面还压着别的就再等等） */
+        if (gid) delete WAKING_IDS[gid];
+        try { closeDispatchWindow(); } catch (error) {}
       }, 240);
     }, T2);
   }
 
   /* hold: true —— 这几位先按旧色画，落定才翻运行色（见 releasePaint） */
   /* 派发完成：把派到的这几条交给「找到了」那一串。
-     hold 默认是开的 —— 结果一到就翻蓝的话，后面「亮起 / 压暗 / 收回」
-     全建立在这一下突变上，看着一卡一卡。确实要立即翻色的调用方写 {hold:false}。 */
+     「在位」不在这儿演 —— 它等数据说「开始跑了」再演（见 wakeSeated）：
+     那一段只是叠一层光，不翻色也不重画，所以没道理等这趟点名。
+     「赴位」仍旧按旧色按住，等光飞过去落定才翻。 */
   api.spot = function(ids, opts2){
     if (opts.settingsMode || !diskEl) return;
     var list = (typeof ids === 'string') ? [ids] : (Array.isArray(ids) ? ids : []);
     var hold = (opts2 && typeof opts2.hold === 'boolean') ? opts2.hold : true;
-    var added = 0, repaint = false;
+    var added = 0, pendingWake = 0;
     for (var i = 0; i < list.length; i++){
       var id = (list[i] == null) ? '' : String(list[i]);
       if (id === '' || SPOT_SEEN[id]) continue;
+      /* 「在位」：交给数据驱动。这一轮的数据一到，它从「不在跑」变「在跑」，
+         那时候格子才是运行蓝，演出来取色才对。结果先到就等一等，别抢跑。
+         也先不记 SPOT_SEEN —— 记了 wakeSeated 就跳过它了。 */
+      if (SEATED_BEFORE[id] === 1){ pendingWake++; continue; }
       SPOT_SEEN[id] = 1;
-      /* 「在位」：结果一到就翻蓝。它本来就在席上，没什么「还没到」可言。
-         「赴位」：不翻。它这会儿还在重卦区，先把旧样按住 —— 重卦那一格、
+      /* 「赴位」：不翻色。它这会儿还在重卦区，先把旧样按住 —— 重卦那一格、
          还有刚到席上冒出来的那一卦，都按旧样画；等光飞过去落定了才翻。
          整场只有那一次变色。 */
-      if (SEATED_BEFORE[id] === 1){
-        if (hold){ LIVE_EARLY[id] = 1; repaint = true; }
-      } else if (hold){
+      if (hold){
         HOLD[id] = 1;
         try { paintHold(id); } catch (error) {}
       }
@@ -5697,11 +5755,15 @@ var CX = 520, CY = 420;
       SPOT_Q.push(id);
       added++;
     }
-    if (!added) return;
-    /* 扫描从这一刻起归「找到」收：等落点有着落、真要开演了才收（见 settleScan） */
-    SPOT_OWNS_SCAN = true;
-    /* 先把「在位」的那几位画成蓝，再起手 —— 不然波纹取色时还是候旨橙 */
-    if (repaint){ try { repaintNow(); } catch (error) {} }
+    /* 扫描从这一刻起归「找到」收：等真要开演了才收（见 settleScan）。
+       全是「在位」也算 —— 它们稍后由 wakeSeated 起手，那一下才收。 */
+    if (added || pendingWake) SPOT_OWNS_SCAN = true;
+    if (!added){
+      /* 只有等数据的那几位：给个上限。数据要是一直不变（会话没真的跑起来），
+         扫描不能就这么一直转下去。真演过了的话，settleScan 早已收手，这一下是空操作。 */
+      if (pendingWake) setTimeout(function(){ try { settleScan(); } catch (error) {} }, 3000);
+      return;
+    }
     /* 别等那一拍：扫描一收就起手，两段才接得上 */
     if (!spotTimer) spotTimer = setTimeout(spotRun, 16);
   };
