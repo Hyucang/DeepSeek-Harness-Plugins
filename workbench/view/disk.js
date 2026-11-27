@@ -119,10 +119,6 @@
     var ZHI_ORIGIN_DEF = '#7C5CD6';     /* 来处紫：刚从某块面板回来 */
     var ECHO_MIN = 1.1, ECHO_MAX = 2.6; /* 两处扩散幅度的上下限 */
     var GUA_PW_DEF = 1.58, SEAT_PW_DEF = 1.4;
-    /* 「赴位」动画的总开关。2026-11-27 要求先把这一整套卸掉 —— 只卸赴位，别的不动：
-       聚光+流光、五种传送、按旧样住、等落点、候旨替身与藏卦位，全挂在这一个开关下面。
-       改回 1 就整套回来（下面的分支一笔没删）。 */
-    var TELEPORT_ANIM = 0;
     /* 精炼那圈气的粗细：基圈 2.6、糊圈约 2.7 倍。色不给默认 —— 空着就取 --warn，
        跟着主题的琥珀走；人一旦选了色，才用他选的那个。 */
     var REFINE_W_DEF = 2.6, REFINE_W_MIN = 1, REFINE_W_MAX = 6, REFINE_W_STEP = 0.2;
@@ -371,24 +367,27 @@ var CX = 520, CY = 420;
   ];
 
   var pendingBuild = false;
-  /* 派发刚派到的那几位：先按旧色画，等整段动画落定才翻运行色。
-     PAINT_MEMO 是每次重画之前盘上的「色与状」，HOLD 是被按住的 id。
-     结果一到就翻蓝的话，后面的亮暗全建立在这一下突变上，看着一卡一卡。 */
-  var PAINT_MEMO = {};
-  var HOLD = {};
   /* 本轮派发还悬着（起手 → 最后一位落定）。这一段里「盘上原先没有、现在冒出来」
-     的那一格，只能是这次派发新建的会话：它还没有「原来什么样」可言，
-     先按住候旨色，别让它在数据到的那一帧以运行蓝冒出来。 */
+     的那一格，只能是这次派发新建的会话。 */
   var DISPATCH_WINDOW = 0;
   /* 「在位」不等结果、由数据直接起手的那几位，还在演。
      窗口要等它们演完才关 —— 不然第一位演到一半，窗口一关，
      同一轮里后面的目标就没人认了。 */
   var WAKING_IDS = {};
-  /* 提前翻色：派发命中的那位如果本来就坐在八卦位上（「在位」那一段），
-     它不必等数据推送 —— 结果一到就按运行蓝画。
-     这样这一段动画取到的色就是蓝的，不再是格子上那点候旨橙。
-     只是画的时候覆盖一份拷贝，不动宿主的数据；演完即撤。 */
-  var LIVE_EARLY = {};
+  /* ── 「赴位」的在场名册 ──
+     数据说这一位刚上了八卦位（原来在重卦区、或是这次新建的），光就从重卦区飞到
+     八卦位去。演出期间它还**没到**：重卦那一格保持原来的颜色（新建的就是空位灰），
+     八卦位仍归原来那位 / 仍是空的。落定（settleTo）才一次换过来。
+       ACTING[id] = { s0: 派发前它的状态, seat0: 派发前它的卦位（多半是空串） }
+       SEAT_LAST  = { 卦名: id }，上一次画出来时八位上坐的是谁 —— 被顶下去的那位
+                    要在演出期间坐回原位，不然那一位会当场空掉。
+     这两样都是数据层算出来的，不读 DOM、不拍快照，也就没有「先画错再按回来」那一跳。 */
+  var ACTING = {};
+  var SEAT_LAST = {};
+  /* 正在飞的（还在演，画盘要等它落定）：0 就没人在飞 */
+  var FLYING = 0;
+  /* 演出期间来的数据更新先记下，落定后由下一次数据自己补画 */
+  var FLY_DIRTY = false;
   var ST_TOKENS = ['live', 'wait', 'done', 'unread', 'stale', 'void', 'idle'];
   var LAST_ZHI = null;
   var RAW_SESSIONS = null;
@@ -404,71 +403,46 @@ var CX = 520, CY = 420;
   /* 上弦的那几秒不重画：环一旦被重建，正在拧的动画就没了。
      期间来的更新先记下，收尾时补一次。 */
   if (wbEl && wbEl.classList.contains('is-launch')) { pendingBuild = true; return; }
-  /* 画之前先记住眼下这一版盘上的色与状：被按住的那几位要照旧画 */
-  /* 「按住旧色」那一套现在不再启用（结果一到就翻蓝，见 api.spot），
-     那么这一趟备忘就是白跑 —— 64 个格子挨个问 computedStyle 不便宜。
-     真有人按住时才记。 */
-  /* 画之前盘上原本有哪几位：比 memo 更直接 —— memo 会被这一趟重拍，
-     拍完就分不出谁是「刚冒出来的」。 */
-  var HAD_IDS = snapRenderIds();
-  /* 这一趟被按成「候旨」的那几位（派发刚新建的）：卦位也先别露 */
-  var HIDDEN_FRESH = {};
-  (function(){
-    for (var hk in HOLD){ if (HOLD[hk]) { try { memoPaintNow(); } catch (error) {} return; } }
-  })();
+  /* 有人还在飞：整盘先不重画。动画挂的就是眼下这几个节点，一换就成了孤儿 ——
+     光还在半路，重卦那一格却没了。数据照收（DATA 已经换过），画面等落定。
+     这一位自己的样子由 settleTo 就地改，不靠重画。 */
+  if (FLYING > 0){ FLY_DIRTY = true; return; }
+
   var SESS = DATA.sessions;
 
-  /* 提前翻色的那几位，按运行色画（见 LIVE_EARLY）。
-     只换这一份拷贝：宿主的数据不动，下一次数据自己变成 live 时也还是它。 */
+  /* ── 还在飞的那几位，按「还没到」画 ──
+     实现方式就是把它们的状态与卦位退回派发前那一份（ACTING 里记着），
+     于是重卦格保持原色（新建的保持空位灰）、八卦位仍归旧主或仍是空的。
+     被它顶下去的那位，借 SEAT_LAST 坐回原位 —— 演出期间那一位该原样不动。
+     这是「画的时候就画对」，第一帧就是旧样；不是先画成蓝再按回来。 */
   try {
-    var earlyOn = false;
-    for (var ek = 0; ek < SESS.length; ek++){ if (LIVE_EARLY[SESS[ek].id]) { earlyOn = true; break; } }
-    if (earlyOn){
+    var actingOn = false;
+    for (var ak in ACTING){ actingOn = true; break; }
+    if (actingOn){
       SESS = SESS.map(function(x){
-        if (!LIVE_EARLY[x.id]) return x;
-        if (x.s === 'live' && !x.unread) return x;
+        var a = ACTING[x.id];
+        if (!a) return x;
         var y = {};
         for (var k in x) y[k] = x[k];
-        y.s = 'live';
-        y.unread = false;
+        y.s = a.s0 || 'void';
+        y.unread = 0;
+        y.seat = a.seat0 || '';
         return y;
       });
-    }
-  } catch (error) {}
-
-  /* 刚冒出来的那一位（派发新建的会话），按候旨画。
-     以前是：数据一到先按运行蓝画一遍，紧接着 paintHolds 又把它按成候旨橙 ——
-     一蓝一橙跳一下，最后落定再蓝一下，一段动画变三次色。
-     既然它本来就没有「旧样」可保持，那就从第一帧起就是候旨，
-     等光落定（releasePaint）再一起翻蓝，中间只有一次变色。
-     认「没有旧样」用 memo 有没有（派发前拍的那一份），认「刚冒出来」用 HAD_IDS
-     （画之前盘上有没有它）—— memo 这一趟才重拍，拍完人人都有，分不出新老。
-     【赴位卸下时整段不生效】候旨替身与藏卦位都是为「光飞过去」服务的，
-     没有那一段，它就该照数据画：在跑就是运行蓝，卦位该在就在。 */
-  try {
-    HIDDEN_FRESH = {};
-    var freshOn = false;
-    for (var fi = 0; TELEPORT_ANIM && fi < SESS.length; fi++){
-      var fx = SESS[fi];
-      var fm = PAINT_MEMO[fx.id];
-      /* ① 被按住、而盘上从来没有过它的旧样 —— 那是这次派发新建的那一条。
-            不管它已经出现过几轮，只要还没落定，就一直按候旨画。
-         ② 还没被按住的那一瞬：窗口里新冒出来的在跑会话（数据比派发结果先到）。
-         有旧样的老会话不算 —— 它该「保持原来的颜色」，那是 paintHold 的事。 */
-      var heldFresh = Boolean(HOLD[fx.id]) && !(fm && fm.cls);
-      var winFresh = !HAD_IDS[fx.id] && DISPATCH_WINDOW && fx.s === 'live' && !fx.unread;
-      if (heldFresh || winFresh){ freshOn = true; HIDDEN_FRESH[fx.id] = 1; }
-    }
-    if (freshOn){
-      SESS = SESS.map(function(x){
-        if (!HIDDEN_FRESH[x.id]) return x;
-        if (x.s === 'wait' && !x.unread) return x;
-        var y = {};
-        for (var k in x) y[k] = x[k];
-        y.s = 'wait';
-        y.unread = false;
-        return y;
-      });
+      for (var gk in SEAT_LAST){
+        var backId = SEAT_LAST[gk];
+        if (!backId || ACTING[backId]) continue;
+        for (var bi = 0; bi < SESS.length; bi++){
+          if (SESS[bi].id != null && String(SESS[bi].id) === String(backId)){
+            if (SESS[bi].seat) break;
+            var bk = {};
+            for (var k2 in SESS[bi]) bk[k2] = SESS[bi][k2];
+            bk.seat = gk;
+            SESS[bi] = bk;
+            break;
+          }
+        }
+      }
     }
   } catch (error) {}
 
@@ -816,6 +790,7 @@ var CX = 520, CY = 420;
       /* 与经卦同一条规矩：跑着的用运行蓝、候旨用候旨色、未读用未读绿；
          这三样说的是「此刻」，两边必须同色。安静下来的才回到四象本色。 */
       var colr = !rec ? 'var(--g-empty)'
+               : (st === "void")   ? 'var(--g-empty)'
                : (st === "live")   ? 'var(--live)'
                : (st === "wait")   ? 'var(--waitc)'
                : (st === "unread") ? 'var(--urpulse)'
@@ -902,7 +877,7 @@ var CX = 520, CY = 420;
     /* 轴：先画，爻棒与卦名覆其上 —— 读作轴从齿间露出 */
     spokeL.push('<line x1="' + f(outer[0]) + '" y1="' + f(outer[1]) +
                 '" x2="' + f(tip[0]) + '" y2="' + f(tip[1]) +
-                '" class="' + cls + '"/>');
+                '" data-spoke="' + seat.g + '" class="' + cls + '"/>');
 
     /* ── 已完成 · 未读：绿光在充能点上呼吸 ──
        位置与运行时的充能点同处一处（r 95，卦位前端那条轴上）：
@@ -1212,18 +1187,12 @@ var CX = 520, CY = 420;
     var gp = P(R_YAO[1], seat.a);
     var hitG = '<circle class="gua-hit" cx="' + f(gp[0]) + '" cy="' + f(gp[1]) + '" r="30" fill="transparent"/>';
     var guaOrigin = (ORIGIN && ORIGIN.kind === "session" && ids.indexOf(String(ORIGIN.id)) >= 0) ? " is-origin" : "";
-    /* 这一位上坐的全是「刚冒出来、还没到」的那几位：卦位先藏着。
-       赴位要的就是「先不在，光到了才现」—— 要是数据一到就先画出来，
-       哪怕画的是候旨橙，也是提前露了。等落定（releasePaint）摘 is-hidden 才现。
-       只要这一位上还有一条老会话，就不藏 —— 藏了是把人家也一起抹掉。 */
-    var hideFresh = ids.length > 0;
-    for (var gi = 0; gi < ids.length; gi++){ if (!HIDDEN_FRESH[ids[gi]]) { hideFresh = false; break; } }
     /* 来处：把这三爻原样复制一份，从原位往外扩、边扩边淡。
        色不用提醒色 —— 这一位本来是什么色（在跑是亮蓝、候旨是棕黄、
        安静是灰）就扩什么色，认的是「这一卦」而不是「一个统一的记号」。
        经卦不再有描边那一路，只有这一种。 */
     var guaOriginEcho = guaOrigin ? '<g class="gua-echo">' + d + '</g>' : '';
-    s.push('<g class="gua ' + st + guaOrigin + (hideFresh ? ' is-hidden' : '') + '"' +
+    s.push('<g class="gua ' + st + guaOrigin + '"' +
            ' data-trigram="' + seat.g + '" data-ids="' + ids.map(esc).join(",") + '"' +
            (ids.length === 0 ? ' data-empty="1"' : '') + '>' + hitG + guaOriginEcho + d + '</g>');
   });
@@ -1318,18 +1287,20 @@ var CX = 520, CY = 420;
      会话名改由悬停浮层给，此处不再抢位置。 */
   var LB = (DATA.labels && typeof DATA.labels === "object") ? DATA.labels : {};
   function lbText(v, fallback){ return (typeof v === "string" && v !== "") ? v : fallback; }
-  function lbTexts(x, y, main, meta, metaCls, metaUp){
+  function lbTexts(x, y, main, meta, metaCls, metaUp, key){
     var out = '<text x="' + f(x) + '" y="' + f(y) + '" class="ws-t" text-anchor="middle" dominant-baseline="central">' + esc(main) + '</text>';
     if (meta !== ""){
       var my = metaUp ? (y - 21) : (y + 21);
-      out += '<text x="' + f(x) + '" y="' + f(my) + '" class="ws-m' + (metaCls || '') + '" text-anchor="middle" dominant-baseline="central">' + esc(meta) + '</text>';
+      out += '<text x="' + f(x) + '" y="' + f(my) + '" class="ws-m' + (metaCls || '') + '"' +
+             (key ? ' data-lb="' + key + '"' : '') +
+             ' text-anchor="middle" dominant-baseline="central">' + esc(meta) + '</text>';
     }
     return out;
   }
   s.push(lbTexts(CX, 74, lbText(LB.top, "八卦盘"), "", "", true));
-  s.push(lbTexts(136, 414, lbText(LB.left, "待确认"), String(COUNT.wait + COUNT.unread), " is-wait", false));
-  s.push(lbTexts(904, 414, lbText(LB.right, "正在运行"), String(COUNT.live), "", false));
-  s.push(lbTexts(CX, 766, lbText(LB.bottom, "待命"), String(COUNT.idle), "", false));
+  s.push(lbTexts(136, 414, lbText(LB.left, "待确认"), String(COUNT.wait + COUNT.unread), " is-wait", false, "wait"));
+  s.push(lbTexts(904, 414, lbText(LB.right, "正在运行"), String(COUNT.live), "", false, "live"));
+  s.push(lbTexts(CX, 766, lbText(LB.bottom, "待命"), String(COUNT.idle), "", false, "idle"));
   /* ── 四象之名 ──
      苍龙在左、朱雀在上、白虎在右、玄武在下，与盘内星野同方。
      二十八宿本即四象之形，此处只标其名，不另造形 ——
@@ -1491,7 +1462,14 @@ var CX = 520, CY = 420;
     /* 盘一重画，太极那个元素就换了新的，叠在上面的那层 WAAPI 也跟着没。
        活儿还没完就接回去 —— 负延迟让它从原来的相位接着走，不从头。 */
     try { workSpin(); } catch (error) {}
-    try { paintHolds(); } catch (error) {}
+    /* 记下这一版八位上坐的是谁：下一轮真有谁被顶下去，演出期间要凭它坐回原位 */
+    try {
+      SEAT_LAST = {};
+      var ssAll = (DATA && DATA.sessions) || [];
+      for (var sl = 0; sl < ssAll.length; sl++){
+        if (ssAll[sl] && ssAll[sl].seat) SEAT_LAST[String(ssAll[sl].seat)] = String(ssAll[sl].id);
+      }
+    } catch (error) {}
   }
   try { applyMotion(); } catch (error) { console.error("workbench: motion", error); }
   try { applyColors(); } catch (error) { console.error("workbench: colors", error); }
@@ -3729,44 +3707,54 @@ var CX = 520, CY = 420;
           payload.workspaces || null,
         ]);
       } catch (error) { sig = 'x' + Date.now() + Math.random(); }
-      if (sig === LAST_UPDATE_SIG) return DATA.sessions.slice();
+      if (sig === LAST_UPDATE_SIG && !FLY_DIRTY) return DATA.sessions.slice();
       LAST_UPDATE_SIG = sig;
-      /* 这一轮派发里，谁从「不在跑」变成了「在跑」—— 那多半就是刚被派到的老会话。
-         它已经在八卦位上、本来就在跑，「在位」那一段只是叠一层光：不翻色、不挡数据，
-         所以不必等派发结果点名，数据一到就演。上一版状态要在覆盖之前取。 */
-      var woke = null, born = false;
+      /* ── 数据到了，先认人 ──
+         这一轮派发里：
+           · 原来在重卦区、现在上了八卦位（或这次新建的）—— 「赴位」，光要飞过去；
+           · 原来就在八卦位上、状态从不在跑变在跑 —— 「在位」，只在原位叠一层光。
+         两样都认数据、不等结果。上一版的状态与卦位要在覆盖之前取。 */
+      var woke = null, born = false, flying = [];
+      var prevMap = null;
       if (DISPATCH_WINDOW && payload.sessions){
-        var prevSt = {};
+        prevMap = {};
         for (var pi = 0; pi < DATA.sessions.length; pi++){
           var p0 = DATA.sessions[pi];
-          if (p0 && p0.id != null) prevSt[String(p0.id)] = p0.s;
-        }
-        for (var wi = 0; wi < payload.sessions.length; wi++){
-          var w0 = payload.sessions[wi] || {};
-          var wid = (w0.id == null) ? '' : String(w0.id);
-          if (wid === '') continue;
-          var wasSt = prevSt[wid];
-          var nowSt = normSt(w0.status || w0.s);
-          /* 盘上原来没有它：这次新建的 —— 赴位不演了，但扫描该收 */
-          if (!wasSt){
-            if (nowSt === 'live' && !w0.unread) born = true;
-            continue;
-          }
-          /* 本来就跑着：状态没跃迁，不演 */
-          if (wasSt === 'live') continue;
-          if (nowSt !== 'live') continue;
-          if (!woke) woke = [];
-          woke.push(wid);
+          if (p0 && p0.id != null) prevMap[String(p0.id)] = { s: p0.s, seat: p0.seat || '' };
         }
       }
       if (payload.sessions){ RAW_SESSIONS = payload.sessions; DATA.sessions = normalize(payload.sessions); }
       if (payload.tools)    { DATA.tools = payload.tools; }
       if (payload.labels)   DATA.labels = payload.labels;
       if (payload.workspaces) DATA.workspaces = payload.workspaces;
+      if (prevMap){
+        for (var di = 0; di < DATA.sessions.length; di++){
+          var dd = DATA.sessions[di];
+          if (!dd || dd.id == null) continue;
+          var did = String(dd.id);
+          if (did === '') continue;
+          var pv = prevMap[did] || null;
+          var nowLive = (dd.s === 'live' && !dd.unread);
+          if (!pv && nowLive) born = true;                       /* 这一轮新冒出来的 */
+          if (pv && pv.s !== 'live' && nowLive && SEATED_BEFORE[did] === 1){
+            if (!woke) woke = [];
+            woke.push(did);
+          }
+          /* 赴位：现在在八卦位上，而起手那一刻它不在（也没有旧席）。
+             没有卦位（八位满了挤不上）就没什么可飞 —— 照数据画，不演。 */
+          if (nowLive && dd.seat && SEATED_BEFORE[did] !== 1){
+            var seat0 = pv ? (pv.seat || '') : '';
+            if (seat0) continue;                                  /* 原来就坐着，不该走到这儿 */
+            ACTING[did] = { s0: pv ? (pv.s || 'void') : 'void', seat0: '' };
+            flying.push(did);
+          }
+        }
+      }
       build();
       /* 有着落了：扫描不必再等派发结果，按它此刻演到第几段收（在闪就切、在推就等推完） */
-      if (woke || born) { try { requestScanSettle(); } catch (error) {} }
-      /* 画完了再起手：这时候那一格已经是运行蓝，波纹取色才对 */
+      if (woke || born || flying.length) { try { requestScanSettle(); } catch (error) {} }
+      /* 画完了再起手：赴位要量新盘的坐标，在位要取到那一格此刻的运行蓝 */
+      if (flying.length) { try { flyTo(flying); } catch (error) {} }
       if (woke) { try { wakeSeated(woke); } catch (error) {} }
       return DATA.sessions.slice();
     },
@@ -4083,18 +4071,32 @@ var CX = 520, CY = 420;
     if (opts.settingsMode) return;
     WORK_WANT = true;
     snapSeated();
-    /* 派发这一刻的盘面记一份：赴位要「按住旧样」到落地，
-       而数据一到盘就重画了 —— 不先记，就没有可还原的旧样。 */
-    try { memoPaintNow(); } catch (error) {}
+    /* 上一轮还在飞就被掐了（连续派发）：先让那几位落定，再开新的一轮。
+       不然它们会一直停在「还没到」的样子上 —— 格子压在 0 透明、卦位还归旧主。 */
+    try {
+      var pendingFly = [], pk;
+      for (pk in ACTING) pendingFly.push(pk);
+      if (pendingFly.length || FLYING > 0){
+        for (var pj = 0; pj < pendingFly.length; pj++){ try { settleTo(pendingFly[pj]); } catch (error) {} }
+        if (diskEl){
+          var cels = diskEl.querySelectorAll('.g64');
+          for (var ci = 0; ci < cels.length; ci++){
+            try {
+              var ans = cels[ci].getAnimations ? cels[ci].getAnimations() : [];
+              for (var ai = 0; ai < ans.length; ai++){ try { ans[ai].cancel(); } catch (e2) {} }
+            } catch (error) {}
+          }
+        }
+      }
+    } catch (error) {}
+    ACTING = {};
+    FLYING = 0;
+    FLY_DIRTY = false;
     SPOT_SEEN = {};
     SPOT_Q = [];
     SPOT_AT = {};
     SPOT_FIRST = true;
     SPOT_OWNS_SCAN = false;
-    /* 上一轮没演完就被掐掉的话，按着的色 / 提前翻的色都还挂在盘上：
-       清掉，并强制下一次重画 —— 不然那几格会一直停在旧样上。 */
-    HOLD = {};
-    LIVE_EARLY = {};
     WAKING_IDS = {};
     /* 这一轮起手了：到最后一个落定之前，盘上新冒出来的那位都是这次新建的 */
     DISPATCH_WINDOW = 1;
@@ -4122,13 +4124,14 @@ var CX = 520, CY = 420;
     WORK_WANT = false;
     workRelease();
     /* 这一步一停，这一轮就算过去了：之后再冒出来的格子不再算「这次新建的」。
-       还在等落点的那几位由 HOLD 自己认，不受影响。 */
+       还在飞的那几位由 ACTING 自己认，不受影响。 */
     closeDispatchWindow();
   };
 
   /* ───────────── 派发完成：「找到了」 ─────────────
-     两段连着演：选中（一胀、一亮、散一圈）→ 传送（只在它这一轮刚上了八卦位时才演）。
-     选中五路、传送五路，各自独立，可自由搭 —— 见 playSpot 末尾与 trVoid..trSeep。 */
+     只有一路：聚光 + 流光，合成一条时间轴。
+     赴位（从重卦区飞到八卦位）与在位（本来就在八卦位）走的是同一条，
+     只是起点不同。见 playSpot / seqFocusBeam / seqSeatedPick。 */
   var NSVG = 'http://www.w3.org/2000/svg';
   var spotEl = null;
   var SPOT_Q = [];
@@ -4273,402 +4276,47 @@ var CX = 520, CY = 420;
     return out;
   }
 
-  /* ── 选中：向外扩散一下（一次，不循环） ──
-     三道环错峰散开（最外一道走到 78px）、一层淡雾、一片爻影胀到 1.24 再收回、
-     本体提亮一档。这是「就是它」的那一下 —— 要足够显眼，
-     否则在一盘细线里根本看不出发生过事。
-     八卦区、重卦区都用这一下；重卦区的那条之后才接传送。 */
-  function spotPing(px, py, color, host, group){
-    /* 每道波纹画两层：外粗淡、内细实 —— 细线在一盘细线里会被吃掉，
-       两层叠起来才「响」得出来。 */
-    var rings = [
-      { r0: 7, r1: 88, w: 3.6, dur: 1100, delay: 0,   op: 1,   iw: 1.7, iop: 1 },
-      { r0: 7, r1: 70, w: 2.8, dur: 1000, delay: 170, op: .85, iw: 1.4, iop: .85 },
-      /* 最内这道留个「hold」：扩到 44 就不淡尽了，停在那儿 ——
-         塌缩那一下要把同一根线收回去，中间不能先断掉。 */
-      { r0: 7, r1: 44, w: 2.1, dur: 970,  delay: 280, op: .7,  iw: 1.2, iop: .7, hold: 1 },
-    ];
-    var inners = [], outers = [];
-    for (var i = 0; i < rings.length; i++){
-      var k = rings[i];
-      var outer = spotCircle(px, py, k.r0, color, k.w, k.op * .5);
-      var inner = spotCircle(px, py, k.r0, color, k.iw, k.iop);
-      group.appendChild(outer);
-      group.appendChild(inner);
-      var framesOuter = k.hold ? [
-        { r: k.r0 + 'px', opacity: k.op * .5 },
-        { r: (k.r0 + (k.r1 - k.r0) * .6) + 'px', opacity: k.op * .34, offset: .55 },
-        { r: k.r1 + 'px', opacity: .2 },
-      ] : [
-        { r: k.r0 + 'px', opacity: k.op * .5 },
-        { r: (k.r0 + (k.r1 - k.r0) * .5) + 'px', opacity: k.op * .38, offset: .42 },
-        { r: k.r1 + 'px', opacity: 0 },
-      ];
-      var framesInner = k.hold ? [
-        { r: k.r0 + 'px', opacity: k.iop },
-        { r: (k.r0 + (k.r1 - k.r0) * .6) + 'px', opacity: k.iop * .8, offset: .55 },
-        { r: k.r1 + 'px', opacity: .45 },
-      ] : [
-        { r: k.r0 + 'px', opacity: k.iop },
-        { r: (k.r0 + (k.r1 - k.r0) * .5) + 'px', opacity: k.iop * .74, offset: .42 },
-        { r: k.r1 + 'px', opacity: 0 },
-      ];
-      spotRunAnim(outer, framesOuter, { duration: k.dur, delay: k.delay, easing: 'cubic-bezier(.14,.7,.22,1)', fill: 'forwards' });
-      spotRunAnim(inner, framesInner, { duration: k.dur, delay: k.delay, easing: 'cubic-bezier(.14,.7,.22,1)', fill: 'forwards' });
-      inners.push(inner); outers.push(outer);
-    }
-    /* 淡雾：让它「胀」得有体积，不是一根线在跑 */
-    var haze = spotCircle(px, py, 4, color, 0, .38);
-    haze.setAttribute('fill', color);
-    group.appendChild(haze);
-    spotRunAnim(haze, [
-      { r: '4px',  opacity: .38 },
-      { r: '46px', opacity: 0 },
-    ], { duration: 940, easing: 'cubic-bezier(.18,.7,.28,1)' });
-    /* 中心：先亮一点，再收回去 */
-    var dot = spotCircle(px, py, 2.4, color, 0, .6);
-    dot.setAttribute('fill', color);
-    group.appendChild(dot);
-    spotRunAnim(dot, [
-      { r: '2.4px', opacity: .6 },
-      { r: '6.6px', opacity: 1, offset: .26 },
-      { r: '1.2px', opacity: 0 },
-    ], { duration: 700, easing: 'ease-out' });
-    /* 爻影：原样胀到 1.24 再收回 —— 这一下最显眼，一眼能看出是哪一条 */
-    if (host){
-      /* 爻影加粗近一倍：细线放大也只是「变长」，加粗才「变重」 */
-      var puff = cloneBars(host, color, 1.9);
-      if (puff.childNodes.length){
-        group.appendChild(puff);
-        spotRunAnim(puff, [
-          { transform: 'scale(1)',    opacity: 0 },
-          { transform: 'scale(1.28)', opacity: 1, offset: .36 },
-          { transform: 'scale(1.04)', opacity: 0 },
-        ], { duration: 1150, easing: 'cubic-bezier(.2,.7,.3,1)', fill: 'forwards' });
-      }
-    }
-    /* 本体提亮一档（呼吸按停，让提亮看得见），再落回去 */
-    if (host){
-      try { host.classList.add('is-spot'); } catch (error) {}
-      setTimeout(function(){
-        try { host.classList.remove('is-spot'); } catch (error) {}
-      }, 1200);
-    }
-    return { inner: inners[2] || null, outer: outers[2] || null };
-  }
 
-  /* ── 另外四种「选中」的语汇，与上面的波纹并列 ──
-     window.__SPOT_STYLE 决定用哪一种，演示台底下那排按钮切换。
-     传送（塌缩 / 空 / 落点）四种共用，只有「选中」这一段不同。 */
-
-  /* B 逐爻点名：六条爻自下而上一条接一条亮起，最后整格亮一档、散一圈。
-     卦由六爻组成，逐条点名才是这套语言里「点它的名」。 */
-  function spotName(px, py, color, host, group){
-    var lines = [];
-    if (host){
-      var src = host.querySelectorAll('line');
-      for (var i = 0; i < src.length; i++){
-        var ln = src[i];
-        try { if (ln.closest && ln.closest('.seat-echo, .gua-echo, .gua-echo svg')) continue; } catch (error) {}
-        lines.push(ln);
-      }
-    }
-    /* 自下而上：y 大的先亮（同一 y 的保持原序） */
-    lines.sort(function(a, b){
-      var ya = Math.max(Number(a.getAttribute('y1')), Number(a.getAttribute('y2')));
-      var yb = Math.max(Number(b.getAttribute('y1')), Number(b.getAttribute('y2')));
-      return yb - ya;
-    });
-    for (var k = 0; k < lines.length; k++){
-      var c = lines[k].cloneNode(false);
-      c.removeAttribute('class');
-      c.setAttribute('fill', 'none');
-      c.setAttribute('stroke', color);
-      c.setAttribute('stroke-linecap', 'butt');
-      var w = 6;
-      try { w = parseFloat(getComputedStyle(lines[k]).strokeWidth) || 6; } catch (error) {}
-      c.setAttribute('stroke-width', String(Math.round(w * 1.9 * 10) / 10));
-      c.setAttribute('opacity', '0');
-      group.appendChild(c);
-      spotRunAnim(c, [
-        { opacity: 0 },
-        { opacity: 1, offset: .55 },
-        { opacity: .92 },
-      ], { duration: 240, delay: 70 + k * 110, easing: 'ease-out', fill: 'forwards' });
-    }
-    /* 六爻亮完：整格亮一档，甩一圈淡环收手 */
-    var at = 70 + lines.length * 110 + 180;
-    setTimeout(function(){
-      if (!host) return;
-      var ring = spotCircle(px, py, 10, color, 1.6, .85);
-      group.appendChild(ring);
-      spotRunAnim(ring, [
-        { r: '10px', opacity: .85 },
-        { r: '60px', opacity: 0 },
-      ], { duration: 640, easing: 'cubic-bezier(.16,.7,.26,1)' });
-      try { host.classList.add('is-spot'); } catch (error) {}
-      setTimeout(function(){
-        try { host.classList.remove('is-spot'); } catch (error) {}
-      }, 560);
-    }, at);
-  }
-
-  /* C 聚光灯：不是它动，是整个世界让开 —— 其余压到 62% 的白，
-     它保持原样、轻放到 1.12。没有环、没有扩散。 */
-  function spotLight(px, py, color, host, group){
-    var hole = 52;
-    var veil = document.createElementNS(NSVG, 'path');
-    veil.setAttribute('d',
-      'M-2000,-2000 H3000 V3000 H-2000 Z ' +
-      'M' + (px + hole) + ',' + py +
-      ' a' + hole + ',' + hole + ' 0 1,0 ' + (-2 * hole) + ',0' +
-      ' a' + hole + ',' + hole + ' 0 1,0 ' + (2 * hole) + ',0 Z');
-    veil.setAttribute('fill', 'var(--bg)');
-    veil.setAttribute('fill-rule', 'evenodd');
-    veil.setAttribute('opacity', '0');
-    group.appendChild(veil);
-    spotRunAnim(veil, [
-      { opacity: 0 },
-      { opacity: .62, offset: .22 },
-      { opacity: .62, offset: .78 },
-      { opacity: 0 },
-    ], { duration: 1250, easing: 'ease-in-out', fill: 'forwards' });
-
-    var rim = spotCircle(px, py, hole, color, 1.2, 0);
-    group.appendChild(rim);
-    spotRunAnim(rim, [
-      { opacity: 0 },
-      { opacity: .5, offset: .22 },
-      { opacity: .5, offset: .78 },
-      { opacity: 0 },
-    ], { duration: 1250, easing: 'ease-in-out', fill: 'forwards' });
-
-    if (host){
-      var puff = cloneBars(host, color, 1.1);
-      if (puff.childNodes.length){
-        group.appendChild(puff);
-        spotRunAnim(puff, [
-          { transform: 'scale(1)',    opacity: 0 },
-          { transform: 'scale(1.12)', opacity: 1, offset: .26 },
-          { transform: 'scale(1.12)', opacity: 1, offset: .76 },
-          { transform: 'scale(1)',    opacity: 0 },
-        ], { duration: 1250, easing: 'ease-in-out', fill: 'forwards' });
-      }
-      try { host.classList.add('is-spot'); } catch (error) {}
-      setTimeout(function(){
-        try { host.classList.remove('is-spot'); } catch (error) {}
-      }, 1250);
-    }
-  }
-
-  /* D 墨滴：颜色从格心渗开，几个圆心错开的圆叠出不规则边界，
-     像一滴墨落进纸里。最慢，也最不像「UI 动效」。 */
-  function spotInk(px, py, color, host, group){
-    var blobs = [
-      { dx: 0,  dy: 0,  r1: 42, op: .22, dur: 1250, delay: 0 },
-      { dx: 8,  dy: -6, r1: 33, op: .16, dur: 1150, delay: 70 },
-      { dx: -7, dy: 7,  r1: 36, op: .14, dur: 1320, delay: 130 },
-      { dx: 5,  dy: 9,  r1: 26, op: .18, dur: 1060, delay: 40 },
-    ];
-    for (var i = 0; i < blobs.length; i++){
-      var b = blobs[i];
-      var c = spotCircle(px + b.dx, py + b.dy, 2, color, 0, 0);
-      c.setAttribute('fill', color);
-      group.appendChild(c);
-      spotRunAnim(c, [
-        { r: '2px', opacity: 0 },
-        { r: (b.r1 * .7) + 'px', opacity: b.op, offset: .55 },
-        { r: b.r1 + 'px', opacity: 0 },
-      ], { duration: b.dur, delay: b.delay, easing: 'cubic-bezier(.2,.6,.3,1)' });
-    }
-    if (host){
-      var puff = cloneBars(host, color, 1.5);
-      if (puff.childNodes.length){
-        group.appendChild(puff);
-        spotRunAnim(puff, [
-          { transform: 'scale(1)',    opacity: 0 },
-          { transform: 'scale(1.06)', opacity: 1, offset: .22 },
-          { transform: 'scale(1.06)', opacity: 1, offset: .7 },
-          { transform: 'scale(1)',    opacity: 0 },
-        ], { duration: 1300, easing: 'ease-in-out', fill: 'forwards' });
-      }
-      try { host.classList.add('is-spot'); } catch (error) {}
-      setTimeout(function(){
-        try { host.classList.remove('is-spot'); } catch (error) {}
-      }, 1300);
-    }
-  }
-
-  /* E 盖章：一道细框从上方落下，落定回弹一记，整格闪一下。
-     干净利落，「这个活儿归它了」的行政感最强。 */
-  function spotStamp(px, py, color, host, group){
-    var isGua = host && host.getAttribute && String(host.getAttribute('class')).indexOf('gua') >= 0;
-    var w = isGua ? 66 : 30, h = isGua ? 66 : 36;
-    var box = document.createElementNS(NSVG, 'rect');
-    box.setAttribute('x', px - w / 2);
-    box.setAttribute('y', py - h / 2);
-    box.setAttribute('width', w);
-    box.setAttribute('height', h);
-    box.setAttribute('rx', 3);
-    box.setAttribute('fill', 'none');
-    box.setAttribute('stroke', color);
-    box.setAttribute('stroke-width', '1.6');
-    box.setAttribute('opacity', '0');
-    group.appendChild(box);
-    spotRunAnim(box, [
-      { transform: 'translate(0px,-18px)', opacity: 0 },
-      { transform: 'translate(0px,0px)',   opacity: 1, offset: .34 },
-      { transform: 'translate(0px,-2px)',  opacity: 1, offset: .68 },
-      { transform: 'translate(0px,0px)',   opacity: 1 },
-      { transform: 'translate(0px,0px)',   opacity: 0 },
-    ], { duration: 780, easing: 'cubic-bezier(.2,.9,.3,1)', fill: 'forwards' });
-
-    setTimeout(function(){
-      var flash = document.createElementNS(NSVG, 'rect');
-      flash.setAttribute('x', px - w / 2);
-      flash.setAttribute('y', py - h / 2);
-      flash.setAttribute('width', w);
-      flash.setAttribute('height', h);
-      flash.setAttribute('rx', 3);
-      flash.setAttribute('fill', color);
-      flash.setAttribute('opacity', '0');
-      group.appendChild(flash);
-      spotRunAnim(flash, [
-        { opacity: 0 },
-        { opacity: .3, offset: .35 },
-        { opacity: 0 },
-      ], { duration: 240, easing: 'ease-out', fill: 'forwards' });
-      try { if (host) host.classList.add('is-spot'); } catch (error) {}
-      setTimeout(function(){
-        try { if (host) host.classList.remove('is-spot'); } catch (error) {}
-        try { flash.remove(); } catch (error) {}
-      }, 420);
-    }, 230);
-  }
-
-  /* 派发完成：「找到了」。
-     扫描不在这儿收 —— 调用方一拿到结果就先 scanStop，那一段到此为止。
-     这儿只剩两件事：先扩散（选中），再看它原本在哪儿：
-       · 本来就在八卦位 → 扩散完就结束；
-       · 本来在重卦区   → 交给「传送」：五种走法见 TRANS，各演各的。 */
+  /* 「找到了」只有两种：赴位（从重卦区飞到八卦位）与在位（本来就在八卦位上）。
+     两条都用「聚光 + 流光」—— 它就是一件事的两拍：先选中，再送过去。 */
   function playSpot(g){
     var token = SPOT_TOKEN;
     var layer = spotLayer();
     var color = g.color || '#6E97F0';
     var wasSeated = SEATED_BEFORE[g.id] === 1;
     var seated = Boolean(g.gua) && isFinite(g.gx) && isFinite(g.gy);
-    /* 圆心：从它「原本」在的地方扩 —— 本来在八卦位就从那儿扩；
-       原本在重卦区的从重卦那一格扩，扩完才塌缩、才传送。 */
     var fromGua = wasSeated && seated;
-    /* 「在位」这一段一律用运行蓝：它已经翻过来了，不从格子上取旧色 ——
-       那条路取到的是候旨橙，波纹一橙一蓝地跳，就是那个 bug。 */
-    if (fromGua) color = liveColor();
+    /* 圆心：赴位从重卦那一格扩，在位就在八卦位上扩 */
     var px = fromGua ? g.gx : g.cx;
     var py = fromGua ? g.gy : g.cy;
     if (!isFinite(px) || !isFinite(py)){
-      if (seated){ px = g.gx; py = g.gy; } else return;
+      if (seated){ px = g.gx; py = g.gy; }
+      else { try { settleTo(g.id); } catch (error) {} return; }
     }
-    var host = fromGua ? g.gua : g.cell;
-    if (!host) host = g.gua || g.cell;
+    /* 在位这一段用运行蓝：它本来就在跑，取旧色只会取到候旨橙 */
+    if (fromGua) color = liveColor();
     fitLayer(layer, diskEl);
 
     var group = document.createElementNS(NSVG, 'g');
     layer.appendChild(group);
 
     var teleport = !wasSeated && seated && Boolean(g.cell) && isFinite(g.gx) && isFinite(g.gy);
-    /* 赴位也一样用运行蓝：那一格按着旧样（候旨橙/已完成的暗红），
-       但这一整段「光」是蓝的 —— 颜色只在落地那一刻换，光本身不必跟着旧色。 */
-    if (teleport) color = liveColor();
-    /* 要传送的：先把它在八卦位的那份藏起来 —— 扩散的时候它还不该出现在那边 */
     if (teleport){
-      try { g.gua.classList.add('is-hidden'); } catch (error) {}
-    }
-
-    /* 用哪一种「选中」：默认「聚光」。window.__SPOT_STYLE 只作调试开关 */
-    var style = 'spot';
-    try { if (typeof window !== 'undefined' && window.__SPOT_STYLE) style = String(window.__SPOT_STYLE); } catch (error) {}
-    /* 聚光 + 流光这两路本来就要连着演：合成一条时间轴，中间不留接缝。
-       颜色此时也被 api.spot 的 hold 按着，落定才翻。 */
-    if (teleport && style === 'spot' && transName() === 'beam'){
       seqFocusBeam({
         g: g, guaEl: g.gua, cellEl: g.cell, px: px, py: py, color: color,
         layer: layer, group: group, token: token
       });
       return;
     }
-    /* 本来就在八卦位：只有「选中」这一下 —— 不传送、不隐藏、也不动它自己的透明度。
-       收回来之后才翻色。 */
-    if (!teleport && fromGua && style === 'spot' && transName() === 'beam'){
+    if (fromGua){
       seqSeatedPick({
         g: g, guaEl: g.gua, px: px, py: py, color: color, group: group, token: token
       });
       return;
     }
-
-    /* 传送起手时刻：各家的选中长短不同，塌缩得等它演完 */
-    var teleAt = 1350;
-    if (style === 'name')  teleAt = 1500;
-    else if (style === 'spot')  teleAt = 1250;
-    else if (style === 'ink')   teleAt = 1500;
-    else if (style === 'stamp') teleAt = 900;
-
-    var ping = null;
-    if (style === 'name')       spotName(px, py, color, host, group);
-    else if (style === 'spot')  spotLight(px, py, color, host, group);
-    else if (style === 'ink')   spotInk(px, py, color, host, group);
-    else if (style === 'stamp') spotStamp(px, py, color, host, group);
-    else                        ping = spotPing(px, py, color, host, group);
-
-    if (!teleport){
-      setTimeout(function(){
-        try { group.remove(); } catch (error) {}
-        releasePaint(g.id);
-      }, teleAt + 200);
-      return;
-    }
-
-    var guaEl = g.gua, cellEl = g.cell;
-
-    /* ── 过渡那口气（t=1.05s）：中心再亮一下 ──
-       最内那道波纹 1.25 秒扩到位、停住，塌缩 1.35 秒才起手把它收回。
-       中间这口气把两段缝起来 —— 光先聚回来，再被拉走，是一件事的两个半拍。 */
-    if (style === 'wave'){
-      setTimeout(function(){
-        if (token !== SPOT_TOKEN || !spotEl) return;
-        var glue = spotCircle(px, py, 1.4, color, 0, 0);
-        glue.setAttribute('fill', color);
-        group.appendChild(glue);
-        spotRunAnim(glue, [
-          { r: '1.4px', opacity: 0 },
-          { r: '4.6px', opacity: 1, offset: .45 },
-          { r: '2.2px', opacity: .85 },
-        ], { duration: 300, easing: 'ease-out', fill: 'forwards' });
-      }, 1050);
-    }
-
-    /* 选中演到该走的时刻，交给「传送」——
-       五种走法各自成篇，与选中那一路互不相干，故可自由搭。 */
-    (TRANS[transName()] || trVoid)({
-      g: g, guaEl: guaEl, cellEl: cellEl, px: px, py: py, color: color,
-      layer: layer, group: group, token: token, teleAt: teleAt, ping: ping
-    });
-  }
-
-  /* ───────────── 传送：五种走法 ─────────────
-     共通契约：起手把八卦位那一份按住、把重卦这一格抽空；落幕（seal）露本体、
-     收掉复制的那份、格子淡回来。差别只在「中间那一段信什么」：
-       void  灭·空·生 —— 一断一续，中间什么都没有；
-       beam  流光     —— 一道短光沿直线过去，有头、有尾；
-       fold  折页     —— 把这一格折成一片，搬过去再铺开；
-       arc   弧渡     —— 一点沿弧走，走的是盘里的弯；
-       seep  洇透     —— 那头化开、这头显影，没有方向，也没有路。
-     复制爻要把它父级的旋转烘进坐标：重卦盘与经轴各自带转，
-     直接 clone 会落在错的地方，这一层错在「搬」的走法里最刺眼。 */
-  function transName(){
-    try {
-      if (typeof window !== 'undefined' && window.__TRANS_STYLE) return String(window.__TRANS_STYLE);
-    } catch (error) {}
-    return 'beam';
+    /* 既不在位上、也没有落点：没什么可演的，直接落定 */
+    try { group.remove(); } catch (error) {}
+    try { settleTo(g.id); } catch (error) {}
   }
   function flatBars(host, color, bold){
     var g = document.createElementNS(NSVG, 'g');
@@ -4712,444 +4360,6 @@ var CX = 520, CY = 420;
     g.style.transformOrigin = 'center';
     return g;
   }
-  /* 不是波纹那一路：选中散出去的那圈还停在那儿，得先让它自己退场 */
-  function hushPing(ping, ms){
-    if (!ping) return;
-    var list = [ping.inner, ping.outer];
-    for (var i = 0; i < list.length; i++){
-      if (!list[i]) continue;
-      spotRunAnim(list[i], [{ opacity: .45 }, { opacity: 0 }], { duration: ms || 300, easing: 'linear', fill: 'forwards' });
-    }
-  }
-  /* 落幕：露本体、淡回格子、把这一段的临时层收干净。
-     复制的那份与本体一模一样，交接看不出来。 */
-  function seal(c, after){
-    setTimeout(function(){
-      if (c.token !== SPOT_TOKEN || !spotEl) return;
-      /* 按过色的：这一下才翻运行色（重建后新的一格淡回、卦位亮一记） */
-      if (c.g && HOLD[c.g.id]){
-        try { releasePaint(c.g.id); } catch (error) {}
-        if (c.g.id != null) LIVE_EARLY[String(c.g.id)] = 0;
-        setTimeout(function(){ try { c.group.remove(); } catch (error) {} }, 460);
-        return;
-      }
-      if (c.g && c.g.id != null) LIVE_EARLY[String(c.g.id)] = 0;
-      try { c.guaEl.classList.remove('is-hidden'); } catch (error) {}
-      try { c.guaEl.classList.add('is-spot'); } catch (error) {}
-      setTimeout(function(){ try { c.guaEl.classList.remove('is-spot'); } catch (error) {} }, 700);
-      /* 重卦区恢复原样：慢一点淡回来，别「啪」地跳出来 */
-      try {
-        c.cellEl.classList.remove('is-gone');
-        if (c.cellEl.animate){
-          c.cellEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 420, easing: 'ease-out' });
-        }
-      } catch (error) {}
-      setTimeout(function(){
-        try { c.group.remove(); } catch (error) {}
-      }, 460);
-    }, after || 0);
-  }
-
-  /* A 灭·空·生：这儿塌缩没了、那儿由一点炸开，中间留一段空白 ——「不在路上」 */
-  function trVoid(c){
-    var token = c.token, group = c.group, color = c.color;
-    var ping = c.ping;
-
-    setTimeout(function(){
-      if (token !== SPOT_TOKEN || !spotEl) return;
-      try { c.cellEl.classList.add('is-gone'); } catch (error) {}
-      /* 爻影由原样缩成一点淡掉 */
-      var ghost = flatBars(c.cellEl, color);
-      group.appendChild(ghost);
-      spotRunAnim(ghost, [
-        { transform: 'scale(1)',    opacity: 1 },
-        { transform: 'scale(1.04)', opacity: 1, offset: .12 },
-        { transform: 'scale(.24)',  opacity: 0 },
-      ], { duration: 820, easing: 'cubic-bezier(.55,0,.85,1)', fill: 'forwards' });
-      /* 散出去的那一圈自己收回来 —— 用的是同一根线（ping.inner），
-         先微微提亮，再一路收到一点。不是「新起一圈」，是「那口气被吸回」。
-         这一步是选中与传送的接缝：线不换、圆心不换，只有方向反了。 */
-      var suck = (ping && ping.inner) ? ping.inner : null;
-      if (!suck){
-        suck = spotCircle(c.px, c.py, 44, color, 1.5, .85);
-        group.appendChild(suck);
-        spotRunAnim(suck, [
-          { r: '44px', opacity: .85 },
-          { r: '22px', opacity: .5, offset: .5 },
-          { r: '1.5px', opacity: 0 },
-        ], { duration: 900, easing: 'cubic-bezier(.6,0,.85,1)', fill: 'forwards' });
-      }
-      if (suck){
-        spotRunAnim(suck, [
-          { r: '44px', opacity: .45 },
-          { r: '37px', opacity: .85, offset: .12 },
-          { r: '18px', opacity: .5, offset: .58 },
-          { r: '1.5px', opacity: 0 },
-        ], { duration: 900, easing: 'cubic-bezier(.6,0,.85,1)', fill: 'forwards' });
-      }
-      if (ping && ping.outer){
-        spotRunAnim(ping.outer, [
-          { r: '44px', opacity: .2 },
-          { r: '18px', opacity: .16, offset: .58 },
-          { r: '1.5px', opacity: 0 },
-        ], { duration: 900, easing: 'cubic-bezier(.6,0,.85,1)', fill: 'forwards' });
-      }
-      var last = spotCircle(c.px, c.py, 1.6, color, 0, 0);
-      last.setAttribute('fill', color);
-      group.appendChild(last);
-      spotRunAnim(last, [
-        { r: '1.6px', opacity: 0 },
-        { r: '2.8px', opacity: 1, offset: .35 },
-        { r: '0.2px', opacity: 0 },
-      ], { duration: 820, easing: 'ease-in', fill: 'forwards' });
-    }, c.teleAt);
-
-    /* 空一段之后，八卦位：由一点炸开 */
-    setTimeout(function(){
-      if (token !== SPOT_TOKEN || !spotEl) return;
-      var gx = c.g.gx, gy = c.g.gy;
-
-      var point = spotCircle(gx, gy, 0, color, 0, 1);
-      point.setAttribute('fill', color);
-      group.appendChild(point);
-      spotRunAnim(point, [
-        { r: '0px',   opacity: 0 },
-        { r: '3.8px', opacity: 1, offset: .5 },
-        { r: '2.6px', opacity: .95 },
-      ], { duration: 260, easing: 'ease-out', fill: 'forwards' });
-
-      var burst = spotCircle(gx, gy, 2, color, 2.6, .9);
-      group.appendChild(burst);
-      spotRunAnim(burst, [
-        { r: '2px',  opacity: .9 },
-        { r: '56px', opacity: 0 },
-      ], { duration: 820, easing: 'cubic-bezier(.12,.72,.24,1)' });
-
-      /* 一道更快的细环先冲出去：落点要「炸」一下，不然像浮上来 */
-      var snap = spotCircle(gx, gy, 3, color, 1.5, 1);
-      group.appendChild(snap);
-      spotRunAnim(snap, [
-        { r: '3px',  opacity: 1 },
-        { r: '26px', opacity: 0 },
-      ], { duration: 330, easing: 'cubic-bezier(.1,.8,.3,1)' });
-
-      var halo = spotCircle(gx, gy, 4, color, 0, .3);
-      halo.setAttribute('fill', color);
-      group.appendChild(halo);
-      spotRunAnim(halo, [
-        { r: '4px',  opacity: .3 },
-        { r: '40px', opacity: 0 },
-      ], { duration: 760, easing: 'ease-out' });
-
-      var bars = flatBars(c.guaEl, color, 1.5);
-      group.appendChild(bars);
-      spotRunAnim(bars, [
-        { transform: 'scale(.18)',  opacity: 0 },
-        { transform: 'scale(1.16)', opacity: 1, offset: .62 },
-        { transform: 'scale(1)',    opacity: 1 },
-      ], { duration: 760, easing: 'cubic-bezier(.18,.86,.24,1)', fill: 'forwards' });
-
-      setTimeout(function(){
-        if (token !== SPOT_TOKEN || !spotEl) return;
-        spotRunAnim(bars, [
-          { transform: 'scale(1)', opacity: 1 },
-          { transform: 'scale(1)', opacity: 0 },
-        ], { duration: 220, easing: 'linear', fill: 'forwards' });
-        seal(c, 0);
-      }, 760);
-    }, c.teleAt + 1300);
-  }
-
-  /* B 流光：爻先被攥成一簇，随后一道带尾的光沿直线射过去，落地炸开 */
-  function trBeam(c){
-    var token = c.token, group = c.group, color = c.color;
-    var dx = c.g.gx - c.px, dy = c.g.gy - c.py;
-
-    setTimeout(function(){
-      if (token !== SPOT_TOKEN || !spotEl) return;
-      try { c.cellEl.classList.add('is-gone'); } catch (error) {}
-      hushPing(c.ping, 320);
-
-      var clump = flatBars(c.cellEl, color, 1.2);
-      if (clump.childNodes.length){
-        group.appendChild(clump);
-        spotRunAnim(clump, [
-          { transform: 'scale(1)',   opacity: 1 },
-          { transform: 'scale(.62)', opacity: 1, offset: .5 },
-          { transform: 'scale(.18)', opacity: 0 },
-        ], { duration: 520, easing: 'cubic-bezier(.5,0,.8,1)', fill: 'forwards' });
-      }
-
-      setTimeout(function(){
-        if (token !== SPOT_TOKEN || !spotEl) return;
-        /* 一短段光：dash 让它是一截，不是一根到底；dashoffset 让它自己前进 */
-        var beam = document.createElementNS(NSVG, 'line');
-        beam.setAttribute('x1', f(c.px)); beam.setAttribute('y1', f(c.py));
-        beam.setAttribute('x2', f(c.g.gx)); beam.setAttribute('y2', f(c.g.gy));
-        beam.setAttribute('stroke', color);
-        beam.setAttribute('stroke-width', '2.4');
-        beam.setAttribute('stroke-linecap', 'round');
-        beam.setAttribute('pathLength', '100');
-        beam.setAttribute('stroke-dasharray', '15 100');
-        beam.setAttribute('opacity', '0');
-        group.appendChild(beam);
-        spotRunAnim(beam, [
-          { strokeDashoffset: '115', opacity: 0 },
-          { strokeDashoffset: '104', opacity: .9, offset: .1 },
-          { strokeDashoffset: '20',  opacity: .9, offset: .82 },
-          { strokeDashoffset: '-15', opacity: 0 },
-        ], { duration: 760, easing: 'cubic-bezier(.42,.02,.34,1)', fill: 'forwards' });
-
-        var head = spotCircle(c.px, c.py, 3.2, color, 0, .95);
-        head.setAttribute('fill', color);
-        group.appendChild(head);
-        spotRunAnim(head, [
-          { transform: 'translate(0px,0px)', opacity: 0 },
-          { transform: 'translate(' + f(dx * .12) + 'px,' + f(dy * .12) + 'px)', opacity: 1, offset: .12 },
-          { transform: 'translate(' + f(dx) + 'px,' + f(dy) + 'px)', opacity: .95 },
-        ], { duration: 760, easing: 'cubic-bezier(.42,.02,.34,1)', fill: 'forwards' });
-
-        var tail = spotCircle(c.px, c.py, 1.8, color, 0, .55);
-        tail.setAttribute('fill', color);
-        group.appendChild(tail);
-        spotRunAnim(tail, [
-          { transform: 'translate(0px,0px)', opacity: 0 },
-          { opacity: .5, offset: .3 },
-          { transform: 'translate(' + f(dx) + 'px,' + f(dy) + 'px)', opacity: 0 },
-        ], { duration: 760, delay: 80, easing: 'cubic-bezier(.42,.02,.34,1)', fill: 'forwards' });
-
-        setTimeout(function(){
-          if (token !== SPOT_TOKEN || !spotEl) return;
-          var gx = c.g.gx, gy = c.g.gy;
-
-          var bloom = spotCircle(gx, gy, 3, color, 0, .5);
-          bloom.setAttribute('fill', color);
-          group.appendChild(bloom);
-          spotRunAnim(bloom, [
-            { r: '3px',  opacity: .5 },
-            { r: '36px', opacity: 0 },
-          ], { duration: 560, easing: 'ease-out' });
-
-          var ring = spotCircle(gx, gy, 5, color, 1.7, .9);
-          group.appendChild(ring);
-          spotRunAnim(ring, [
-            { r: '5px',  opacity: .9 },
-            { r: '40px', opacity: 0 },
-          ], { duration: 600, easing: 'cubic-bezier(.12,.72,.24,1)' });
-
-          /* 光到了就交棒：头与尾淡掉，爻接上去 —— 别留一粒实心点压在上面 */
-          spotRunAnim(head, [{ opacity: .95 }, { opacity: 0 }], { duration: 240, easing: 'linear', fill: 'forwards' });
-          spotRunAnim(tail, [{ opacity: .02 }, { opacity: 0 }], { duration: 240, easing: 'linear', fill: 'forwards' });
-
-          var bars = flatBars(c.guaEl, color, 1.5);
-          group.appendChild(bars);
-          spotRunAnim(bars, [
-            { transform: 'scale(.28)',  opacity: 0 },
-            { transform: 'scale(1.12)', opacity: 1, offset: .58 },
-            { transform: 'scale(1)',    opacity: 1 },
-          ], { duration: 540, easing: 'cubic-bezier(.18,.86,.24,1)', fill: 'forwards' });
-
-          setTimeout(function(){
-            if (token !== SPOT_TOKEN || !spotEl) return;
-            spotRunAnim(bars, [{ opacity: 1 }, { opacity: 0 }], { duration: 200, easing: 'linear', fill: 'forwards' });
-            seal(c, 0);
-          }, 540);
-        }, 760);
-      }, 340);
-    }, c.teleAt);
-  }
-
-  /* C 折页：把这一格折成一片薄纸，搬过去，再在那边铺开 */
-  function trFold(c){
-    var token = c.token, group = c.group, color = c.color;
-    var dx = c.g.gx - c.px, dy = c.g.gy - c.py;
-    /* 折起来的那条要对准要去的方向：横着飞过去像一根乱线，顺着飞才像「这页纸过去了」 */
-    var ang = Math.round(Math.atan2(dy, dx) * 180 / Math.PI * 10) / 10;
-
-    setTimeout(function(){
-      if (token !== SPOT_TOKEN || !spotEl) return;
-      try { c.cellEl.classList.add('is-gone'); } catch (error) {}
-      hushPing(c.ping, 300);
-
-      var sheet = flatBars(c.cellEl, color, 1.5);
-      if (!sheet.childNodes.length){
-        sheet = document.createElementNS(NSVG, 'g');
-        sheet.appendChild(spotCircle(c.px, c.py, 5, color, 2, 1));
-      }
-      group.appendChild(sheet);
-
-      /* ① 折：压成一片 */
-      spotRunAnim(sheet, [
-        { transform: 'translate(0px,0px) rotate(0deg) scale(1,1)',      opacity: 1 },
-        { transform: 'translate(0px,0px) rotate(0deg) scale(1.1,.58)',  opacity: 1, offset: .6 },
-        { transform: 'translate(0px,0px) rotate(0deg) scale(1.14,.3)',  opacity: 1 },
-      ], { duration: 420, easing: 'cubic-bezier(.5,0,.75,1)', fill: 'forwards' });
-
-      setTimeout(function(){
-        if (token !== SPOT_TOKEN || !spotEl) return;
-        /* ② 搬：走的是这一片本身，不是光 */
-        spotRunAnim(sheet, [
-          { transform: 'translate(0px,0px) rotate(0deg) scale(1.14,.3)', opacity: 1 },
-          { transform: 'translate(' + f(dx * .5) + 'px,' + f(dy * .5) + 'px) rotate(' + (ang / 2) + 'deg) scale(1.1,.3)', opacity: 1, offset: .5 },
-          { transform: 'translate(' + f(dx) + 'px,' + f(dy) + 'px) rotate(' + ang + 'deg) scale(1.02,.3)', opacity: 1 },
-        ], { duration: 780, easing: 'cubic-bezier(.5,.02,.4,1)', fill: 'forwards' });
-
-        setTimeout(function(){
-          if (token !== SPOT_TOKEN || !spotEl) return;
-          var gx = c.g.gx, gy = c.g.gy;
-
-          var crease = spotCircle(gx, gy, 30, color, 1.2, .45);
-          group.appendChild(crease);
-          spotRunAnim(crease, [
-            { r: '30px', opacity: .45 },
-            { r: '8px',  opacity: 0 },
-          ], { duration: 460, easing: 'ease-in' });
-
-          /* ③ 铺开：本位那六爻从一条缝里撑开，薄纸随之退场 */
-          var bars = flatBars(c.guaEl, color, 1.5);
-          group.appendChild(bars);
-          spotRunAnim(bars, [
-            { transform: 'scale(1.02,.3)',  opacity: .95 },
-            { transform: 'scale(1.14,1.1)', opacity: 1, offset: .62 },
-            { transform: 'scale(1,1)',      opacity: 1 },
-          ], { duration: 540, easing: 'cubic-bezier(.16,.8,.24,1)', fill: 'forwards' });
-          spotRunAnim(sheet, [{ opacity: 1 }, { opacity: 0 }], { duration: 260, easing: 'linear', fill: 'forwards' });
-
-          setTimeout(function(){
-            if (token !== SPOT_TOKEN || !spotEl) return;
-            spotRunAnim(bars, [{ opacity: 1 }, { opacity: 0 }], { duration: 200, easing: 'linear', fill: 'forwards' });
-            seal(c, 0);
-          }, 540);
-        }, 780);
-      }, 420);
-    }, c.teleAt);
-  }
-
-  /* D 弧渡：一点成弧，后两粒是拖出来的残影；落地微微带转，像东西被甩上去 */
-  function trArc(c){
-    var token = c.token, group = c.group, color = c.color;
-    var dx = c.g.gx - c.px, dy = c.g.gy - c.py;
-    var L = Math.sqrt(dx * dx + dy * dy) || 1;
-    /* 弧顶往哪边鼓：取这条线的法向 —— 走的是盘里的路，不是尺子画的直线 */
-    var nx = -dy / L, ny = dx / L;
-    var bend = 58;
-    var mx = dx * .5 + nx * bend, my = dy * .5 + ny * bend;
-
-    setTimeout(function(){
-      if (token !== SPOT_TOKEN || !spotEl) return;
-      try { c.cellEl.classList.add('is-gone'); } catch (error) {}
-      hushPing(c.ping, 300);
-
-      var shr = flatBars(c.cellEl, color, 1.2);
-      if (shr.childNodes.length){
-        group.appendChild(shr);
-        spotRunAnim(shr, [
-          { transform: 'scale(1)',   opacity: 1 },
-          { transform: 'scale(.5)',  opacity: .9, offset: .55 },
-          { transform: 'scale(.14)', opacity: 0 },
-        ], { duration: 460, easing: 'cubic-bezier(.5,0,.8,1)', fill: 'forwards' });
-      }
-
-      setTimeout(function(){
-        if (token !== SPOT_TOKEN || !spotEl) return;
-        for (var i = 0; i < 3; i++){
-          var dot = spotCircle(c.px, c.py, 3.2 - i * .7, color, 0, .95 - i * .22);
-          dot.setAttribute('fill', color);
-          group.appendChild(dot);
-          var op = .95 - i * .22;
-          spotRunAnim(dot, [
-            { transform: 'translate(0px,0px)', opacity: 0 },
-            { opacity: op, offset: .1 },
-            { transform: 'translate(' + f(mx) + 'px,' + f(my) + 'px)', opacity: op, offset: .5 },
-            { transform: 'translate(' + f(dx) + 'px,' + f(dy) + 'px)', opacity: op, offset: .92 },
-            { transform: 'translate(' + f(dx) + 'px,' + f(dy) + 'px)', opacity: 0 },
-          ], { duration: 800, delay: i * 90, easing: 'cubic-bezier(.36,.05,.3,1)', fill: 'forwards' });
-        }
-
-        setTimeout(function(){
-          if (token !== SPOT_TOKEN || !spotEl) return;
-          var gx = c.g.gx, gy = c.g.gy;
-
-          var bloom = spotCircle(gx, gy, 4, color, 0, .42);
-          bloom.setAttribute('fill', color);
-          group.appendChild(bloom);
-          spotRunAnim(bloom, [
-            { r: '4px',  opacity: .42 },
-            { r: '42px', opacity: 0 },
-          ], { duration: 620, easing: 'ease-out' });
-
-          var bars = flatBars(c.guaEl, color, 1.5);
-          group.appendChild(bars);
-          spotRunAnim(bars, [
-            { transform: 'scale(.24) rotate(-16deg)', opacity: 0 },
-            { transform: 'scale(1.1) rotate(2deg)',   opacity: 1, offset: .6 },
-            { transform: 'scale(1) rotate(0deg)',     opacity: 1 },
-          ], { duration: 580, easing: 'cubic-bezier(.18,.86,.24,1)', fill: 'forwards' });
-
-          setTimeout(function(){
-            if (token !== SPOT_TOKEN || !spotEl) return;
-            spotRunAnim(bars, [{ opacity: 1 }, { opacity: 0 }], { duration: 200, easing: 'linear', fill: 'forwards' });
-            seal(c, 0);
-          }, 580);
-        }, 800);
-      }, 400);
-    }, c.teleAt);
-  }
-
-  /* E 洇透：这一头散进纸里，那一头先洇出一团影，再慢慢显影成爻。
-     与 A 正相反：A 是「断」，E 是「接」—— 中间没有路，是渗过去。 */
-  function trSeep(c){
-    var token = c.token, group = c.group, color = c.color;
-
-    setTimeout(function(){
-      if (token !== SPOT_TOKEN || !spotEl) return;
-      try { c.cellEl.classList.add('is-gone'); } catch (error) {}
-      hushPing(c.ping, 320);
-
-      var melt = flatBars(c.cellEl, color, 1.15);
-      if (melt.childNodes.length){
-        group.appendChild(melt);
-        spotRunAnim(melt, [
-          { filter: 'blur(0px)',   opacity: .95, transform: 'scale(1)' },
-          { filter: 'blur(2.2px)', opacity: .6,  transform: 'scale(1.05)', offset: .45 },
-          { filter: 'blur(7px)',   opacity: 0,   transform: 'scale(1.14)' },
-        ], { duration: 880, easing: 'cubic-bezier(.4,0,.7,1)', fill: 'forwards' });
-      }
-
-      setTimeout(function(){
-        if (token !== SPOT_TOKEN || !spotEl) return;
-        var gx = c.g.gx, gy = c.g.gy;
-
-        var ink = spotCircle(gx, gy, 2, color, 0, .3);
-        ink.setAttribute('fill', color);
-        group.appendChild(ink);
-        spotRunAnim(ink, [
-          { r: '2px',  opacity: .3 },
-          { r: '26px', opacity: .18, offset: .55 },
-          { r: '34px', opacity: 0 },
-        ], { duration: 1200, easing: 'cubic-bezier(.3,.1,.4,1)', fill: 'forwards' });
-
-        var ghost = flatBars(c.guaEl, color, 1.35);
-        group.appendChild(ghost);
-        spotRunAnim(ghost, [
-          { filter: 'blur(9px)',   opacity: 0,   transform: 'scale(1.26)' },
-          { filter: 'blur(7px)',   opacity: .18, transform: 'scale(1.2)',  offset: .28 },
-          { filter: 'blur(3.5px)', opacity: .55, transform: 'scale(1.08)', offset: .72 },
-          { filter: 'blur(0px)',   opacity: .95, transform: 'scale(1)' },
-        ], { duration: 1360, easing: 'cubic-bezier(.3,.1,.4,1)', fill: 'forwards' });
-
-        setTimeout(function(){
-          if (token !== SPOT_TOKEN || !spotEl) return;
-          spotRunAnim(ghost, [{ opacity: .95 }, { opacity: 0 }], { duration: 220, easing: 'linear', fill: 'forwards' });
-          seal(c, 0);
-        }, 1360);
-      }, 240);
-    }, c.teleAt);
-  }
-
-  var TRANS = { 'void': trVoid, beam: trBeam, fold: trFold, arc: trArc, seep: trSeep };
-
-  /* 数据里这条会话现在是什么状态：判断它「该不该上席」用 */
   function sessNow(id){
     var ss = (DATA && DATA.sessions) || [];
     for (var i = 0; i < ss.length; i++){
@@ -5200,119 +4410,9 @@ var CX = 520, CY = 420;
     }, Math.max(0, wait));
   }
 
-  function spotRun(){
-    spotTimer = 0;
-    if (!SPOT_Q.length || !diskEl) return;
-    var ready = [], waitLong = [], waitSeat = [];
-    var now = Date.now();    for (var i = 0; i < SPOT_Q.length; i++){
-      var id = SPOT_Q[i];
-      var g = spotGeomOf(id);
-      if (!g){ waitLong.push(id); continue; }
-      if (g.gua){ ready.push(g); continue; }
-      /* 有格子、没卦位：分两种。
-         · 数据里还不是「在跑」—— 数据在路上，等一等（跑起来才谈得上上席）；
-         · 数据里已经是「在跑」了，却仍没有卦位 —— 那是席满了它挤不进去，
-           本来就上不了，立刻演短的那段，别让人对着空盘干等。 */
-      var s = sessNow(id);
-      var wantSeat = !s || s.s !== 'live';
-      var at = SPOT_AT[id] || now;
-      if (wantSeat && now - at < SPOT_WAIT_MS){ waitSeat.push(id); continue; }
-      ready.push(g);
-    }
-    SPOT_Q = waitLong.concat(waitSeat);
-    /* 有能演的就演；扫描到这一刻才收手 —— 结果回来、落点还没到时，
-       扫描继续扫，那几百毫秒里画面是在动的，读起来是「还在找」，
-       不是「卡住了」。 */
-    if (ready.length) settleScan();
-    var first = SPOT_FIRST && ready.length > 0;
-    for (var k = 0; k < ready.length; k++) playSpot(ready[k]);
-    if (first) SPOT_FIRST = false;
-    if (SPOT_Q.length){
-      if (waitLong.length){
-        /* 连格子都还没有（会话还没上盘）：照旧慢等，别把这段动画吞了 */
-        if (spotTries++ < 28) spotTimer = setTimeout(spotRun, 250);
-        else {
-          /* 等到头也没上盘：放掉按着的色，别让那一位永远停在候旨上 */
-          for (var q1 = 0; q1 < SPOT_Q.length; q1++){ try { releasePaint(SPOT_Q[q1], { quiet: true }); } catch (error) {} }
-          SPOT_Q = []; spotTries = 0; spotSeatTries = 0; settleScan();
-        }
-      } else if (spotSeatTries++ < 24){
-        /* 只等落脚点：查得勤一点，数据一到位就开演，不拖 */
-        spotTimer = setTimeout(spotRun, 60);
-      } else {
-        /* 等够了：剩下的按现状演完（席满上不去的，本来就该走短的那段） */
-        var rest = SPOT_Q;
-        SPOT_Q = [];
-        spotSeatTries = 0;
-        for (var m = 0; m < rest.length; m++){
-          var gm = spotGeomOf(rest[m]);
-          if (gm) playSpot(gm);
-          else { try { releasePaint(rest[m], { quiet: true }); } catch (error) {} }
-        }
-      }
-    } else {
-      spotTries = 0;
-      spotSeatTries = 0;
-      closeDispatchWindow();
-    }
-  }
-
-  /* 派发那头发回来的目标会话 id：哪条真派出去了就排哪条，可并存 */
-  /* 这一趟重画之前，盘上原本有哪几位。
-     备忘（memo）会被这一趟重拍，拍完人人都有，分不出谁是「刚冒出来的」，
-     所以在拍之前单独取一份 id 名单 —— 派发新建的那一条就靠它认出来。 */
-  function snapRenderIds(){
-    var out = {};
-    var root = diskEl;
-    if (!root){ try { root = shadow.querySelector('#disk'); } catch (error) { root = null; } }
-    if (!root) return out;
-    var cs = root.querySelectorAll('.g64[data-session]');
-    for (var i = 0; i < cs.length; i++){
-      var id = cs[i].getAttribute('data-session');
-      if (id) out[id] = 1;
-    }
-    return out;
-  }
-  /* ───────────── 按住颜色：演完才翻 ─────────────
-     结果一到就把它翻成运行蓝，后面的亮暗全建立在这一下突变上，看着一卡一卡；
-     所以先记住这一版盘上的「色与状」，派到的那几位按住不动，
-     等整段动画落定（releasePaint）才一起翻。 */
-  function memoPaintNow(){
-    /* 首绘那一次 diskEl 还没赋上（它是 build 末尾才拿到的），
-       所以这里不能只认 diskEl —— 否则第一次更新之前没有任何备忘可按住。 */
-    var root = diskEl;
-    if (!root){
-      try { root = shadow.querySelector('#disk'); } catch (error) { root = null; }
-    }
-    if (!root) return;
-    var cells = root.querySelectorAll('.g64[data-session]');
-    var seen = {};   /* 同一种状态色是一样的：每个状态只问一次 computed style */
-    for (var i = 0; i < cells.length; i++){
-      var el = cells[i], id = el.getAttribute('data-session');
-      if (!id) continue;
-      /* 正被按住的那几位，旧样以「派发前那一版」为准 ——
-         这一趟重拍不能用它现在的样子把旧样盖掉（那等于把自己按住的色当成原样）。 */
-      if (HOLD[id]) continue;
-      var st = 'void';
-      for (var k = 0; k < ST_TOKENS.length; k++){
-        if (el.classList.contains(ST_TOKENS[k])) { st = ST_TOKENS[k]; break; }
-      }
-      var col = '';
-      if (el.style && el.style.color) col = el.style.color;
-      else if (seen[st] !== undefined) col = seen[st];
-      else { try { col = getComputedStyle(el).color || ''; } catch (error) { col = ''; } seen[st] = col; }
-      /* 连整条 class 一起记下来，不只记状态词。
-         只记状态词的话，画回去要重新猜一遍（done→stale、unread→live…），
-         猜错就是那一下「先青后橙」—— 记原样最省事，也绝对不会错。 */
-      var rec = { st: st, color: col, cls: el.getAttribute('class') || '', guaCls: '', guaColor: '' };
-      var gua = guaOf(id);
-      if (gua){
-        rec.guaCls = gua.getAttribute('class') || '';
-        try { rec.guaColor = gua.style.color || getComputedStyle(gua).color || ''; } catch (error) { rec.guaColor = ''; }
-      }
-      PAINT_MEMO[id] = rec;
-    }
-  }
+  /* ───────────── 落定之前的那份「旧样」，现在全在数据里 ─────────────
+     ACTING 记着这一位派发前的状态与卦位，build 直接照那个画；
+     不再需要读 DOM、拍快照、事后再按回去。 */
   function swapSt(el, st){
     if (!el || !el.classList || !st) return;
     for (var i = 0; i < ST_TOKENS.length; i++) el.classList.remove(ST_TOKENS[i]);
@@ -5331,107 +4431,152 @@ var CX = 520, CY = 420;
     }
     return null;
   }
-  /* 派发结果回来才冒出来的那一格（新建的会话）：盘上本来没有它的「旧样」。
-     那就给它一个「还没跑起来」的样子 —— 候旨橙，别一跳出来就是蓝的。
-     这一段只是戏：真数据那边它已经在跑了，等光飞过去落定才翻。 */
-  function asWaitCls(el){
-    var cls = (el && el.getAttribute) ? (el.getAttribute('class') || '') : '';
-    var parts = cls.split(/\s+/), out = [];
-    for (var i = 0; i < parts.length; i++){
-      var p = parts[i];
-      if (!p) continue;
-      if (ST_TOKENS.indexOf(p) >= 0){ if (p === 'wait') out.push(p); continue; }
-      out.push(p);
-    }
-    if (out.indexOf('wait') < 0) out.push('wait');
-    return out.join(' ');
+  /* 一格的色：与 build 里那套一模一样（同一份数据、同一条规矩） */
+  function cellColorOf(rec){
+    if (!rec) return 'var(--g-empty)';
+    var st = (rec.s === 'done' && rec.unread) ? 'unread' : rec.s;
+    if (st === 'live')   return 'var(--live)';
+    if (st === 'wait')   return 'var(--waitc)';
+    if (st === 'unread') return 'var(--urpulse)';
+    return 'var(' + SX_VAR[SX_OF[rec.up]] + ')';
   }
-  function waitColorNow(){
-    var c = '';
-    try { c = String(getComputedStyle(wbEl).getPropertyValue('--waitc') || '').trim(); } catch (error) { c = ''; }
-    if (!c && diskEl){
-      try { var el = diskEl.querySelector('.g64.wait'); if (el) c = getComputedStyle(el).color || ''; } catch (error) { c = ''; }
-    }
-    return c;
+  function spokeClsOf(st){
+    return (st === 'void')   ? 'spoke'
+         : (st === 'idle')   ? 'spoke-idle'
+         : (st === 'wait')   ? 'spoke-wait'
+         : (st === 'unread') ? 'spoke-unread'
+         : (st === 'stale')  ? 'spoke-stale'
+         : (st === 'done')   ? 'spoke-done' : 'spoke-live';
   }
 
-  /* 把某一位按旧样画回来：重卦那一格、八卦那一位都算。
-     原样还原 class 与行内色 —— 不猜、不换算。 */
-  function paintHold(id){
-    var m = PAINT_MEMO[id];
-    var cell = cellOf(id);
-    if (cell){
-      if (m && m.cls){
-        cell.setAttribute('class', m.cls);
-        if (m.color) cell.style.color = m.color;
-      } else if (!m){
-        cell.setAttribute('class', asWaitCls(cell));
-        var wc = waitColorNow();
-        if (wc) cell.style.color = wc;
-      } else {
-        swapSt(cell, m.st);
-      }
-    }
-    var gua = guaOf(id);
-    if (gua){
-      if (m && m.guaCls){
-        gua.setAttribute('class', m.guaCls);
-        if (m.guaColor) gua.style.color = m.guaColor;
-      } else {
-        /* 记的时候还没有这一卦：那是这一轮刚上的席。先藏着 ——
-           等光飞过去落定（不再按了）才露出来，中途不闪那一下蓝。 */
-        try { gua.classList.add('is-hidden'); } catch (error) {}
-      }
-    }
-  }
-  function paintHolds(){
-    for (var id in HOLD){ if (HOLD[id]) { try { paintHold(id); } catch (error) {} } }
-  }
-  /* 落定：翻运行色。重建一次最稳（席位、辐条、四方文案一起对齐），
-     重建之后重卦那一格与八卦那一位是同一帧换的色 —— 天然同步，不会有先后。
-     这也是整场唯一的一次变色。 */
-  /* 重画一次（击穿 LAST_HTML 缓存），并把 SMIL 的钟按回原位 ——
-     重画会把钟拉回 0 号位，静物模式（探针/演示台）不该因为翻个色就自己转起来。 */
-  function repaintNow(){
-    var paused = false;
-    try { paused = diskEl && diskEl.animationsPaused ? diskEl.animationsPaused() : false; } catch (error) {}
-    LAST_HTML = null;
-    try { build(); } catch (error) {}
-    try { if (paused && diskEl && diskEl.pauseAnimations) diskEl.pauseAnimations(); } catch (error) {}
-  }
-
-  function releasePaint(id, opts2){
+  /* ───────────── 落定：就地翻色 ─────────────
+     从「还没到」翻成「已到」。只动它自己牵着的四处：
+     重卦那一格、八卦那一位、那根辐条、四方计数。
+     整盘重建会把每个元素都换掉（动画、SMIL 的钟全跟着归零），代价远大于收益。
+     八卦位的爻是那一卦本身就长这样，换人不换爻 —— 只改 class 与 data-ids。 */
+  function settleTo(id){
     if (!id) return;
-    var was = HOLD[id];
-    HOLD[id] = 0;
-    if (!was) return;
-    var quiet = Boolean(opts2 && opts2.quiet);   /* 本来就在席上的：格子没离开过，别再淡入一次 */
-    repaintNow();
-    var cell = cellOf(id), gua = guaOf(id);
-    if (!quiet && cell && cell.animate){
-      var op = 1;
-      try { op = parseFloat(getComputedStyle(cell).opacity); if (!isFinite(op)) op = 1; } catch (error) { op = 1; }
-      try { cell.animate([{ opacity: 0 }, { opacity: op }], { duration: 420, easing: 'ease-out' }); } catch (error) {}
+    id = String(id);
+    if (!diskEl) return;
+    delete ACTING[id];
+    var s = sessNow(id);
+    var st = s ? ((s.s === 'done' && s.unread) ? 'unread' : s.s) : 'void';
+
+    /* ① 重卦那一格 */
+    var cell = cellOf(id);
+    if (cell && s){
+      swapSt(cell, st);
+      try { cell.style.color = cellColorOf(s); } catch (error) {}
+      try { cell.classList.add('seat'); } catch (error) {}
     }
-    /* 卦位只把「藏起来」这件事收掉，不再加 is-spot ——
-       那道 is-spot 是 brightness(1.6)，蓝上再加一道亮会翻成青，
-       看着就是「先青一下再回蓝」。翻色本身就是那一下确认，够了。 */
-    if (gua){
-      try { gua.classList.remove('is-hidden'); } catch (error) {}
+
+    /* ② 八卦那一位：换人、换色、换辐条 */
+    var seat = (s && s.seat) ? String(s.seat) : '';
+    if (seat){
+      var gua = null;
+      try { gua = diskEl.querySelector('.gua[data-trigram="' + seat + '"]'); } catch (error) { gua = null; }
+      if (gua){
+        var seatSt = 'void', idList = [];
+        for (var i = 0; i < DATA.sessions.length; i++){
+          var y = DATA.sessions[i];
+          if (!y || String(y.seat || '') !== seat) continue;
+          idList.push(String(y.id));
+          var ys = (y.s === 'done' && y.unread) ? 'unread' : y.s;
+          seatSt = (ys === 'done') ? 'stale' : ys;
+        }
+        swapSt(gua, seatSt);
+        gua.setAttribute('data-ids', idList.join(','));
+        if (idList.length) gua.removeAttribute('data-empty');
+        else gua.setAttribute('data-empty', '1');
+        try { gua.classList.remove('is-hidden'); } catch (error) {}
+        var spoke = null;
+        try { spoke = diskEl.querySelector('[data-spoke="' + seat + '"]'); } catch (error) { spoke = null; }
+        if (spoke){ try { spoke.setAttribute('class', spokeClsOf(seatSt)); } catch (error) {} }
+        SEAT_LAST[seat] = id;
+      }
     }
-    /* 按着的都放完了：这一轮派发到此为止。窗口不关的话，往后任何一个
-       新冒出来的在跑会话都会被当成「刚派的」先画成候旨，等一次落定才翻蓝。 */
-    closeDispatchWindow();
+
+    /* ③ 四方计数：重数一遍，只改那几个字 */
+    try {
+      var CNT = { live: 0, wait: 0, idle: 0, done: 0, unread: 0 };
+      for (var c2 = 0; c2 < DATA.sessions.length; c2++){
+        var z = DATA.sessions[c2];
+        if (!z) continue;
+        if (z.s === 'done' && z.unread) CNT.unread++;
+        else if (CNT[z.s] != null) CNT[z.s]++;
+      }
+      var lbv = { live: CNT.live, wait: CNT.wait + CNT.unread, idle: CNT.idle };
+      for (var lk in lbv){
+        var txt = diskEl.querySelector('.ws-m[data-lb="' + lk + '"]');
+        if (txt) txt.textContent = String(lbv[lk]);
+      }
+    } catch (error) {}
+
+    /* 这一位落了地，盘可以接着转；全飞完了，这一轮也就过去了 */
+    FLYING = Math.max(0, FLYING - 1);
+    if (!FLYING){
+      /* 演出期间来的数据没画（那会儿一画就是孤儿节点）：作废这一版的指纹，
+         下一次推送必定重画，别让「内容一样」把它挡在门外。 */
+      if (FLY_DIRTY){ FLY_DIRTY = false; LAST_UPDATE_SIG = ''; }
+      try { pickHoldRing(0); } catch (error) {}
+      try { closeDispatchWindow(); } catch (error) {}
+    }
   }
-  /* 这一轮派发什么时候算过去：手上没有按着的、没有还在等落点的、也没有
-     数据直接起手、还演到一半的「在位」。 */
+
+  /* 赴位的起点与落点。
+     起点是它此刻在重卦区的那一格；落点按 seat 找，不看 data-ids ——
+     这时候那位子上写的还是旧主，或者还是空的。 */
+  function flyGeomOf(id){
+    if (!diskEl) return null;
+    id = String(id);
+    var cell = cellOf(id);
+    if (!cell) return null;
+    var s = sessNow(id);
+    var seat = (s && s.seat) ? String(s.seat) : '';
+    var gua = null;
+    if (seat){ try { gua = diskEl.querySelector('.gua[data-trigram="' + seat + '"]'); } catch (error) { gua = null; } }
+    var out = { id: id, cell: cell, gua: gua, cx: NaN, cy: NaN, gx: NaN, gy: NaN, color: '' };
+    var sc = spotXY(cell.querySelector('.seat-hit') || cell);
+    if (sc){ out.cx = sc.x; out.cy = sc.y; }
+    if (gua){ var sg = spotXY(gua.querySelector('.gua-hit') || gua); if (sg){ out.gx = sg.x; out.gy = sg.y; } }
+    try { out.color = getComputedStyle(cell).color || ''; } catch (error) { out.color = ''; }
+    if (!out.color) out.color = '#6E97F0';
+    return out;
+  }
+
+  /* 数据已经到了、落点也已经定了：直接起手，不等派发结果 */
+  function flyTo(ids){
+    if (!diskEl || !ids || !ids.length) return;
+    var any = false;
+    for (var i = 0; i < ids.length; i++){
+      var id = String(ids[i]);
+      if (SPOT_SEEN[id]){ try { settleTo(id); } catch (error) {} continue; }
+      var g = flyGeomOf(id);
+      if (!g || !g.gua || !isFinite(g.gx) || !isFinite(g.gy)){
+        /* 没有落点（八位满了挤不上）：不演，直接落定 */
+        try { settleTo(id); } catch (error) {}
+        continue;
+      }
+      SPOT_SEEN[id] = 1;
+      FLYING += 1;
+      any = true;
+      playSpot(g);
+    }
+    if (any){ try { settleScan(); } catch (error) {} }
+    else { try { closeDispatchWindow(); } catch (error) {} }
+  }
+
+  /* 这一轮派发什么时候算过去：手上没有还在飞的、没有还在等落点的，
+     也没有数据直接起手、还演到一半的「在位」。 */
   function closeDispatchWindow(){
     if (!DISPATCH_WINDOW) return;
-    for (var k in HOLD){ if (HOLD[k]) return; }
+    for (var k in ACTING){ return; }
     if (SPOT_Q.length) return;
+    if (FLYING > 0) return;
     for (var wk in WAKING_IDS){ if (WAKING_IDS[wk]) return; }
     DISPATCH_WINDOW = 0;
   }
+
 
   /* ───────────── 聚光 + 流光：合成一条时间轴 ─────────────
      这两路本来就要连着演，拆成两段的话接缝处数值对不上，收回那一下就顿。
@@ -5440,7 +4585,7 @@ var CX = 520, CY = 420;
        ② 停一拍
        ③ 反过来：重卦暗下去、别处亮回来、波纹顺着同一条线收成一点
        ④ 那一点发射出去，光走到八卦位炸开
-       ⑤ 全部落定才翻运行色（releasePaint）
+       ⑤ 全部落定才翻运行色（settleTo：就地改，不重画）
      「波纹扩一次就收回来再用」是这段的关键：不是另起一圈，是同一根线折返。 */
   /* 演出期间把重卦盘按住。波纹的圆心是起手那一刻量的一次坐标，之后不再跟；
      盘一转，那一格就走了，波纹却留在原地 —— 慢转（一圈六百二十秒）差几像素
@@ -5456,8 +4601,9 @@ var CX = 520, CY = 420;
     var g = c.g, px = c.px, py = c.py, gx = g.gx, gy = g.gy;
     var dx = gx - px, dy = gy - py;
     var cellEl = c.cellEl;
-    /* 收成的那一点：发射时由它自己散掉 */
+    /* 收成的那一点（照 HTML 那一版：它一直留到整段结束，随 group 一起收） */
     var core = null;
+    /* 演出期间按住重卦盘：波纹圆心是起手那一刻量的，盘一转就对不上了 */
     pickHoldRing(1);
 
     var A = 620;          /* ① 亮起到顶 */
@@ -5521,16 +4667,12 @@ var CX = 520, CY = 420;
     var wave = spotCircle(px, py, 11, soft, 3, 0);
     group.appendChild(wave);
     spotRunAnim(wave, [
-      { r: '11px', strokeWidth: '3px',    opacity: 0,   offset: 0,    easing: 'linear' },
-      { r: '30px', strokeWidth: '1.9px',  opacity: .62, offset: .05,  easing: 'linear' },
-      { r: '35px', strokeWidth: '1.15px', opacity: .5,  offset: .11,  easing: 'linear' },
-      { r: '58px', strokeWidth: '0.55px', opacity: .42, offset: .83,  easing: 'linear' },
-      /* 收：这一路必须「看得见」。以前是边缩边把透明度降到 0，线又只有半像素，
-         读起来就是「啪」地没了。收的时候不淡、还要略略回粗 ——
-         像一圈水被吸回中心；落到 2px 时还亮着，紧接着那点光接上去。 */
-      { r: '34px', strokeWidth: '0.75px', opacity: .5,  offset: .92,  easing: 'linear' },
-      { r: '9px',  strokeWidth: '1.1px',  opacity: .58, offset: .975, easing: 'linear' },
-      { r: '2px',  strokeWidth: '1.3px',  opacity: .62, offset: 1 },
+      { r: '11px', strokeWidth: '3px',    opacity: 0,   offset: 0,   easing: 'linear' },
+      { r: '30px', strokeWidth: '1.9px',  opacity: .62, offset: .05, easing: 'linear' },
+      { r: '35px', strokeWidth: '1.15px', opacity: .5,  offset: .11, easing: 'linear' },
+      { r: '58px', strokeWidth: '0.55px', opacity: .4,  offset: .87, easing: 'linear' },
+      { r: '2px',  strokeWidth: '0.3px',  opacity: 0,   offset: .97, easing: 'linear' },
+      { r: '2px',  strokeWidth: '0.3px',  opacity: 0,   offset: 1 },
     ], { duration: T, fill: 'forwards' });
 
     /* 回声：比主波再细一档、暗一档、也短一截，晚 150ms 起。
@@ -5538,13 +4680,12 @@ var CX = 520, CY = 420;
     var wave2 = spotCircle(px, py, 8, soft, 1.8, 0);
     group.appendChild(wave2);
     spotRunAnim(wave2, [
-      { r: '8px',  strokeWidth: '1.8px',  opacity: 0,   offset: 0,    easing: 'linear' },
-      { r: '20px', strokeWidth: '1.05px', opacity: .24, offset: .05,  easing: 'linear' },
-      { r: '24px', strokeWidth: '0.65px', opacity: .18, offset: .11,  easing: 'linear' },
-      { r: '42px', strokeWidth: '0.3px',  opacity: .09, offset: .83,  easing: 'linear' },
-      /* 回声跟着一起收，但先一步淡尽：两圈同时落到一点会像靶心 */
-      { r: '18px', strokeWidth: '0.45px', opacity: .12, offset: .93,  easing: 'linear' },
-      { r: '4px',  strokeWidth: '0.5px',  opacity: 0,   offset: 1 },
+      { r: '8px',  strokeWidth: '1.8px',  opacity: 0,   offset: 0,   easing: 'linear' },
+      { r: '20px', strokeWidth: '1.05px', opacity: .24, offset: .05, easing: 'linear' },
+      { r: '24px', strokeWidth: '0.65px', opacity: .18, offset: .11, easing: 'linear' },
+      { r: '42px', strokeWidth: '0.3px',  opacity: .09, offset: .87, easing: 'linear' },
+      { r: '2px',  strokeWidth: '0.25px', opacity: 0,   offset: .97, easing: 'linear' },
+      { r: '2px',  strokeWidth: '0.25px', opacity: 0,   offset: 1 },
     ], { duration: T, delay: 150, fill: 'forwards' });
 
     /* 芯：起手那一下中心是亮的，像按下去的一点水花，很快就散 ——
@@ -5565,29 +4706,16 @@ var CX = 520, CY = 420;
       core = spotCircle(px, py, 0, color, 0, 0);
       core.setAttribute('fill', color);
       group.appendChild(core);
-      /* 正好在波纹收拢的那一拍成形（T-200 起、200 毫秒收完）：
-         圈落到中心的同时，那一点亮起来 —— 接着才是发射。 */
       spotRunAnim(core, [
         { r: '0px',   opacity: 0 },
-        { r: '3.2px', opacity: .9, offset: .45 },
+        { r: '3.4px', opacity: 1, offset: .45 },
         { r: '2.6px', opacity: 1 },
-      ], { duration: 200, easing: 'cubic-bezier(.2,.7,.3,1)', fill: 'forwards' });
+      ], { duration: 220, easing: 'cubic-bezier(.2,.7,.3,1)', fill: 'forwards' });
     }, T - 200);
 
     /* ④ 发射 */
     setTimeout(function(){
       if (token !== SPOT_TOKEN || !spotEl) return;
-
-      /* 那一点是出发点，不是留下来的东西：光一走，它就散。
-         以前这里不管它，它一直亮到整段结束才随 group 一起删 ——
-         结果重卦区已经翻蓝了，原点还赖在那儿，看着像「迟疑一下」。 */
-      if (core){
-        spotRunAnim(core, [
-          { r: '2.6px', opacity: 1 },
-          { r: '4.6px', opacity: .85, offset: .3 },
-          { r: '1.2px', opacity: 0 },
-        ], { duration: 170, easing: 'cubic-bezier(.35,.6,.4,1)', fill: 'forwards' });
-      }
 
       var beam = document.createElementNS(NSVG, 'line');
       beam.setAttribute('x1', f(px)); beam.setAttribute('y1', f(py));
@@ -5652,18 +4780,14 @@ var CX = 520, CY = 420;
           if (token !== SPOT_TOKEN || !spotEl) return;
           /* 复制的那份淡掉，同时翻色 —— 旧色与运行蓝交叠着换，不跳 */
           spotRunAnim(bars, [{ opacity: 1 }, { opacity: 0 }], { duration: 240, easing: 'linear', fill: 'forwards' });
-          releasePaint(g.id);
-          /* 落定翻色，盘可以接着转了 */
-          pickHoldRing(0);
-          /* 兜底：万一这一条没按色（外部直接调 api.spot、或 build 被推迟），
-             releasePaint 会提前返回，那么这里得自己把两样东西收拾干净 ——
-             卦位还挂着 is-hidden、格子还压着一条 fill:forwards 的 0 透明动画。
-             少这一手，那个卦位就再也不出现了。 */
-          try { if (c.guaEl) c.guaEl.classList.remove('is-hidden'); } catch (error) {}
+          /* 这一格刚才被压到 0：先撤掉那条动画，再让它从 0 淡回本色。
+             撤掉之后它自己就回到 CSS 的颜色/透明度，不用重画整张盘。 */
           try { if (cellAnim) cellAnim.cancel(); } catch (error) {}
-          /* 「提前翻色」到这儿撤：数据此刻已经是 live，撤掉之后画出来还是蓝的；
-             不撤的话，这条以后结束（done）还会一直显示成在跑。 */
-          if (g && g.id != null) LIVE_EARLY[String(g.id)] = 0;
+          var opEnd = 1;
+          try { if (cellEl){ opEnd = parseFloat(getComputedStyle(cellEl).opacity); if (!isFinite(opEnd)) opEnd = 1; } } catch (error) { opEnd = 1; }
+          try { if (cellEl && cellEl.animate) cellEl.animate([{ opacity: 0 }, { opacity: opEnd }], { duration: 420, easing: 'ease-out' }); } catch (error) {}
+          /* 落定：就地翻色（重卦格、八卦位、辐条、计数），盘可以接着转了 */
+          try { settleTo(g.id); } catch (error) {}
           setTimeout(function(){
             if (token !== SPOT_TOKEN || !spotEl) return;
             try { group.remove(); } catch (error) {}
@@ -5761,13 +4885,10 @@ var CX = 520, CY = 420;
     ], { duration: 300, fill: 'forwards' });
 
     setTimeout(function(){
-      /* 「提前翻色」到这儿就撤：数据此刻一般已经是 live 了，
-         就算还没到，盘面也已经画成蓝的（这一支收手不重画）。
-         不撤的话，这条以后结束（done）还会一直显示成在跑。 */
+      /* 这一位演完了：不用翻色（数据里它本来就是运行蓝，盘上画的也是蓝），
+         只把这段临时层收干净、把窗口的账结掉。 */
       var gid = (c.g && c.g.id != null) ? String(c.g.id) : '';
-      if (gid) LIVE_EARLY[gid] = 0;
       if (token !== SPOT_TOKEN || !spotEl) return;
-      releasePaint(gid, { quiet: true });
       try { if (c.guaEl) c.guaEl.classList.remove('is-hidden'); } catch (error) {}
       setTimeout(function(){
         if (token !== SPOT_TOKEN || !spotEl) return;
@@ -5779,55 +4900,23 @@ var CX = 520, CY = 420;
     }, T2);
   }
 
-  /* hold: true —— 这几位先按旧色画，落定才翻运行色（见 releasePaint） */
-  /* 派发完成：把派到的这几条交给「找到了」那一串。
-     「在位」不在这儿演 —— 它等数据说「开始跑了」再演（见 wakeSeated）：
-     那一段只是叠一层光，不翻色也不重画，所以没道理等这趟点名。
-     「赴位」仍旧按旧色按住，等光飞过去落定才翻。 */
+  /* ───────────── 派发结果回来 ─────────────
+     动画已经由数据起手了（update → flyTo / wakeSeated），这里不再点名演谁。
+     只做两件收尾的事：
+       ① 扫描归这一轮管（数据要是没动，也别让它一直扫下去）；
+       ② 给窗口一个上限 —— 结果点到的那几位要是压根没演（没上盘、或状态没跃迁），
+          这一轮不能永远悬着，否则往后新冒出来的会话都会被当成「刚派的」。 */
   api.spot = function(ids, opts2){
     if (opts.settingsMode || !diskEl) return;
-    var list = (typeof ids === 'string') ? [ids] : (Array.isArray(ids) ? ids : []);
-    var hold = (opts2 && typeof opts2.hold === 'boolean') ? opts2.hold : true;
-    var added = 0, pendingWake = 0, pendingLand = 0;
-    for (var i = 0; i < list.length; i++){
-      var id = (list[i] == null) ? '' : String(list[i]);
-      if (id === '' || SPOT_SEEN[id]) continue;
-      /* 「在位」：交给数据驱动。这一轮的数据一到，它从「不在跑」变「在跑」，
-         那时候格子才是运行蓝，演出来取色才对。结果先到就等一等，别抢跑。
-         也先不记 SPOT_SEEN —— 记了 wakeSeated 就跳过它了。 */
-      if (SEATED_BEFORE[id] === 1){ pendingWake++; continue; }
-      /* 「赴位」的动画（聚光+流光、五种传送、按旧样等落点）整套先卸了：
-         TELEPORT_ANIM = 0 时，这儿只记一笔，什么都不演 —— 格子照数据画，
-         数据说它在跑，它就是运行蓝，不经过「按住 → 飞过去 → 落定」这一路。
-         以后要接回来，把 TELEPORT_ANIM 改成 1 即可（下面的分支都还在）。 */
-      if (!TELEPORT_ANIM){
-        SPOT_SEEN[id] = 1;
-        pendingLand++;
-        continue;
+    SPOT_OWNS_SCAN = true;
+    setTimeout(function(){
+      var stillActing = false;
+      for (var k in ACTING){ stillActing = true; break; }
+      if (!stillActing && !FLYING){
+        try { closeDispatchWindow(); } catch (error) {}
+        try { settleScan(); } catch (error) {}
       }
-      SPOT_SEEN[id] = 1;
-      /* 「赴位」：不翻色。它这会儿还在重卦区，先把旧样按住 —— 重卦那一格、
-         还有刚到席上冒出来的那一卦，都按旧样画；等光飞过去落定了才翻。
-         整场只有那一次变色。 */
-      if (hold){
-        HOLD[id] = 1;
-        try { paintHold(id); } catch (error) {}
-      }
-      if (!SPOT_AT[id]) SPOT_AT[id] = Date.now();
-      SPOT_Q.push(id);
-      added++;
-    }
-    /* 扫描从这一刻起归「找到」收：等真要开演了才收（见 settleScan）。
-       全是「在位」也算 —— 它们稍后由 wakeSeated 起手，那一下才收。 */
-    if (added || pendingWake || pendingLand) SPOT_OWNS_SCAN = true;
-    if (!added){
-      /* 只有等数据的那几位：给个上限。数据要是一直不变（会话没真的跑起来），
-         扫描不能就这么一直转下去。真演过了的话，settleScan 早已收手，这一下是空操作。 */
-      if (pendingWake || pendingLand) setTimeout(function(){ try { settleScan(); } catch (error) {} }, 3000);
-      return;
-    }
-    /* 别等那一拍：扫描一收就起手，两段才接得上 */
-    if (!spotTimer) spotTimer = setTimeout(spotRun, 16);
+    }, 3200);
   };
 
   /* 派不成：太极外圈红闪几下 */
