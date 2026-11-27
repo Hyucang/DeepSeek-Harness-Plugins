@@ -18,11 +18,36 @@ try {
 }
 
 import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 
 import { resolveAttachments, tokenForSession } from './attachments.js'
 
 export const name = 'workbench-dispatch-tools'
 export const inject = ['tools']
+
+/**
+ * 已经被删掉的会话。
+ *
+ * 侧边栏那个删除（工作区增强）删会话时**故意不把它从工作区的 sessionIds 里摘掉** ——
+ * 摘了之后万一隐藏状态失效，那条会话会以「未分组」的样子重新冒出来（以前踩过的坑）。
+ * 它只往 global.archivedSessionIds 里记一笔。所以工作区名单里会留着已经不在的名字。
+ *
+ * 台账要是不认这份名单，就会把活人死人一起摆给模型看：模型看见一条「标题和这次一模一样」
+ * 的会话，以为已经有了，派过去 —— 投递失败，于是既不派给谁，也不新建。
+ */
+function archivedIds() {
+  const file = process.env.DSH_HOME
+    ? join(process.env.DSH_HOME, 'storages', 'workspace.json')
+    : join(homedir(), '.dsh', 'storages', 'workspace.json')
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8'))
+    const list = parsed && parsed.global && parsed.global.archivedSessionIds
+    return new Set(Array.isArray(list) ? list.map(String) : [])
+  } catch {
+    return new Set()
+  }
+}
 
 /** 相对时间：把 epoch 毫秒显示成「3小时前」这种。 */
 function relativeTime(ms) {
@@ -138,7 +163,9 @@ export function apply(ctx, config) {
    * @returns {Promise<Array<{ workspace: string, workspacePath: string, sessionId: string, title: string, updatedAt: number, running: boolean, blank: boolean, live: boolean }>>}
    */
   const ledgerCache = new Map()
-  const LEDGER_TTL = 10000
+  /* 2.5 秒：只为了同一轮里并行几次工具调用不重复 list + 读标题。
+     再长就容易读到「刚删掉、其实已经不在了」的那些。 */
+  const LEDGER_TTL = 2500
 
   async function readLedger(options = {}) {
     // 同一批并行派发共用一份台账，10 秒内不重复 list + 读标题。
@@ -246,8 +273,11 @@ export function apply(ctx, config) {
     }
 
     const rows = []
+    const archived = archivedIds()
     for (const workspace of workspaces) {
       for (const sessionId of workspace.sessionIds || []) {
+        /* 已经删掉的：名单里还挂着名字，但它已经不在了，不能摆给模型看 */
+        if (archived.has(String(sessionId))) continue
         const summary = summaries.get(sessionId)
         if (summary !== undefined) {
           // 子会话（subagent 派生）由父会话带着走，不进台账。

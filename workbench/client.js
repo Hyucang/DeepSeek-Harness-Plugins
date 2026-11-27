@@ -451,7 +451,7 @@ window.__ModuleLoader__.load({
 
     const DISK_URL = '/workbench/disk.js';
     /** 盘脚本的版本号：每次改盘都改这里，浏览器就不会拿旧缓存。 */
-    const DISK_REV = '2026-11-26a10';
+    const DISK_REV = '2026-11-27a1';
     let diskApiPromise = null;
 
     /** Load the plain browser script once; it registers `window.DshDisk`. */
@@ -1602,11 +1602,18 @@ window.__ModuleLoader__.load({
         const handle = diskHandle.current;
         if (!handle) return;
         /* 找到了：先让那几条各自演（与扫描收手同时，衔接得上）。
-           hold —— 派到的那几位先按旧色画，整段动画落定才翻运行蓝。
-           结果一到就翻色的话，后面「亮起 / 压暗 / 收回」全建立在这一下突变上，看着一卡一卡。 */
-        if (ok && Array.isArray(targets) && targets.length && typeof handle.spot === 'function') handle.spot(targets, { hold: true });
-        if (typeof handle.scanStop === 'function') handle.scanStop();
-        if (typeof handle.workStop === 'function') handle.workStop();
+           hold —— 「赴位」那几位先按旧样画，整段落定才翻运行蓝；
+           「在位」的那几位则立刻翻（它本来就在席上，没什么「还没到」）。 */
+        const canSpot = typeof handle.spot === 'function';
+        const hasTargets = ok && Array.isArray(targets) && targets.length > 0;
+        if (hasTargets && canSpot) handle.spot(targets, { hold: true });
+        /* 有目标的时候，扫描和太极都不在这儿收：交给盘去收 ——
+           等落点有着落、真要开演了才收。结果回来到开演之间那几百毫秒，
+           扫描继续扫，看着像「还在找」，比干等着强。 */
+        if (!hasTargets || !canSpot) {
+          if (typeof handle.scanStop === 'function') handle.scanStop();
+          if (typeof handle.workStop === 'function') handle.workStop();
+        }
         /* 派不成：太极外圈红闪几下，别让人以为它还在转 */
         if (!ok && typeof handle.failFlash === 'function') handle.failFlash(2400);
       }, []);
