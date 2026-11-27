@@ -4608,10 +4608,9 @@ var CX = 520, CY = 420;
 
     var A = 620;          /* ① 亮起到顶 */
     var B = 120;          /* ② 停一拍：只留一口，长了就读成「卡住」 */
-    var C = 1020;         /* ③ 反向收束：这一段给足 —— 收得比原来长，回吸才看得见；
-                             漂移那一段按比例算下来只短了 7%，子弹时间还在 */
-    var T = A + B + C;    /* 1760：起手 → 收成一点 */
-    var FLY = 640;        /* ④ 光走一趟（匀速；比上一版的 760 快一档） */
+    var C = 900;          /* ③ 反向收束（比上一版的 1020 快一档） */
+    var T = A + B + C;    /* 1640：起手 → 收成一点 */
+    var FLY = 580;        /* ④ 光走一趟（匀速；比上一版的 640 快一档） */
     var LAND = 520;       /* ⑤ 落地撑开 */
     /* 光条是一枚占全程 BEAM_LEN 的楔子（头宽尾尖，像秒针）。
        尾点要落在光条**后端离场之后**：光条后端离开起点需要 BEAM_LEN × FLY，
@@ -4683,14 +4682,17 @@ var CX = 520, CY = 420;
       { r: '11px', strokeWidth: '3px',    opacity: 0,   offset: 0,    easing: 'linear' },
       { r: '30px', strokeWidth: '1.9px',  opacity: .62, offset: .05,  easing: 'linear' },
       { r: '35px', strokeWidth: '1.15px', opacity: .5,  offset: .11,  easing: 'linear' },
-      { r: '58px', strokeWidth: '0.55px', opacity: .42, offset: .74,  easing: 'linear' },
-      /* 收：这一段给足（400ms 上下），而且一路看得见 ——
-         收的时候不淡尽、还略略回粗，像一圈水被吸回中心；
-         到中心时仍亮着，紧接着那一点接手，才不会「环没了、点才冒出来」。 */
-      { r: '36px', strokeWidth: '0.7px',  opacity: .5,  offset: .86,  easing: 'linear' },
-      { r: '12px', strokeWidth: '1px',    opacity: .52, offset: .95,  easing: 'linear' },
-      { r: '3px',  strokeWidth: '1.3px',  opacity: .46, offset: .985, easing: 'linear' },
-      { r: '1.5px',strokeWidth: '1.3px',  opacity: 0,   offset: 1 },
+      { r: '58px', strokeWidth: '0.55px', opacity: .42, offset: .70,  easing: 'linear' },
+      /* 收：不是「漂着漂着突然被抽走」——从 22px/s 一下跳到 280px/s 那个折点是硬的。
+         所以把加速分几步走：.70 起步（~90px/s）→ 中段最急（~170px/s）→ 临到中心缓下来（~45px/s），
+         整条曲线没有一处速度突变，读起来才是「水被吸进去」而不是「环被收走」。
+         末帧也不再淡成 0：留一口微光在中心，由紧接着的那一点盖上去，中间不留断口。 */
+      { r: '52px', strokeWidth: '0.58px', opacity: .44, offset: .78,  easing: 'linear' },
+      { r: '40px', strokeWidth: '0.68px', opacity: .48, offset: .84,  easing: 'linear' },
+      { r: '24px', strokeWidth: '0.9px',  opacity: .5,  offset: .90,  easing: 'linear' },
+      { r: '10px', strokeWidth: '1.15px', opacity: .52, offset: .95,  easing: 'linear' },
+      { r: '3px',  strokeWidth: '1.3px',  opacity: .48, offset: .98,  easing: 'linear' },
+      { r: '1.5px',strokeWidth: '1.3px',  opacity: .3,  offset: 1 },
     ], { duration: T, fill: 'forwards' });
 
     /* 回声：比主波再细一档、暗一档、也短一截，晚 150ms 起。
@@ -4705,10 +4707,11 @@ var CX = 520, CY = 420;
       { r: '8px',  strokeWidth: '1.8px',  opacity: 0,   offset: 0,   easing: 'linear' },
       { r: '20px', strokeWidth: '1.05px', opacity: .24, offset: .05, easing: 'linear' },
       { r: '24px', strokeWidth: '0.65px', opacity: .18, offset: .11, easing: 'linear' },
-      { r: '42px', strokeWidth: '0.3px',  opacity: .1,  offset: .74, easing: 'linear' },
-      { r: '24px', strokeWidth: '0.42px', opacity: .13, offset: .88, easing: 'linear' },
-      { r: '7px',  strokeWidth: '0.55px', opacity: .14, offset: .97, easing: 'linear' },
-      { r: '1.5px',strokeWidth: '0.6px',  opacity: 0,   offset: 1 },
+      { r: '42px', strokeWidth: '0.3px',  opacity: .1,  offset: .70, easing: 'linear' },
+      { r: '34px', strokeWidth: '0.34px', opacity: .12, offset: .82, easing: 'linear' },
+      { r: '18px', strokeWidth: '0.5px',  opacity: .14, offset: .92, easing: 'linear' },
+      { r: '6px',  strokeWidth: '0.6px',  opacity: .13, offset: .97, easing: 'linear' },
+      { r: '1.5px',strokeWidth: '0.65px', opacity: .08, offset: 1 },
     ], { duration: T - 150, delay: 150, fill: 'forwards' });
 
     /* 芯：起手那一下中心是亮的，像按下去的一点水花，很快就散 ——
@@ -4724,8 +4727,9 @@ var CX = 520, CY = 420;
     ], { duration: 320, fill: 'forwards' });
 
     /* ③ 收成一点：这一点就是④的出发点。
-       起手放在环快落到中心的时候（不是更早）—— 让「环被吸进去」和「中心亮起来」
-       是同一拍，环收拢的那一瞬那一点已经成形，接着才是发射。 */
+       起手放在环开始明显加速往里收的时候 —— 让「环被吸进去」和「中心亮起来」
+       是同一段动作：环到中心那一刻，这一点已经成形，紧跟着就被拉出去。
+       以前它只提前 90ms 冒出来，中间还要再停 120ms 才发射，那一段就是你说的「生硬」。 */
     setTimeout(function(){
       if (token !== SPOT_TOKEN || !spotEl) return;
       core = spotCircle(px, py, 0, color, 0, 0);
@@ -4733,28 +4737,50 @@ var CX = 520, CY = 420;
       group.appendChild(core);
       spotRunAnim(core, [
         { r: '0px',   opacity: 0 },
-        { r: '3.4px', opacity: 1, offset: .45 },
+        { r: '3.4px', opacity: 1, offset: .55 },
         { r: '2.6px', opacity: 1 },
-      ], { duration: 220, easing: 'cubic-bezier(.2,.7,.3,1)', fill: 'forwards' });
-    }, T - 90);
+      ], { duration: 200, easing: 'cubic-bezier(.2,.7,.3,1)', fill: 'forwards' });
+    }, T - 200);
 
-    /* ④ 发射：等环真的收到中心（T）才走，差这几十毫秒，读起来就是「还没收完就飞了」 */
+    /* ④ 发射：环收到中心后只留一口气（60ms）就走 ——
+       以前是 120ms，盘上什么都不动的那一小段，读起来就是「停了一下」。 */
     setTimeout(function(){
       if (token !== SPOT_TOKEN || !spotEl) return;
 
-      /* 光条：一枚「头宽尾尖」的楔子，像秒针 —— 不是等宽的线。
-         等宽的线拖在头点后面，读起来像一根棍；收成尖的才像被撕开的一道尾迹。
-         长度占全程 BEAM_LEN（与尾点那 12px 空档是同一套算法），
-         头端从起点走到终点，尾巴自然跟在后头。 */
+      /* 那一点是出发点，不是留下来的东西：光一走它就散。
+         以前这里不管它，中心那颗小点会一直亮到整段结束 ——
+         光都飞出去老远了，起点还杵着一个亮点。 */
+      if (core){
+        spotRunAnim(core, [
+          { r: '2.6px', opacity: 1 },
+          { r: '4.4px', opacity: .75, offset: .3 },
+          { r: '1.2px', opacity: 0 },
+        ], { duration: 180, easing: 'cubic-bezier(.35,.6,.4,1)', fill: 'forwards' });
+      }
+
+      /* 光条：一枚「前端浑圆、后端收尖」的水滴 —— 头不再是一颗单独的点。
+         以前是「一个圆点 + 一枚楔子」两样并排飞，圆点还得自己再淡出一次；
+         现在把圆头直接长在光条前端：前端半径 3（就是原来那颗亮点的大小），
+         两道三次贝塞尔拼出半个圆，往后笔直收到一个尖，像秒针的尾。
+         飞行时只有两样：这道光，和后面的尾点。 */
       var blen = TRIP * BEAM_LEN;
       var ux = dx / TRIP, uy = dy / TRIP;
       var nxp = -uy, nyp = ux;      /* 路径的法线 */
-      var hw = 1.3;                 /* 头端半宽：总宽 2.6，跟原先那条线一样粗 */
-      var beam = document.createElementNS(NSVG, 'polygon');
-      beam.setAttribute('points',
-        f(px + nxp * hw) + ',' + f(py + nyp * hw) + ' ' +
-        f(px - nxp * hw) + ',' + f(py - nyp * hw) + ' ' +
-        f(px - ux * blen) + ',' + f(py - uy * blen));
+      var hr = 3;                   /* 前端圆头半径 */
+      var kk = hr * 0.5523;         /* 四分之一圆的贝塞尔系数 */
+      var mx = px + ux * hr,  my = py + uy * hr;    /* 最前点 */
+      var ax2 = px + nxp * hr, ay2 = py + nyp * hr;
+      var bx2 = px - nxp * hr, by2 = py - nyp * hr;
+      var tx2 = px - ux * blen, ty2 = py - uy * blen;
+      var beam = document.createElementNS(NSVG, 'path');
+      beam.setAttribute('d',
+        'M' + f(tx2) + ',' + f(ty2) +
+        ' L' + f(ax2) + ',' + f(ay2) +
+        ' C' + f(ax2 + ux * kk) + ',' + f(ay2 + uy * kk) + ' ' +
+               f(mx + nxp * kk) + ',' + f(my + nyp * kk) + ' ' + f(mx) + ',' + f(my) +
+        ' C' + f(mx - nxp * kk) + ',' + f(my - nyp * kk) + ' ' +
+               f(bx2 + ux * kk) + ',' + f(by2 + uy * kk) + ' ' + f(bx2) + ',' + f(by2) +
+        ' Z');
       beam.setAttribute('fill', color);
       beam.setAttribute('opacity', '0');
       group.appendChild(beam);
@@ -4764,25 +4790,15 @@ var CX = 520, CY = 420;
          匀速之后，时差全程折算成同一段距离，一路都分得开。 */
       spotRunAnim(beam, [
         { transform: 'translate(0px,0px)', opacity: 0 },
-        { opacity: .95, offset: .1 },
+        { opacity: .95, offset: .12 },
         { transform: 'translate(' + f(dx) + 'px,' + f(dy) + 'px)', opacity: .95 },
       ], { duration: FLY, easing: 'linear', fill: 'both' });
 
-      var head = spotCircle(px, py, 3.0, color, 0, .95);
-      head.setAttribute('fill', color);
-      group.appendChild(head);
-      spotRunAnim(head, [
-        { transform: 'translate(0px,0px)', opacity: 0 },
-        { transform: 'translate(' + f(dx * .1) + 'px,' + f(dy * .1) + 'px)', opacity: 1, offset: .1 },
-        { transform: 'translate(' + f(dx) + 'px,' + f(dy) + 'px)', opacity: 1 },
-      ], { duration: FLY, easing: 'linear', fill: 'forwards' });
-
-      /* 尾点：与头差不多大、一样的实心，晚 TAIL_LAG 出发。
+      /* 尾点：比光条的圆头略大，晚 TAIL_LAG 出发。
          那个延迟不是随手给的：光条后端离开起点要 BEAM_LEN 那么多行程，
          再留 GAP_PX 的空档，才轮到尾点出发（见上面 TAIL_LAG 的算法）——
          所以尾点与光条尾端之间始终隔着那 12px，不会叠进光条里。
-         关键帧必须与头**逐帧一致**（连那个 10% 的中间点也要有），位移曲线才一模一样，
-         尾点到哪儿都恰好比头落后 TAIL_LAG 的行程。
+         关键帧与光条**逐帧一致**，位移曲线一模一样，尾点到哪儿都恰好落后 TAIL_LAG 的行程。
          fill 用 both：那一段等待里它得是「还没出现」，
          否则会先在重卦位亮一颗、等动画开始又灭掉重亮。 */
       var tail = spotCircle(px, py, 3.4, color, 0, 0);
@@ -4794,8 +4810,8 @@ var CX = 520, CY = 420;
         { transform: 'translate(' + f(dx) + 'px,' + f(dy) + 'px)', opacity: 1 },
       ], { duration: FLY, delay: TAIL_LAG, easing: 'linear', fill: 'both' });
 
-      /* ⑤-1 头到站：激起第一道波纹（小、快散）。
-         头点落到这一下就散 —— 融进波纹里，不在八卦位上亮着等尾点，
+      /* ⑤-1 光条（连着头）到站：激起第一道波纹（小、快散）。
+         它落到这一下就散 —— 融进波纹里，不在八卦位上亮着等尾点，
          后面那一发才有一块干净的地方「自己落下来」。 */
       setTimeout(function(){
         if (token !== SPOT_TOKEN || !spotEl) return;
@@ -4812,8 +4828,7 @@ var CX = 520, CY = 420;
         group.appendChild(b1);
         spotRunAnim(b1, [{ r: '2px', opacity: .32 }, { r: '11px', opacity: 0 }], { duration: 240, easing: 'ease-out' });
 
-        spotRunAnim(head, [{ opacity: 1 }, { opacity: 0 }], { duration: 170, easing: 'linear', fill: 'forwards' });
-        spotRunAnim(beam, [{ opacity: .95 }, { opacity: 0 }], { duration: 150, easing: 'linear', fill: 'forwards' });
+        spotRunAnim(beam, [{ opacity: .95 }, { opacity: 0 }], { duration: 170, easing: 'linear', fill: 'forwards' });
       }, FLY);
 
       /* ⑤-2 尾到站：激起第二道波纹（大），引爆 —— 爻接上去、就地翻色。
@@ -4859,7 +4874,7 @@ var CX = 520, CY = 420;
           }, 260);
         }, LAND);
       }, FLY + TAIL_LAG);
-    }, T + 120);
+    }, T + 60);
   }
 
   /* ───────────── 本来就在八卦位：只有「被选中」这一下 ─────────────
