@@ -119,6 +119,10 @@
     var ZHI_ORIGIN_DEF = '#7C5CD6';     /* 来处紫：刚从某块面板回来 */
     var ECHO_MIN = 1.1, ECHO_MAX = 2.6; /* 两处扩散幅度的上下限 */
     var GUA_PW_DEF = 1.58, SEAT_PW_DEF = 1.4;
+    /* 「赴位」动画的总开关。2026-11-27 要求先把这一整套卸掉 —— 只卸赴位，别的不动：
+       聚光+流光、五种传送、按旧样住、等落点、候旨替身与藏卦位，全挂在这一个开关下面。
+       改回 1 就整套回来（下面的分支一笔没删）。 */
+    var TELEPORT_ANIM = 0;
     /* 精炼那圈气的粗细：基圈 2.6、糊圈约 2.7 倍。色不给默认 —— 空着就取 --warn，
        跟着主题的琥珀走；人一旦选了色，才用他选的那个。 */
     var REFINE_W_DEF = 2.6, REFINE_W_MIN = 1, REFINE_W_MAX = 6, REFINE_W_STEP = 0.2;
@@ -438,11 +442,13 @@ var CX = 520, CY = 420;
      既然它本来就没有「旧样」可保持，那就从第一帧起就是候旨，
      等光落定（releasePaint）再一起翻蓝，中间只有一次变色。
      认「没有旧样」用 memo 有没有（派发前拍的那一份），认「刚冒出来」用 HAD_IDS
-     （画之前盘上有没有它）—— memo 这一趟才重拍，拍完人人都有，分不出新老。 */
+     （画之前盘上有没有它）—— memo 这一趟才重拍，拍完人人都有，分不出新老。
+     【赴位卸下时整段不生效】候旨替身与藏卦位都是为「光飞过去」服务的，
+     没有那一段，它就该照数据画：在跑就是运行蓝，卦位该在就在。 */
   try {
     HIDDEN_FRESH = {};
     var freshOn = false;
-    for (var fi = 0; fi < SESS.length; fi++){
+    for (var fi = 0; TELEPORT_ANIM && fi < SESS.length; fi++){
       var fx = SESS[fi];
       var fm = PAINT_MEMO[fx.id];
       /* ① 被按住、而盘上从来没有过它的旧样 —— 那是这次派发新建的那一条。
@@ -2206,6 +2212,10 @@ var CX = 520, CY = 420;
   var SCAN_CYCLE = SCAN_ECHO_AT + SCAN_ECHO_MS;
   var scanTimer = 0;
   var scanAnims = [];
+  /* 这一轮扫描的起手时刻：收手要按它算「现在演到第几段」（见 requestScanSettle） */
+  var SCAN_ROUND_AT = 0;
+  /* 已经在等收手了，别再排第二道 —— 数据一秒可能来好几次 */
+  var SCAN_SETTLING = 0;
   var SCAN_SCALE = 272 / 48;          /* 推满：外沿到盘缘 */
 
   function stopScanAnims(){
@@ -2233,6 +2243,7 @@ var CX = 520, CY = 420;
 
   function runScanCycle(){
     if (!scanEl) return;
+    SCAN_ROUND_AT = Date.now();
     var rim = scanEl.querySelector('.scan-rim');
     var glow = scanEl.querySelector('.scan-rim-glow');
     var push = scanEl.querySelector('.scan-push');
@@ -3723,7 +3734,7 @@ var CX = 520, CY = 420;
       /* 这一轮派发里，谁从「不在跑」变成了「在跑」—— 那多半就是刚被派到的老会话。
          它已经在八卦位上、本来就在跑，「在位」那一段只是叠一层光：不翻色、不挡数据，
          所以不必等派发结果点名，数据一到就演。上一版状态要在覆盖之前取。 */
-      var woke = null;
+      var woke = null, born = false;
       if (DISPATCH_WINDOW && payload.sessions){
         var prevSt = {};
         for (var pi = 0; pi < DATA.sessions.length; pi++){
@@ -3735,9 +3746,15 @@ var CX = 520, CY = 420;
           var wid = (w0.id == null) ? '' : String(w0.id);
           if (wid === '') continue;
           var wasSt = prevSt[wid];
-          /* 盘上原来没有它（新建，走赴位）、本来就跑着（状态没跃迁，不演）—— 都不算 */
-          if (!wasSt || wasSt === 'live') continue;
-          if (normSt(w0.status || w0.s) !== 'live') continue;
+          var nowSt = normSt(w0.status || w0.s);
+          /* 盘上原来没有它：这次新建的 —— 赴位不演了，但扫描该收 */
+          if (!wasSt){
+            if (nowSt === 'live' && !w0.unread) born = true;
+            continue;
+          }
+          /* 本来就跑着：状态没跃迁，不演 */
+          if (wasSt === 'live') continue;
+          if (nowSt !== 'live') continue;
           if (!woke) woke = [];
           woke.push(wid);
         }
@@ -3747,6 +3764,8 @@ var CX = 520, CY = 420;
       if (payload.labels)   DATA.labels = payload.labels;
       if (payload.workspaces) DATA.workspaces = payload.workspaces;
       build();
+      /* 有着落了：扫描不必再等派发结果，按它此刻演到第几段收（在闪就切、在推就等推完） */
+      if (woke || born) { try { requestScanSettle(); } catch (error) {} }
       /* 画完了再起手：这时候那一格已经是运行蓝，波纹取色才对 */
       if (woke) { try { wakeSeated(woke); } catch (error) {} }
       return DATA.sessions.slice();
@@ -3919,6 +3938,8 @@ var CX = 520, CY = 420;
     if (REFINE_LOCK) { try { api.refineStop(); } catch (error) {} }
     SCAN_LOCK = 1;
     SCAN_AT = Date.now();
+    SCAN_SETTLING = 0;
+    SCAN_ROUND_AT = 0;
     try { scanLayer(); } catch (error) { console.error('workbench: scan layer failed', error); }
     fitScanLayer();
     wbEl.classList.add('is-scan');
@@ -3931,6 +3952,8 @@ var CX = 520, CY = 420;
   };
   api.scanStop = function(){
     SCAN_LOCK = 0;
+    SCAN_SETTLING = 0;
+    SCAN_ROUND_AT = 0;
     /* 收手前再问一次：响应里的目标可能刚好落在两次轮询之间，
        不问就是「明明派成了，盘上没演」。 */
     try {
@@ -5135,16 +5158,46 @@ var CX = 520, CY = 420;
     return null;
   }
 
-  /* 扫描收手。派成的时候不再由调用方立刻收，而是等落点有着落、真要开演了
-     由 spotRun 来收（见 settleScan）；这样结果回来到开演之间那段，扫描还在转。 */
-  function settleScan(){
-    if (!SPOT_OWNS_SCAN) return;
+  /* 只收扫描，不碰太极。扫描的收尾现在由「数据到了」发起（见 requestScanSettle），
+     不再等开演；开演本来要等派发结果，那是另一条线，不该拖着扫描一起等。 */
+  function stopScanOnly(){
     SPOT_OWNS_SCAN = false;
     SCAN_LOCK = 0;
+    SCAN_SETTLING = 0;
+    SCAN_ROUND_AT = 0;
     try { wbEl.classList.remove('is-scan'); } catch (error) {}
     if (scanTimer){ clearInterval(scanTimer); scanTimer = 0; }
     try { stopScanAnims(); } catch (error) {}
+  }
+  /* 扫描收手（含放下单转的太极）。开演时仍然走这一条。 */
+  function settleScan(){
+    if (!SPOT_OWNS_SCAN && !SCAN_LOCK) return;
+    stopScanOnly();
     try { api.workStop(); } catch (error) {}
+  }
+
+  /* 数据到了：这一轮的目标已经有着落，扫描可以收 —— 但要看它此刻在第几段。
+     一轮扫描 5.37 秒：前 2.8 秒只是「闪」（外沿蓝光呼吸两下），
+     后半段才「推」（那道圈往外扫到盘缘），末了刻度盘呼应一下。
+       · 在闪 → 直接切，不违和；
+       · 在推 → 等这一圈推到盘缘，半路切掉会看见圈停在半路；
+       · 已经在呼应 → 等它散掉。
+     等的时候先把 interval 停掉，不再起新的一轮。 */
+  function requestScanSettle(){
+    if (!SCAN_LOCK || SCAN_SETTLING) return;
+    SCAN_SETTLING = 1;
+    if (scanTimer){ clearInterval(scanTimer); scanTimer = 0; }
+    var el = Date.now() - SCAN_ROUND_AT;
+    var pushEnd = SCAN_PUSH_AT + SCAN_PUSH_MS + 140;   /* 推到盘缘、稍留一点余量 */
+    var wait = 0;
+    if (el >= SCAN_PUSH_AT && el < pushEnd) wait = pushEnd - el;
+    else if (el >= pushEnd) wait = Math.max(0, SCAN_CYCLE - el);
+    /* 这一轮本来就没起来（SCAN_ROUND_AT 还是 0）：直接收 */
+    if (!SCAN_ROUND_AT) wait = 0;
+    setTimeout(function(){
+      try { stopScanOnly(); } catch (error) {}
+      try { api.workStop(); } catch (error) {}
+    }, Math.max(0, wait));
   }
 
   function spotRun(){
@@ -5735,7 +5788,7 @@ var CX = 520, CY = 420;
     if (opts.settingsMode || !diskEl) return;
     var list = (typeof ids === 'string') ? [ids] : (Array.isArray(ids) ? ids : []);
     var hold = (opts2 && typeof opts2.hold === 'boolean') ? opts2.hold : true;
-    var added = 0, pendingWake = 0;
+    var added = 0, pendingWake = 0, pendingLand = 0;
     for (var i = 0; i < list.length; i++){
       var id = (list[i] == null) ? '' : String(list[i]);
       if (id === '' || SPOT_SEEN[id]) continue;
@@ -5743,6 +5796,15 @@ var CX = 520, CY = 420;
          那时候格子才是运行蓝，演出来取色才对。结果先到就等一等，别抢跑。
          也先不记 SPOT_SEEN —— 记了 wakeSeated 就跳过它了。 */
       if (SEATED_BEFORE[id] === 1){ pendingWake++; continue; }
+      /* 「赴位」的动画（聚光+流光、五种传送、按旧样等落点）整套先卸了：
+         TELEPORT_ANIM = 0 时，这儿只记一笔，什么都不演 —— 格子照数据画，
+         数据说它在跑，它就是运行蓝，不经过「按住 → 飞过去 → 落定」这一路。
+         以后要接回来，把 TELEPORT_ANIM 改成 1 即可（下面的分支都还在）。 */
+      if (!TELEPORT_ANIM){
+        SPOT_SEEN[id] = 1;
+        pendingLand++;
+        continue;
+      }
       SPOT_SEEN[id] = 1;
       /* 「赴位」：不翻色。它这会儿还在重卦区，先把旧样按住 —— 重卦那一格、
          还有刚到席上冒出来的那一卦，都按旧样画；等光飞过去落定了才翻。
@@ -5757,11 +5819,11 @@ var CX = 520, CY = 420;
     }
     /* 扫描从这一刻起归「找到」收：等真要开演了才收（见 settleScan）。
        全是「在位」也算 —— 它们稍后由 wakeSeated 起手，那一下才收。 */
-    if (added || pendingWake) SPOT_OWNS_SCAN = true;
+    if (added || pendingWake || pendingLand) SPOT_OWNS_SCAN = true;
     if (!added){
       /* 只有等数据的那几位：给个上限。数据要是一直不变（会话没真的跑起来），
          扫描不能就这么一直转下去。真演过了的话，settleScan 早已收手，这一下是空操作。 */
-      if (pendingWake) setTimeout(function(){ try { settleScan(); } catch (error) {} }, 3000);
+      if (pendingWake || pendingLand) setTimeout(function(){ try { settleScan(); } catch (error) {} }, 3000);
       return;
     }
     /* 别等那一拍：扫描一收就起手，两段才接得上 */
