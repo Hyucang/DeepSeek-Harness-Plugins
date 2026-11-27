@@ -2910,13 +2910,13 @@ var CX = 520, CY = 420;
   /* 飞光的速度：像素/毫秒。0.30 是默认 —— 170px 那一档约 560ms。
      八位离重卦格远近不同，速度固定才不会「近处慢、远处快」；
      所以这一项管的是**速度**，不是时长，飞行时长由距离自己算出来。 */
-  var FLY_MIN = 0.10, FLY_MAX = 0.60, FLY_STEP = 0.05;
+  var FLY_MIN = 0.10, FLY_MAX = 0.80, FLY_STEP = 0.05;
   function flySpeedNow(){
     /* 上下限与此函数同一套字面量：第一次 build 里它就可能被叫到，
        那时下面的 var 还没赋值。 */
     var v = settingsNow().flySpeed;
     if (typeof v !== 'number' || !isFinite(v)) return 0.30;
-    return Math.min(0.60, Math.max(0.10, Math.round(v * 100) / 100));
+    return Math.min(0.80, Math.max(0.10, Math.round(v * 100) / 100));
   }
   function switchSecNow(){
     var v = settingsNow().switchSec;
