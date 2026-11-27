@@ -4751,11 +4751,14 @@ var CX = 520, CY = 420;
         { strokeDashoffset: '17' },
         { strokeDashoffset: '-83' },
       ], { duration: FLY, easing: 'cubic-bezier(.14,.72,.3,1)', fill: 'forwards' });
+      /* 三样在**飞行途中一律不淡**：只在起手的头一小段亮起来，
+         到了八卦位还是实的 —— 淡出交给落地那一下统一做。
+         以前光条末段淡到 0、尾巴全程往 0 掉，飞到半路颜色就虚了，
+         读起来像「消失了」而不是「落到了」。 */
       spotRunAnim(beam, [
         { opacity: 0 },
         { opacity: .95, offset: .1 },
-        { opacity: .95, offset: .84 },
-        { opacity: 0 },
+        { opacity: .95 },
       ], { duration: FLY, fill: 'forwards' });
 
       var head = spotCircle(px, py, 3.0, color, 0, .95);
@@ -4764,19 +4767,22 @@ var CX = 520, CY = 420;
       spotRunAnim(head, [
         { transform: 'translate(0px,0px)', opacity: 0 },
         { transform: 'translate(' + f(dx * .1) + 'px,' + f(dy * .1) + 'px)', opacity: 1, offset: .1 },
-        { transform: 'translate(' + f(dx) + 'px,' + f(dy) + 'px)', opacity: .95 },
+        { transform: 'translate(' + f(dx) + 'px,' + f(dy) + 'px)', opacity: 1 },
       ], { duration: FLY, easing: 'cubic-bezier(.14,.72,.3,1)', fill: 'forwards' });
 
       /* 尾：与头同大、一样的实心，只是晚 80ms 出发 ——
-         80ms 在 760ms 里是一成行程，落地时它落在头后面一小段，看得见，不并进去。 */
-      var tail = spotCircle(px, py, 3.4, color, 0, 1);
+         80ms 在 760ms 里是一成行程，落地时它落在头后面一小段，看得见，不并进去。
+         起手 60ms 内亮到实心，之后一路不变，到站还是那颗点。
+         fill 用 both：那 80ms 的等待里它得是「还没出现」，
+         否则会先在重卦位亮一颗、等动画开始又灭掉重亮。 */
+      var tail = spotCircle(px, py, 3.4, color, 0, 0);
       tail.setAttribute('fill', color);
       group.appendChild(tail);
       spotRunAnim(tail, [
         { transform: 'translate(0px,0px)', opacity: 0 },
-        { opacity: 1, offset: .3 },
-        { transform: 'translate(' + f(dx) + 'px,' + f(dy) + 'px)', opacity: 0 },
-      ], { duration: FLY, delay: TAIL_LAG, easing: 'cubic-bezier(.14,.72,.3,1)', fill: 'forwards' });
+        { opacity: 1, offset: .08 },
+        { transform: 'translate(' + f(dx) + 'px,' + f(dy) + 'px)', opacity: 1 },
+      ], { duration: FLY, delay: TAIL_LAG, easing: 'cubic-bezier(.14,.72,.3,1)', fill: 'both' });
 
       /* ⑤ 落地 */
       setTimeout(function(){
@@ -4791,8 +4797,10 @@ var CX = 520, CY = 420;
         group.appendChild(ring);
         spotRunAnim(ring, [{ r: '5px', opacity: .9 }, { r: '42px', opacity: 0 }], { duration: 620, easing: 'cubic-bezier(.12,.72,.24,1)' });
 
-        /* 光到了就交棒：头淡掉，爻接上去 */
-        spotRunAnim(head, [{ opacity: .95 }, { opacity: 0 }], { duration: 240, easing: 'linear', fill: 'forwards' });
+        /* 光到了就交棒：飞行的三样一起淡掉（它们一路都是实的），爻接上去 */
+        spotRunAnim(head, [{ opacity: 1 }, { opacity: 0 }], { duration: 240, easing: 'linear', fill: 'forwards' });
+        spotRunAnim(tail, [{ opacity: 1 }, { opacity: 0 }], { duration: 240, easing: 'linear', fill: 'forwards' });
+        spotRunAnim(beam, [{ opacity: .95 }, { opacity: 0 }], { duration: 240, easing: 'linear', fill: 'forwards' });
 
         var bars = flatBars(c.guaEl, color, 1.5);
         group.appendChild(bars);
