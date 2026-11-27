@@ -4624,13 +4624,17 @@ var CX = 520, CY = 420;
        只动 opacity，不再叠 brightness/saturate 滤镜 ——
        全盘已经被那层白遮罩压淡了，这一格保持本色就够亮；
        而滤镜在这 1.5 秒里每帧都要重栅格化一次，是白白吃掉的帧。 */
+    /* 重卦这一格：亮起来之后就一直亮着，直到被吸进中心才退。
+       以前从 k2（约 42%）就开始往下掉，到回吸（74%）时已经只剩一半，
+       等波纹往回缩的时候，被吸的东西先没了 —— 只看见一圈空环在收。
+       现在跟波纹同步：漂移、回吸全程保持实，收到中心的那一下才一起退。 */
     var op0 = 1;
     try { op0 = parseFloat(getComputedStyle(cellEl).opacity); if (!isFinite(op0)) op0 = 1; } catch (error) { op0 = 1; }
     var cellAnim = spotRunAnim(cellEl, [
       { opacity: op0, offset: 0,   easing: 'cubic-bezier(.2,.7,.3,1)' },
       { opacity: 1,   offset: k1,  easing: 'linear' },
-      { opacity: 1,   offset: k2,  easing: 'cubic-bezier(.55,0,.85,1)' },
-      { opacity: .1,  offset: .97, easing: 'linear' },
+      { opacity: 1,   offset: .92, easing: 'linear' },
+      { opacity: .92, offset: .97, easing: 'linear' },
       { opacity: 0,   offset: 1 },
     ], { duration: T, fill: 'forwards' });
 
@@ -4754,7 +4758,7 @@ var CX = 520, CY = 420;
         { opacity: 0 },
       ], { duration: FLY, fill: 'forwards' });
 
-      var head = spotCircle(px, py, 3.4, color, 0, .95);
+      var head = spotCircle(px, py, 3.0, color, 0, .95);
       head.setAttribute('fill', color);
       group.appendChild(head);
       spotRunAnim(head, [
@@ -4763,12 +4767,14 @@ var CX = 520, CY = 420;
         { transform: 'translate(' + f(dx) + 'px,' + f(dy) + 'px)', opacity: .95 },
       ], { duration: FLY, easing: 'cubic-bezier(.14,.72,.3,1)', fill: 'forwards' });
 
-      var tail = spotCircle(px, py, 1.9, color, 0, .5);
+      /* 尾：与头同大、一样的实心，只是晚 80ms 出发 ——
+         80ms 在 760ms 里是一成行程，落地时它落在头后面一小段，看得见，不并进去。 */
+      var tail = spotCircle(px, py, 3.4, color, 0, 1);
       tail.setAttribute('fill', color);
       group.appendChild(tail);
       spotRunAnim(tail, [
         { transform: 'translate(0px,0px)', opacity: 0 },
-        { opacity: .5, offset: .3 },
+        { opacity: 1, offset: .3 },
         { transform: 'translate(' + f(dx) + 'px,' + f(dy) + 'px)', opacity: 0 },
       ], { duration: FLY, delay: TAIL_LAG, easing: 'cubic-bezier(.14,.72,.3,1)', fill: 'forwards' });
 
