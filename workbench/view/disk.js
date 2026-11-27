@@ -4608,10 +4608,14 @@ var CX = 520, CY = 420;
 
     var A = 620;          /* ① 亮起到顶 */
     var B = 120;          /* ② 停一拍：只留一口，长了就读成「卡住」 */
-    var C = 820;          /* ③ 反向收束：这一段给足，慢漂才有地方待 */
-    var T = A + B + C;    /* 1560：起手 → 收成一点 */
+    var C = 1020;         /* ③ 反向收束：这一段给足 —— 收得比原来长，回吸才看得见；
+                             漂移那一段按比例算下来只短了 7%，子弹时间还在 */
+    var T = A + B + C;    /* 1760：起手 → 收成一点 */
     var FLY = 760;        /* ④ 光走一趟 */
     var LAND = 520;       /* ⑤ 落地撑开 */
+    /* 尾点比头晚这么久出发（同一趟时间），所以它也晚这么久到。
+       落地要等它 —— 不然画面已经炸开，尾巴还在半路。 */
+    var TAIL_LAG = 80;
 
     var k1 = A / T, k2 = (A + B) / T;
 
@@ -4650,43 +4654,53 @@ var CX = 520, CY = 420;
       { opacity: 0,  offset: 1 },
     ], { duration: T, fill: 'forwards' });
 
-    /* 波纹：快扩 → 慢漂 → 快收。
+    /* 波纹：快扩 → 慢漂 → 收。
        先前是「扩到某个半径淡尽 + 另起一道收回」两段，各自的缓动都在端点收到零速，
        于是看着像「扩 → 顿一下 → 再扩」，收的时候也一样再顿一下。
        现在把速度变化做进**半径本身**，全部 linear，任何一处都没有零速停留：
-         · 0 → .05 → .13：12 → 30 → 36（约 310px/s 掉到 65px/s，一下窜出去）
-         · .13 → .80     ：36 → 58（约 28px/s 匀速漂 —— 子弹时间那一段）
-         · .80 → .97     ：58 → 2 （约 280px/s 抽回来）
+         · 0 → .05 → .13：11 → 30 → 35（一下窜出去）
+         · .13 → .74     ：35 → 58（匀速漂 —— 子弹时间那一段）
+         · .74 → 1       ：58 → 1.5（约 400ms 缩回中心）
        收回不再另起一道环：就是这根线自己折返，所以中缝消失了。 */
     /* 波前：只留一条真正的主角，而且是一根「发丝」。
        好看与不好看的差别不在半径，在粗细与干净：等宽的两道环读成同心圆靶子，
        再来一层宽的重影就是污渍。水面上推出去的那道边，是越走越细的 ——
-       所以 stroke-width 跟着半径一起衰减（3.0 → 0.5），并且不再加 blur：
+       所以 stroke-width 跟着半径一起衰减（3.0 → 0.55），并且不再加 blur：
        线已经够细，再糊一层只会把它胀成一圈软边。 */
     var soft = tintTo(color, .16);   /* 波前用浅一档的色，别像拿笔描的 */
     var wave = spotCircle(px, py, 11, soft, 3, 0);
     group.appendChild(wave);
     spotRunAnim(wave, [
-      { r: '11px', strokeWidth: '3px',    opacity: 0,   offset: 0,   easing: 'linear' },
-      { r: '30px', strokeWidth: '1.9px',  opacity: .62, offset: .05, easing: 'linear' },
-      { r: '35px', strokeWidth: '1.15px', opacity: .5,  offset: .11, easing: 'linear' },
-      { r: '58px', strokeWidth: '0.55px', opacity: .4,  offset: .87, easing: 'linear' },
-      { r: '2px',  strokeWidth: '0.3px',  opacity: 0,   offset: .97, easing: 'linear' },
-      { r: '2px',  strokeWidth: '0.3px',  opacity: 0,   offset: 1 },
+      { r: '11px', strokeWidth: '3px',    opacity: 0,   offset: 0,    easing: 'linear' },
+      { r: '30px', strokeWidth: '1.9px',  opacity: .62, offset: .05,  easing: 'linear' },
+      { r: '35px', strokeWidth: '1.15px', opacity: .5,  offset: .11,  easing: 'linear' },
+      { r: '58px', strokeWidth: '0.55px', opacity: .42, offset: .74,  easing: 'linear' },
+      /* 收：这一段给足（400ms 上下），而且一路看得见 ——
+         收的时候不淡尽、还略略回粗，像一圈水被吸回中心；
+         到中心时仍亮着，紧接着那一点接手，才不会「环没了、点才冒出来」。 */
+      { r: '36px', strokeWidth: '0.7px',  opacity: .5,  offset: .86,  easing: 'linear' },
+      { r: '12px', strokeWidth: '1px',    opacity: .52, offset: .95,  easing: 'linear' },
+      { r: '3px',  strokeWidth: '1.3px',  opacity: .46, offset: .985, easing: 'linear' },
+      { r: '1.5px',strokeWidth: '1.3px',  opacity: 0,   offset: 1 },
     ], { duration: T, fill: 'forwards' });
 
     /* 回声：比主波再细一档、暗一档、也短一截，晚 150ms 起。
        两圈等重是靶子；一大一小、一亮一暗、一前一后才像水。 */
+    /* 回声：比主波再细一档、暗一档、也短一截，晚 150ms 起。
+       两圈等重是靶子；一大一小、一亮一暗、一前一后才像水。
+       duration 少 150ms，是为了让两圈在**同一刻**落到中心 —— 不然它比主波晚收，
+       发射那一下还有一道在往里走。 */
     var wave2 = spotCircle(px, py, 8, soft, 1.8, 0);
     group.appendChild(wave2);
     spotRunAnim(wave2, [
       { r: '8px',  strokeWidth: '1.8px',  opacity: 0,   offset: 0,   easing: 'linear' },
       { r: '20px', strokeWidth: '1.05px', opacity: .24, offset: .05, easing: 'linear' },
       { r: '24px', strokeWidth: '0.65px', opacity: .18, offset: .11, easing: 'linear' },
-      { r: '42px', strokeWidth: '0.3px',  opacity: .09, offset: .87, easing: 'linear' },
-      { r: '2px',  strokeWidth: '0.25px', opacity: 0,   offset: .97, easing: 'linear' },
-      { r: '2px',  strokeWidth: '0.25px', opacity: 0,   offset: 1 },
-    ], { duration: T, delay: 150, fill: 'forwards' });
+      { r: '42px', strokeWidth: '0.3px',  opacity: .1,  offset: .74, easing: 'linear' },
+      { r: '24px', strokeWidth: '0.42px', opacity: .13, offset: .88, easing: 'linear' },
+      { r: '7px',  strokeWidth: '0.55px', opacity: .14, offset: .97, easing: 'linear' },
+      { r: '1.5px',strokeWidth: '0.6px',  opacity: 0,   offset: 1 },
+    ], { duration: T - 150, delay: 150, fill: 'forwards' });
 
     /* 芯：起手那一下中心是亮的，像按下去的一点水花，很快就散 ——
        有了它，这道波才像「从这儿起的」，不然只是一个凭空出现的圆。 */
@@ -4700,7 +4714,9 @@ var CX = 520, CY = 420;
       { r: '24px', opacity: 0,   offset: 1 },
     ], { duration: 320, fill: 'forwards' });
 
-    /* ③ 收成一点：这一点就是④的出发点 */
+    /* ③ 收成一点：这一点就是④的出发点。
+       起手放在环快落到中心的时候（不是更早）—— 让「环被吸进去」和「中心亮起来」
+       是同一拍，环收拢的那一瞬那一点已经成形，接着才是发射。 */
     setTimeout(function(){
       if (token !== SPOT_TOKEN || !spotEl) return;
       core = spotCircle(px, py, 0, color, 0, 0);
@@ -4711,9 +4727,9 @@ var CX = 520, CY = 420;
         { r: '3.4px', opacity: 1, offset: .45 },
         { r: '2.6px', opacity: 1 },
       ], { duration: 220, easing: 'cubic-bezier(.2,.7,.3,1)', fill: 'forwards' });
-    }, T - 200);
+    }, T - 90);
 
-    /* ④ 发射 */
+    /* ④ 发射：等环真的收到中心（T）才走，差这几十毫秒，读起来就是「还没收完就飞了」 */
     setTimeout(function(){
       if (token !== SPOT_TOKEN || !spotEl) return;
 
@@ -4728,11 +4744,15 @@ var CX = 520, CY = 420;
       beam.setAttribute('opacity', '0');
       group.appendChild(beam);
       spotRunAnim(beam, [
-        { strokeDashoffset: '117', opacity: 0 },
-        { strokeDashoffset: '104', opacity: .95, offset: .1 },
-        { strokeDashoffset: '20',  opacity: .95, offset: .84 },
-        { strokeDashoffset: '-17', opacity: 0 },
+        { strokeDashoffset: '17' },
+        { strokeDashoffset: '-83' },
       ], { duration: FLY, easing: 'cubic-bezier(.14,.72,.3,1)', fill: 'forwards' });
+      spotRunAnim(beam, [
+        { opacity: 0 },
+        { opacity: .95, offset: .1 },
+        { opacity: .95, offset: .84 },
+        { opacity: 0 },
+      ], { duration: FLY, fill: 'forwards' });
 
       var head = spotCircle(px, py, 3.4, color, 0, .95);
       head.setAttribute('fill', color);
@@ -4750,7 +4770,7 @@ var CX = 520, CY = 420;
         { transform: 'translate(0px,0px)', opacity: 0 },
         { opacity: .5, offset: .3 },
         { transform: 'translate(' + f(dx) + 'px,' + f(dy) + 'px)', opacity: 0 },
-      ], { duration: FLY, delay: 80, easing: 'cubic-bezier(.14,.72,.3,1)', fill: 'forwards' });
+      ], { duration: FLY, delay: TAIL_LAG, easing: 'cubic-bezier(.14,.72,.3,1)', fill: 'forwards' });
 
       /* ⑤ 落地 */
       setTimeout(function(){
@@ -4793,8 +4813,10 @@ var CX = 520, CY = 420;
             try { group.remove(); } catch (error) {}
           }, 260);
         }, LAND);
-      }, FLY);
-    }, T);
+      /* 等最后一发落地：光条与头走 FLY，尾巴晚 TAIL_LAG 出发 ——
+         要它这一发全收进来，落地才开场。 */
+      }, FLY + TAIL_LAG + 10);
+    }, T + 120);
   }
 
   /* ───────────── 本来就在八卦位：只有「被选中」这一下 ─────────────

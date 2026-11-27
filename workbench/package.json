@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-workbench",
-  "version": "2.9.15",
+  "version": "2.9.16",
   "private": true,
   "type": "module",
   "description": "Bagua Disk: one bagua disk for the whole session board — plus dispatch and refine on the two halves of the taiji, with the route sheet and the dispatch log on its two eyes.",
