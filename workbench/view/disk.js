@@ -2461,6 +2461,8 @@ var CX = 520, CY = 420;
              写得进去、读不回来 —— 看着就是「点了没反应」。 */
           if (typeof p.switchSec === 'number') o.switchSec = p.switchSec;
           if (typeof p.dotSize === 'number') o.dotSize = p.dotSize;
+          /* 飞光的速度（px/ms）—— 整盘那一层的「光速」 */
+          if (typeof p.flySpeed === 'number' && isFinite(p.flySpeed)) o.flySpeed = p.flySpeed;
           if (typeof p.ringSpin === 'number') o.ringSpin = p.ringSpin;
           if (p.ringDir === 1 || p.ringDir === -1) o.ringDir = p.ringDir;
           if (typeof p.zhiColor === 'string') o.zhiColor = p.zhiColor;
@@ -2905,6 +2907,17 @@ var CX = 520, CY = 420;
      时长存在同一份设置里（switchSec，单位秒），插件读的是同一份。 */
   var SWITCH_MIN = 5, SWITCH_MAX = 180, SWITCH_STEP = 5;
   var DOT_MIN = 0.6, DOT_MAX = 2.0, DOT_STEP = 0.1;
+  /* 飞光的速度：像素/毫秒。0.30 是默认 —— 170px 那一档约 560ms。
+     八位离重卦格远近不同，速度固定才不会「近处慢、远处快」；
+     所以这一项管的是**速度**，不是时长，飞行时长由距离自己算出来。 */
+  var FLY_MIN = 0.10, FLY_MAX = 0.60, FLY_STEP = 0.05;
+  function flySpeedNow(){
+    /* 上下限与此函数同一套字面量：第一次 build 里它就可能被叫到，
+       那时下面的 var 还没赋值。 */
+    var v = settingsNow().flySpeed;
+    if (typeof v !== 'number' || !isFinite(v)) return 0.30;
+    return Math.min(0.60, Math.max(0.10, Math.round(v * 100) / 100));
+  }
   function switchSecNow(){
     var v = settingsNow().switchSec;
     if (typeof v !== 'number' || !isFinite(v)) return 10;
@@ -2926,21 +2939,23 @@ var CX = 520, CY = 420;
     if (typeof v !== 'number' || !isFinite(v) || v < 0) return 90;
     return Math.round(v);
   }
-  var GEN_DRAFT = { switchSec: 10, dotSize: 1 };
+  var GEN_DRAFT = { switchSec: 10, dotSize: 1, flySpeed: 0.3 };
   var GEN_DIRTY = false;
   function draftGen(){
-    /* 草稿里已经动过这两格：回来时别用旧账把它们盖回去 */
+    /* 草稿里已经动过这几格：回来时别用旧账把它们盖回去 */
     if (PENDING && GEN_DIRTY) return;
     GEN_DRAFT.switchSec = switchSecNow();
     GEN_DRAFT.dotSize = dotSizeNow();
+    GEN_DRAFT.flySpeed = flySpeedNow();
     GEN_DIRTY = false;
   }
   function commitGen(){
     var s2 = settingsNow();
     s2.switchSec = GEN_DRAFT.switchSec;
     s2.dotSize = GEN_DRAFT.dotSize;
+    s2.flySpeed = GEN_DRAFT.flySpeed;
     GEN_DIRTY = false;
-    /* 绿点尺寸要重画才看得见；时长是插件每次现读设置，不用它管 */
+    /* 绿点尺寸要重画才看得见；时长与光速是插件/动画每次现读设置，不用它管 */
     afterSettingChange(false);
   }
   function reopenZoneNow(){
@@ -2956,7 +2971,7 @@ var CX = 520, CY = 420;
     if (ok) ok.classList.add('is-dirty');
   }
   function popGeneral(){
-    var sec = GEN_DRAFT.switchSec, ds = GEN_DRAFT.dotSize;
+    var sec = GEN_DRAFT.switchSec, ds = GEN_DRAFT.dotSize, fs = GEN_DRAFT.flySpeed;
     var out = popHead('易 · 整盘', '改完点确定才生效');
     out += '<div class="pk-row pk-motion"><span class="pk-lb">切换</span>' +
       '<button type="button" class="pk-b" data-zswitch="-' + SWITCH_STEP + '">−</button>' +
@@ -2968,8 +2983,15 @@ var CX = 520, CY = 420;
       '<span class="pk-num" data-zdotv="1">' + ds.toFixed(1) + '×</span>' +
       '<button type="button" class="pk-b" data-zdotsize="' + DOT_STEP + '">+</button>' +
       '<span class="pk-hint">跑完未读那颗绿光的大小</span></div>';
+    /* 光速：选中之后从重卦区飞向八卦位有多快。
+       给的是速度不是时长 —— 八位远近不同，定速度才不会近处慢、远处快。 */
+    out += '<div class="pk-row pk-motion"><span class="pk-lb">光速</span>' +
+      '<button type="button" class="pk-b" data-zfly="-' + FLY_STEP + '">−</button>' +
+      '<span class="pk-num" data-zflyv="1">' + fs.toFixed(2) + '</span>' +
+      '<button type="button" class="pk-b" data-zfly="' + FLY_STEP + '">+</button>' +
+      '<span class="pk-hint">飞向八卦位的速度（px/ms），越大越快</span></div>';
     /* 地支那一圈不在这儿：点盘上那一圈，浮层就开在那一圈上（见 popZhi）。
-       整盘这层只管整盘的事 —— 切换与绿点。 */
+       整盘这层只管整盘的事 —— 切换、绿点、光速。 */
     return out;
   }
 
@@ -3358,6 +3380,16 @@ var CX = 520, CY = 420;
         Math.round((GEN_DRAFT.dotSize + dstep) * 10) / 10));
       var dl = sdkPop.querySelector('[data-zdotv]');
       if (dl) dl.textContent = GEN_DRAFT.dotSize.toFixed(1) + '×';
+      markGenDirty();
+      return;
+    }
+    var zf = t.closest('[data-zfly]');
+    if (zf){
+      var fstep = Number(zf.getAttribute('data-zfly')) || 0;
+      GEN_DRAFT.flySpeed = Math.min(FLY_MAX, Math.max(FLY_MIN,
+        Math.round((GEN_DRAFT.flySpeed + fstep) * 100) / 100));
+      var fl = sdkPop.querySelector('[data-zflyv]');
+      if (fl) fl.textContent = GEN_DRAFT.flySpeed.toFixed(2);
       markGenDirty();
       return;
     }
@@ -4617,12 +4649,11 @@ var CX = 520, CY = 420;
 
     /* ④ 飞行：**按固定速度走，不按固定时长**。
        八卦位有八个，离重卦格远近差得多 —— 从同一个格子出去，最近的约 90px、
-       最远的约 240px。若按固定时长（以前一直写死 580ms），近处是 0.16px/ms、
-       远处是 0.41px/ms，差 2.6 倍，一眼就能看出「这道光有时快有时慢」。
+       最远的约 240px（大屏上更多）。若按固定时长，近处慢、远处快，一眼就能看出。
        所以时长由距离算：FLY = 行程 / SPEED。
-       0.30 px/ms ≈ 300px/s —— 170px 那一档仍是原来的 580ms 上下，
-       近位飞得久一点、远位飞得快一点，但速度处处相同。 */
-    var SPEED = .30;
+       速度是设置盘「整盘 → 光速」里那一项（默认 0.30 px/ms ≈ 300px/s，
+       170px 那一档约 560ms）。 */
+    var SPEED = flySpeedNow();
     var FLY = Math.round(TRIP / SPEED);
     /* 尾点要落在光条**后端离场之后**：光条后端离开起点需要 BEAM_LEN 那么多行程，
        再留 GAP_PX 的空档 —— 折成时间就是「这段距离 ÷ 速度」。
