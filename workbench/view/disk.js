@@ -5171,19 +5171,50 @@ var CX = 520, CY = 420;
     }
     return null;
   }
+  /* 派发结果回来才冒出来的那一格（新建的会话）：盘上本来没有它的「旧样」。
+     那就给它一个「还没跑起来」的样子 —— 候旨橙，别一跳出来就是蓝的。
+     这一段只是戏：真数据那边它已经在跑了，等光飞过去落定才翻。 */
+  function asWaitCls(el){
+    var cls = (el && el.getAttribute) ? (el.getAttribute('class') || '') : '';
+    var parts = cls.split(/\s+/), out = [];
+    for (var i = 0; i < parts.length; i++){
+      var p = parts[i];
+      if (!p) continue;
+      if (ST_TOKENS.indexOf(p) >= 0){ if (p === 'wait') out.push(p); continue; }
+      out.push(p);
+    }
+    if (out.indexOf('wait') < 0) out.push('wait');
+    return out.join(' ');
+  }
+  function waitColorNow(){
+    var c = '';
+    try { c = String(getComputedStyle(wbEl).getPropertyValue('--waitc') || '').trim(); } catch (error) { c = ''; }
+    if (!c && diskEl){
+      try { var el = diskEl.querySelector('.g64.wait'); if (el) c = getComputedStyle(el).color || ''; } catch (error) { c = ''; }
+    }
+    return c;
+  }
+
   /* 把某一位按旧样画回来：重卦那一格、八卦那一位都算。
      原样还原 class 与行内色 —— 不猜、不换算。 */
   function paintHold(id){
     var m = PAINT_MEMO[id];
-    if (!m) return;
     var cell = cellOf(id);
     if (cell){
-      if (m.cls) cell.setAttribute('class', m.cls); else swapSt(cell, m.st);
-      if (m.color) cell.style.color = m.color;
+      if (m && m.cls){
+        cell.setAttribute('class', m.cls);
+        if (m.color) cell.style.color = m.color;
+      } else if (!m){
+        cell.setAttribute('class', asWaitCls(cell));
+        var wc = waitColorNow();
+        if (wc) cell.style.color = wc;
+      } else {
+        swapSt(cell, m.st);
+      }
     }
     var gua = guaOf(id);
     if (gua){
-      if (m.guaCls){
+      if (m && m.guaCls){
         gua.setAttribute('class', m.guaCls);
         if (m.guaColor) gua.style.color = m.guaColor;
       } else {
