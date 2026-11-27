@@ -4611,11 +4611,16 @@ var CX = 520, CY = 420;
     var C = 1020;         /* ③ 反向收束：这一段给足 —— 收得比原来长，回吸才看得见；
                              漂移那一段按比例算下来只短了 7%，子弹时间还在 */
     var T = A + B + C;    /* 1760：起手 → 收成一点 */
-    var FLY = 760;        /* ④ 光走一趟 */
+    var FLY = 640;        /* ④ 光走一趟（匀速；比上一版的 760 快一档） */
     var LAND = 520;       /* ⑤ 落地撑开 */
-    /* 尾点比头晚这么久出发（同一趟时间），所以它也晚这么久到。
-       落地要等它 —— 不然画面已经炸开，尾巴还在半路。 */
-    var TAIL_LAG = 80;
+    /* 光条是一枚占全程 BEAM_LEN 的楔子（头宽尾尖，像秒针）。
+       尾点要落在光条**后端离场之后**：光条后端离开起点需要 BEAM_LEN × FLY，
+       之后再留 GAP_PX 的空档 —— 折成时间就是 FLY × (BEAM_LEN + GAP_PX / 行程)。
+       按固定毫秒给会随盘面大小变：盘一大，同样的毫秒数就贴到光条身上去了。 */
+    var BEAM_LEN = .17;
+    var GAP_PX = 12;
+    var TRIP = Math.sqrt(dx * dx + dy * dy) || 1;
+    var TAIL_LAG = Math.round(FLY * (BEAM_LEN + GAP_PX / TRIP));
 
     var k1 = A / T, k2 = (A + B) / T;
 
@@ -4737,33 +4742,31 @@ var CX = 520, CY = 420;
     setTimeout(function(){
       if (token !== SPOT_TOKEN || !spotEl) return;
 
-      var beam = document.createElementNS(NSVG, 'line');
-      beam.setAttribute('x1', f(px)); beam.setAttribute('y1', f(py));
-      beam.setAttribute('x2', f(gx)); beam.setAttribute('y2', f(gy));
-      beam.setAttribute('stroke', color);
-      beam.setAttribute('stroke-width', '2.6');
-      beam.setAttribute('stroke-linecap', 'round');
-      beam.setAttribute('pathLength', '100');
-      beam.setAttribute('stroke-dasharray', '17 100');
+      /* 光条：一枚「头宽尾尖」的楔子，像秒针 —— 不是等宽的线。
+         等宽的线拖在头点后面，读起来像一根棍；收成尖的才像被撕开的一道尾迹。
+         长度占全程 BEAM_LEN（与尾点那 12px 空档是同一套算法），
+         头端从起点走到终点，尾巴自然跟在后头。 */
+      var blen = TRIP * BEAM_LEN;
+      var ux = dx / TRIP, uy = dy / TRIP;
+      var nxp = -uy, nyp = ux;      /* 路径的法线 */
+      var hw = 1.3;                 /* 头端半宽：总宽 2.6，跟原先那条线一样粗 */
+      var beam = document.createElementNS(NSVG, 'polygon');
+      beam.setAttribute('points',
+        f(px + nxp * hw) + ',' + f(py + nyp * hw) + ' ' +
+        f(px - nxp * hw) + ',' + f(py - nyp * hw) + ' ' +
+        f(px - ux * blen) + ',' + f(py - uy * blen));
+      beam.setAttribute('fill', color);
       beam.setAttribute('opacity', '0');
       group.appendChild(beam);
       /* 位移一律 linear：从重卦位到八卦位匀速飞。
          先前用的是 cubic-bezier(.14,.72,.3,1)，起步 780px/s、末段只剩 20px/s，
-         尾虽晚 80ms 出发，末段那点速度差只折算成 1px —— 看着就是「两发同时到」。
-         匀速之后，80ms 恒定等于约 18px（169px 行程），全程都分得开。 */
+         尾点虽晚出发，末段那点速度差只折算成 1px —— 看着就是「两发同时到」。
+         匀速之后，时差全程折算成同一段距离，一路都分得开。 */
       spotRunAnim(beam, [
-        { strokeDashoffset: '17' },
-        { strokeDashoffset: '-83' },
-      ], { duration: FLY, easing: 'linear', fill: 'forwards' });
-      /* 三样在**飞行途中一律不淡**：只在起手的头一小段亮起来，
-         到了八卦位还是实的 —— 淡出交给落地那一下统一做。
-         以前光条末段淡到 0、尾巴全程往 0 掉，飞到半路颜色就虚了，
-         读起来像「消失了」而不是「落到了」。 */
-      spotRunAnim(beam, [
-        { opacity: 0 },
+        { transform: 'translate(0px,0px)', opacity: 0 },
         { opacity: .95, offset: .1 },
-        { opacity: .95 },
-      ], { duration: FLY, fill: 'forwards' });
+        { transform: 'translate(' + f(dx) + 'px,' + f(dy) + 'px)', opacity: .95 },
+      ], { duration: FLY, easing: 'linear', fill: 'both' });
 
       var head = spotCircle(px, py, 3.0, color, 0, .95);
       head.setAttribute('fill', color);
@@ -4774,13 +4777,13 @@ var CX = 520, CY = 420;
         { transform: 'translate(' + f(dx) + 'px,' + f(dy) + 'px)', opacity: 1 },
       ], { duration: FLY, easing: 'linear', fill: 'forwards' });
 
-      /* 尾：与头同大、一样的实心，只是晚 80ms 出发。
+      /* 尾点：与头差不多大、一样的实心，晚 TAIL_LAG 出发。
+         那个延迟不是随手给的：光条后端离开起点要 BEAM_LEN 那么多行程，
+         再留 GAP_PX 的空档，才轮到尾点出发（见上面 TAIL_LAG 的算法）——
+         所以尾点与光条尾端之间始终隔着那 12px，不会叠进光条里。
          关键帧必须与头**逐帧一致**（连那个 10% 的中间点也要有），位移曲线才一模一样，
-         尾到哪儿都恰好比头落后 80ms 的行程。
-         先前这里少了 transform 的中间点，只留一个 offset .08 的 opacity 帧 ——
-         那一帧把缓动切成了两段，尾前段抢跑（80ms 走 48px，头同期只有 27px），
-         几十毫秒就把出发的差距追平，看着就是「两发同时到」。
-         fill 用 both：那 80ms 的等待里它得是「还没出现」，
+         尾点到哪儿都恰好比头落后 TAIL_LAG 的行程。
+         fill 用 both：那一段等待里它得是「还没出现」，
          否则会先在重卦位亮一颗、等动画开始又灭掉重亮。 */
       var tail = spotCircle(px, py, 3.4, color, 0, 0);
       tail.setAttribute('fill', color);
@@ -4791,7 +4794,30 @@ var CX = 520, CY = 420;
         { transform: 'translate(' + f(dx) + 'px,' + f(dy) + 'px)', opacity: 1 },
       ], { duration: FLY, delay: TAIL_LAG, easing: 'linear', fill: 'both' });
 
-      /* ⑤ 落地 */
+      /* ⑤-1 头到站：激起第一道波纹（小、快散）。
+         头点落到这一下就散 —— 融进波纹里，不在八卦位上亮着等尾点，
+         后面那一发才有一块干净的地方「自己落下来」。 */
+      setTimeout(function(){
+        if (token !== SPOT_TOKEN || !spotEl) return;
+
+        var r1 = spotCircle(gx, gy, 3, color, 1.4, .8);
+        group.appendChild(r1);
+        spotRunAnim(r1, [
+          { r: '3px',  opacity: .8 },
+          { r: '19px', opacity: 0 },
+        ], { duration: 300, easing: 'cubic-bezier(.16,.72,.24,1)' });
+
+        var b1 = spotCircle(gx, gy, 2, color, 0, .32);
+        b1.setAttribute('fill', color);
+        group.appendChild(b1);
+        spotRunAnim(b1, [{ r: '2px', opacity: .32 }, { r: '11px', opacity: 0 }], { duration: 240, easing: 'ease-out' });
+
+        spotRunAnim(head, [{ opacity: 1 }, { opacity: 0 }], { duration: 170, easing: 'linear', fill: 'forwards' });
+        spotRunAnim(beam, [{ opacity: .95 }, { opacity: 0 }], { duration: 150, easing: 'linear', fill: 'forwards' });
+      }, FLY);
+
+      /* ⑤-2 尾到站：激起第二道波纹（大），引爆 —— 爻接上去、就地翻色。
+         落地这一段要等这一发真到，不能提前。 */
       setTimeout(function(){
         if (token !== SPOT_TOKEN || !spotEl) return;
 
@@ -4804,10 +4830,8 @@ var CX = 520, CY = 420;
         group.appendChild(ring);
         spotRunAnim(ring, [{ r: '5px', opacity: .9 }, { r: '42px', opacity: 0 }], { duration: 620, easing: 'cubic-bezier(.12,.72,.24,1)' });
 
-        /* 光到了就交棒：飞行的三样一起淡掉（它们一路都是实的），爻接上去 */
-        spotRunAnim(head, [{ opacity: 1 }, { opacity: 0 }], { duration: 240, easing: 'linear', fill: 'forwards' });
-        spotRunAnim(tail, [{ opacity: 1 }, { opacity: 0 }], { duration: 240, easing: 'linear', fill: 'forwards' });
-        spotRunAnim(beam, [{ opacity: .95 }, { opacity: 0 }], { duration: 240, easing: 'linear', fill: 'forwards' });
+        /* 尾点落到这一点上，交棒给复制的爻 */
+        spotRunAnim(tail, [{ opacity: 1 }, { opacity: 0 }], { duration: 200, easing: 'linear', fill: 'forwards' });
 
         var bars = flatBars(c.guaEl, color, 1.5);
         group.appendChild(bars);
@@ -4834,9 +4858,7 @@ var CX = 520, CY = 420;
             try { group.remove(); } catch (error) {}
           }, 260);
         }, LAND);
-      /* 等最后一发落地：光条与头走 FLY，尾巴晚 TAIL_LAG 出发 ——
-         要它这一发全收进来，落地才开场。 */
-      }, FLY + TAIL_LAG + 10);
+      }, FLY + TAIL_LAG);
     }, T + 120);
   }
 
