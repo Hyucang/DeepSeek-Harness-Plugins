@@ -119,9 +119,6 @@
     var ZHI_ORIGIN_DEF = '#7C5CD6';     /* 来处紫：刚从某块面板回来 */
     var ECHO_MIN = 1.1, ECHO_MAX = 2.6; /* 两处扩散幅度的上下限 */
     var GUA_PW_DEF = 1.58, SEAT_PW_DEF = 1.4;
-    /* 有没有人把太极的钟拨到该在的地方了（见 workRelease）。
-       必须在这儿给初值：build() 就在下面调用，晚一步就是 undefined。 */
-    var SMIL_TOUCHED = 0;
     /* 精炼那圈气的粗细：基圈 2.6、糊圈约 2.7 倍。色不给默认 —— 空着就取 --warn，
        跟着主题的琥珀走；人一旦选了色，才用他选的那个。 */
     var REFINE_W_DEF = 2.6, REFINE_W_MIN = 1, REFINE_W_MAX = 6, REFINE_W_STEP = 0.2;
@@ -431,55 +428,37 @@ var CX = 520, CY = 420;
     }
   } catch (error) {}
 
-  /* 一、被派发「叫醒」的老会话：先按派发前那一版画。
-     数据通常比派发结果先到（宿主先推会话列表，接口后返回），那一瞬它已经是
-     live 了，盘就先把它画成蓝 —— 等几百毫秒后 spot 到了，paintHold 才按回旧样。
-     那一蓝就是这么来的。窗口里先按住，别让它提前亮。 */
-  try {
-    var restoreOn = false, RESTORE = {};
-    for (var ri = 0; ri < SESS.length; ri++){
-      var rx = SESS[ri];
-      if (!DISPATCH_WINDOW || HOLD[rx.id] || LIVE_EARLY[rx.id]) continue;
-      /* 已经轮到它演的（spot 里排上了）：颜色归 HOLD / releasePaint 管，
-         这里再按旧样就是跟落定那一拍打架 —— 落定后又被按回旧色。 */
-      if (SPOT_SEEN[rx.id]) continue;
-      var rm = PAINT_MEMO[rx.id];
-      if (!rm || !rm.st) continue;
-      /* 本来就在跑的、本来就在等确认的：不变，不必拦 */
-      if (rm.st === 'live' || rm.st === 'wait' || rm.st === 'unread') continue;
-      /* 只有「这一趟突然变成在跑」的才拦 */
-      if (rx.s !== 'live' || rx.unread) continue;
-      RESTORE[rx.id] = rm.st;
-      restoreOn = true;
-    }
-    if (restoreOn){
-      SESS = SESS.map(function(x){
-        var st = RESTORE[x.id];
-        if (!st) return x;
-        var y = {};
-        for (var k in x) y[k] = x[k];
-        if (st === 'stale' || st === 'done'){ y.s = 'done'; y.unread = 0; }
-        else if (st === 'void'){ y.s = 'idle'; y.unread = 0; }
-        else { y.s = st; y.unread = 0; }
-        return y;
-      });
-    }
-  } catch (error) {}
-
-  /* 二、派发刚新建的那一位：落定之前它根本不该露面。
-     它没有「原来什么样」可言 —— 用候旨橙替身也不行，那也是一跳（先橙后蓝）。
-     赴位本来就是「这一位还没到」，那就先不画：格子与卦位一起藏起来，
-     等光飞过去落定，两者同帧出现（releasePaint 重画）。
-     认「刚冒出来」用 HAD_IDS（画之前盘上有没有它）：memo 这一趟才重拍，
-     拍完人人都有，分不出新老；HOLD 里的那位则不管画过几轮都算。 */
+  /* 刚冒出来的那一位（派发新建的会话），按候旨画。
+     以前是：数据一到先按运行蓝画一遍，紧接着 paintHolds 又把它按成候旨橙 ——
+     一蓝一橙跳一下，最后落定再蓝一下，一段动画变三次色。
+     既然它本来就没有「旧样」可保持，那就从第一帧起就是候旨，
+     等光落定（releasePaint）再一起翻蓝，中间只有一次变色。
+     认「没有旧样」用 memo 有没有（派发前拍的那一份），认「刚冒出来」用 HAD_IDS
+     （画之前盘上有没有它）—— memo 这一趟才重拍，拍完人人都有，分不出新老。 */
   try {
     HIDDEN_FRESH = {};
+    var freshOn = false;
     for (var fi = 0; fi < SESS.length; fi++){
       var fx = SESS[fi];
       var fm = PAINT_MEMO[fx.id];
+      /* ① 被按住、而盘上从来没有过它的旧样 —— 那是这次派发新建的那一条。
+            不管它已经出现过几轮，只要还没落定，就一直按候旨画。
+         ② 还没被按住的那一瞬：窗口里新冒出来的在跑会话（数据比派发结果先到）。
+         有旧样的老会话不算 —— 它该「保持原来的颜色」，那是 paintHold 的事。 */
       var heldFresh = Boolean(HOLD[fx.id]) && !(fm && fm.cls);
       var winFresh = !HAD_IDS[fx.id] && DISPATCH_WINDOW && fx.s === 'live' && !fx.unread;
-      if (heldFresh || winFresh) HIDDEN_FRESH[fx.id] = 1;
+      if (heldFresh || winFresh){ freshOn = true; HIDDEN_FRESH[fx.id] = 1; }
+    }
+    if (freshOn){
+      SESS = SESS.map(function(x){
+        if (!HIDDEN_FRESH[x.id]) return x;
+        if (x.s === 'wait' && !x.unread) return x;
+        var y = {};
+        for (var k in x) y[k] = x[k];
+        y.s = 'wait';
+        y.unread = false;
+        return y;
+      });
     }
   } catch (error) {}
 
@@ -834,10 +813,7 @@ var CX = 520, CY = 420;
       var isOriginSeat = Boolean(rec) && ORIGIN && ORIGIN.kind === "session"
         && String(rec.id) === String(ORIGIN.id);
       var cls2 = 'g64 ' + st + (rec ? ' seat' : '') + (rec && rec.pin ? ' pin' : '')
-        + (isOriginSeat ? ' is-origin' : '')
-        /* 派发刚新建、还没落定的那一位：整格先不画（见 HIDDEN_FRESH）。
-           它这一会儿「还没到」—— 拿什么颜色都是提前露，不如空着。 */
-        + (rec && HIDDEN_FRESH[String(rec.id)] ? ' is-hidden' : '');
+        + (isOriginSeat ? ' is-origin' : '');
       /* 来处：与经卦同一套扩散 —— 这六根爻原样复制一份，从本格往外扩、
          边扩边淡，一直循环。色不另给，currentColor 就是这个格子的色。
          画在本体之前：扩出去的部分看得见，中心仍被爻与卦名压住。 */
@@ -1497,11 +1473,6 @@ var CX = 520, CY = 420;
   /* 重绘前记下动画时间，画完再拨回去 —— 否则每次刷新数据，三层差速都从零开始转 */
   var prevSmil = 0;
   try { prevSmil = diskEl.getCurrentTime ? diskEl.getCurrentTime() : 0; } catch (err) { prevSmil = 0; }
-  /* 这一趟有没有人已经拨过太极的钟（workRelease 把活儿期间转过的角度记回去）。
-     拨过就别再拿 prevSmil 盖它 —— 那一盖就是「太极回到固定位置」：
-     盘本来静着（钟停在 0），派发时叠上去转了几秒，workRelease 刚记到 3 秒，
-     这儿一句 setCurrentTime(0) 又把它抹回原点。 */
-  SMIL_TOUCHED = 0;
   var htmlNow = s.join("");
   var sameAsLast = (htmlNow === LAST_HTML);
   LAST_HTML = htmlNow;
@@ -1542,9 +1513,7 @@ var CX = 520, CY = 420;
   try {
     /* 画面与上次一样：不动 DOM，动画原地接着走，相位也不必再拨 */
     if (sameAsLast) return;
-    /* 这一趟已经有人把钟拨到该在的地方（活儿期间转过的角度），就别盖它 */
-    if (SMIL_TOUCHED) { /* 让 workRelease 拨的那一下留着 */ }
-    else if (diskEl.setCurrentTime && prevSmil > 0) diskEl.setCurrentTime(prevSmil);
+    if (diskEl.setCurrentTime && prevSmil > 0) diskEl.setCurrentTime(prevSmil);
     /* 新挂的一张盘：SMIL 的钟从 0 起，得把它接回上次离开的位置 */
     else if (diskEl.setCurrentTime && SMIL_T > 0) diskEl.setCurrentTime(SMIL_T);
     /* 读到 0 别覆盖账本：那多半是「表还没起」，一覆盖就把太极的钟抹了 */
@@ -4046,12 +4015,7 @@ var CX = 520, CY = 420;
     try { w.anim.cancel(); } catch (error) {}
     /* 把这层转过的角度记进 SMIL 的钟：撤掉之后太极就停在这儿 */
     if (dt > 0.04){
-      try {
-        if (diskEl && diskEl.setCurrentTime){
-          diskEl.setCurrentTime((w.t0 || 0) + dt);
-          SMIL_TOUCHED = 1;   /* 告诉 build：这一趟的钟已经拨好了，别再盖 */
-        }
-      } catch (error) {}
+      try { if (diskEl && diskEl.setCurrentTime) diskEl.setCurrentTime((w.t0 || 0) + dt); } catch (error) {}
     }
   }
   /* 起手那一刻，谁已经在八卦位上 —— 用来判断待会儿要不要演传送 */
@@ -5383,12 +5347,6 @@ var CX = 520, CY = 420;
     for (var k in HOLD){ if (HOLD[k]) return; }
     if (SPOT_Q.length) return;
     DISPATCH_WINDOW = 0;
-    /* 窗口关掉之后还藏着的那几格（既没被按住、也没轮上演）：让它们露出来。
-       不画这一遍，它们会一直停在隐身状态 —— 派发没成、或目标和对上的不是同一条，
-       都会落到这儿。 */
-    try {
-      if (diskEl && diskEl.querySelector('.g64.is-hidden')){ LAST_HTML = null; build(); }
-    } catch (error) {}
   }
 
   /* ───────────── 聚光 + 流光：合成一条时间轴 ─────────────
