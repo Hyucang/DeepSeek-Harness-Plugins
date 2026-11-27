@@ -372,6 +372,10 @@ var CX = 520, CY = 420;
      结果一到就翻蓝的话，后面的亮暗全建立在这一下突变上，看着一卡一卡。 */
   var PAINT_MEMO = {};
   var HOLD = {};
+  /* 本轮派发还悬着（起手 → 最后一位落定）。这一段里「盘上原先没有、现在冒出来」
+     的那一格，只能是这次派发新建的会话：它还没有「原来什么样」可言，
+     先按住候旨色，别让它在数据到的那一帧以运行蓝冒出来。 */
+  var DISPATCH_WINDOW = 0;
   /* 提前翻色：派发命中的那位如果本来就坐在八卦位上（「在位」那一段），
      它不必等数据推送 —— 结果一到就按运行蓝画。
      这样这一段动画取到的色就是蓝的，不再是格子上那点候旨橙。
@@ -396,6 +400,11 @@ var CX = 520, CY = 420;
   /* 「按住旧色」那一套现在不再启用（结果一到就翻蓝，见 api.spot），
      那么这一趟备忘就是白跑 —— 64 个格子挨个问 computedStyle 不便宜。
      真有人按住时才记。 */
+  /* 画之前盘上原本有哪几位：比 memo 更直接 —— memo 会被这一趟重拍，
+     拍完就分不出谁是「刚冒出来的」。 */
+  var HAD_IDS = snapRenderIds();
+  /* 这一趟被按成「候旨」的那几位（派发刚新建的）：卦位也先别露 */
+  var HIDDEN_FRESH = {};
   (function(){
     for (var hk in HOLD){ if (HOLD[hk]) { try { memoPaintNow(); } catch (error) {} return; } }
   })();
@@ -413,6 +422,40 @@ var CX = 520, CY = 420;
         var y = {};
         for (var k in x) y[k] = x[k];
         y.s = 'live';
+        y.unread = false;
+        return y;
+      });
+    }
+  } catch (error) {}
+
+  /* 刚冒出来的那一位（派发新建的会话），按候旨画。
+     以前是：数据一到先按运行蓝画一遍，紧接着 paintHolds 又把它按成候旨橙 ——
+     一蓝一橙跳一下，最后落定再蓝一下，一段动画变三次色。
+     既然它本来就没有「旧样」可保持，那就从第一帧起就是候旨，
+     等光落定（releasePaint）再一起翻蓝，中间只有一次变色。
+     认「没有旧样」用 memo 有没有（派发前拍的那一份），认「刚冒出来」用 HAD_IDS
+     （画之前盘上有没有它）—— memo 这一趟才重拍，拍完人人都有，分不出新老。 */
+  try {
+    HIDDEN_FRESH = {};
+    var freshOn = false;
+    for (var fi = 0; fi < SESS.length; fi++){
+      var fx = SESS[fi];
+      var fm = PAINT_MEMO[fx.id];
+      /* ① 被按住、而盘上从来没有过它的旧样 —— 那是这次派发新建的那一条。
+            不管它已经出现过几轮，只要还没落定，就一直按候旨画。
+         ② 还没被按住的那一瞬：窗口里新冒出来的在跑会话（数据比派发结果先到）。
+         有旧样的老会话不算 —— 它该「保持原来的颜色」，那是 paintHold 的事。 */
+      var heldFresh = Boolean(HOLD[fx.id]) && !(fm && fm.cls);
+      var winFresh = !HAD_IDS[fx.id] && DISPATCH_WINDOW && fx.s === 'live' && !fx.unread;
+      if (heldFresh || winFresh){ freshOn = true; HIDDEN_FRESH[fx.id] = 1; }
+    }
+    if (freshOn){
+      SESS = SESS.map(function(x){
+        if (!HIDDEN_FRESH[x.id]) return x;
+        if (x.s === 'wait' && !x.unread) return x;
+        var y = {};
+        for (var k in x) y[k] = x[k];
+        y.s = 'wait';
         y.unread = false;
         return y;
       });
@@ -1159,12 +1202,18 @@ var CX = 520, CY = 420;
     var gp = P(R_YAO[1], seat.a);
     var hitG = '<circle class="gua-hit" cx="' + f(gp[0]) + '" cy="' + f(gp[1]) + '" r="30" fill="transparent"/>';
     var guaOrigin = (ORIGIN && ORIGIN.kind === "session" && ids.indexOf(String(ORIGIN.id)) >= 0) ? " is-origin" : "";
+    /* 这一位上坐的全是「刚冒出来、还没到」的那几位：卦位先藏着。
+       赴位要的就是「先不在，光到了才现」—— 要是数据一到就先画出来，
+       哪怕画的是候旨橙，也是提前露了。等落定（releasePaint）摘 is-hidden 才现。
+       只要这一位上还有一条老会话，就不藏 —— 藏了是把人家也一起抹掉。 */
+    var hideFresh = ids.length > 0;
+    for (var gi = 0; gi < ids.length; gi++){ if (!HIDDEN_FRESH[ids[gi]]) { hideFresh = false; break; } }
     /* 来处：把这三爻原样复制一份，从原位往外扩、边扩边淡。
        色不用提醒色 —— 这一位本来是什么色（在跑是亮蓝、候旨是棕黄、
        安静是灰）就扩什么色，认的是「这一卦」而不是「一个统一的记号」。
        经卦不再有描边那一路，只有这一种。 */
     var guaOriginEcho = guaOrigin ? '<g class="gua-echo">' + d + '</g>' : '';
-    s.push('<g class="gua ' + st + guaOrigin + '"' +
+    s.push('<g class="gua ' + st + guaOrigin + (hideFresh ? ' is-hidden' : '') + '"' +
            ' data-trigram="' + seat.g + '" data-ids="' + ids.map(esc).join(",") + '"' +
            (ids.length === 0 ? ' data-empty="1"' : '') + '>' + hitG + guaOriginEcho + d + '</g>');
   });
@@ -3995,6 +4044,8 @@ var CX = 520, CY = 420;
        清掉，并强制下一次重画 —— 不然那几格会一直停在旧样上。 */
     HOLD = {};
     LIVE_EARLY = {};
+    /* 这一轮起手了：到最后一个落定之前，盘上新冒出来的那位都是这次新建的 */
+    DISPATCH_WINDOW = 1;
     LAST_HTML = null;
     spotTries = 0;
     spotSeatTries = 0;
@@ -4018,6 +4069,9 @@ var CX = 520, CY = 420;
   api.workStop = function(){
     WORK_WANT = false;
     workRelease();
+    /* 这一步一停，这一轮就算过去了：之后再冒出来的格子不再算「这次新建的」。
+       还在等落点的那几位由 HOLD 自己认，不受影响。 */
+    closeDispatchWindow();
   };
 
   /* ───────────── 派发完成：「找到了」 ─────────────
@@ -5095,7 +5149,11 @@ var CX = 520, CY = 420;
       if (waitLong.length){
         /* 连格子都还没有（会话还没上盘）：照旧慢等，别把这段动画吞了 */
         if (spotTries++ < 28) spotTimer = setTimeout(spotRun, 250);
-        else { SPOT_Q = []; spotTries = 0; spotSeatTries = 0; settleScan(); }
+        else {
+          /* 等到头也没上盘：放掉按着的色，别让那一位永远停在候旨上 */
+          for (var q1 = 0; q1 < SPOT_Q.length; q1++){ try { releasePaint(SPOT_Q[q1], { quiet: true }); } catch (error) {} }
+          SPOT_Q = []; spotTries = 0; spotSeatTries = 0; settleScan();
+        }
       } else if (spotSeatTries++ < 24){
         /* 只等落脚点：查得勤一点，数据一到位就开演，不拖 */
         spotTimer = setTimeout(spotRun, 60);
@@ -5107,11 +5165,13 @@ var CX = 520, CY = 420;
         for (var m = 0; m < rest.length; m++){
           var gm = spotGeomOf(rest[m]);
           if (gm) playSpot(gm);
+          else { try { releasePaint(rest[m], { quiet: true }); } catch (error) {} }
         }
       }
     } else {
       spotTries = 0;
       spotSeatTries = 0;
+      closeDispatchWindow();
     }
   }
 
@@ -5120,6 +5180,18 @@ var CX = 520, CY = 420;
      结果一到就把它翻成运行蓝，后面的亮暗全建立在这一下突变上，看着一卡一卡；
      所以先记住这一版盘上的「色与状」，派到的那几位按住不动，
      等整段动画落定（releasePaint）才一起翻。 */
+  function snapRenderIds(){
+    var out = {};
+    var root = diskEl;
+    if (!root){ try { root = shadow.querySelector('#disk'); } catch (error) { root = null; } }
+    if (!root) return out;
+    var cs = root.querySelectorAll('.g64[data-session]');
+    for (var i = 0; i < cs.length; i++){
+      var id = cs[i].getAttribute('data-session');
+      if (id) out[id] = 1;
+    }
+    return out;
+  }
   function memoPaintNow(){
     /* 首绘那一次 diskEl 还没赋上（它是 build 末尾才拿到的），
        所以这里不能只认 diskEl —— 否则第一次更新之前没有任何备忘可按住。 */
@@ -5133,6 +5205,9 @@ var CX = 520, CY = 420;
     for (var i = 0; i < cells.length; i++){
       var el = cells[i], id = el.getAttribute('data-session');
       if (!id) continue;
+      /* 正被按住的那几位，旧样以「派发前那一版」为准 ——
+         这一趟重拍不能用它现在的样子把旧样盖掉（那等于把自己按住的色当成原样）。 */
+      if (HOLD[id]) continue;
       var st = 'void';
       for (var k = 0; k < ST_TOKENS.length; k++){
         if (el.classList.contains(ST_TOKENS[k])) { st = ST_TOKENS[k]; break; }
@@ -5259,6 +5334,16 @@ var CX = 520, CY = 420;
     if (gua){
       try { gua.classList.remove('is-hidden'); } catch (error) {}
     }
+    /* 按着的都放完了：这一轮派发到此为止。窗口不关的话，往后任何一个
+       新冒出来的在跑会话都会被当成「刚派的」先画成候旨，等一次落定才翻蓝。 */
+    closeDispatchWindow();
+  }
+  /* 这一轮派发什么时候算过去：手上没有按着的、也没有还在等落点的。 */
+  function closeDispatchWindow(){
+    if (!DISPATCH_WINDOW) return;
+    for (var k in HOLD){ if (HOLD[k]) return; }
+    if (SPOT_Q.length) return;
+    DISPATCH_WINDOW = 0;
   }
 
   /* ───────────── 聚光 + 流光：合成一条时间轴 ─────────────
