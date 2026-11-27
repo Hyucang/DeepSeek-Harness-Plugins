@@ -451,7 +451,7 @@ window.__ModuleLoader__.load({
 
     const DISK_URL = '/workbench/disk.js';
     /** 盘脚本的版本号：每次改盘都改这里，浏览器就不会拿旧缓存。 */
-    const DISK_REV = '2026-11-27a16';
+    const DISK_REV = '2026-11-27a17';
     let diskApiPromise = null;
 
     /** Load the plain browser script once; it registers `window.DshDisk`. */
@@ -2792,6 +2792,10 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
       /* 启动时「恢复上次面板」做完没有。做完之前不记账，
          否则刚起来那一帧的 null 会把上一次的记录抹掉。 */
       let panelSettled = false;
+      /* 这一趟没能把盘放回来（宿主起得慢、面板还没注册）。
+         这种「没恢复成」不能当成「用户就是在会话页」—— 那会把记录抹掉，
+         从此每次启动都停在会话页，再也回不来。 */
+      let bootUnresolved = false;
 
       ctx.effect(() => {
         const BOOT_KEY = 'dsh-wb-boot-v1';
@@ -2821,6 +2825,10 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
         let waited = 0;
         let folded = 0;
         let restored = false;
+        /* 恢复的耐心：以前是 16 轮 × 150ms ≈ 2.4 秒。冷启动时宿主常常还没把
+           面板注册好（要读工作区、拉会话列表），2.4 秒很容易不够 —— 一不够就
+           会走下面那条「放手」，把「上次在哪块面板」抹掉。现在给到 60 轮 ≈ 9 秒。 */
+        const RESTORE_TRIES = 60;
         const boot = () => {
           waited += 1;
 
@@ -2836,8 +2844,9 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
                 restored = true;
               } catch (error) {
                 /* 面板没注册：可能刚起来还没好，也可能那个插件已经卸了。
-                   先当没注册继续等，等到次数用完就放手，别把人卡在空白上。 */
-                if (waited >= 16) restored = true;
+                   先当没注册继续等；等到次数用完就放手，但记下「这趟没恢复成」——
+                   别让「没恢复成」被当成「用户想在会话页」。 */
+                if (waited >= RESTORE_TRIES) { restored = true; bootUnresolved = true; }
               }
             }
           }
@@ -2846,11 +2855,11 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
           const width = sidebarWidth();
           const finish = () => {
             /* 面板还没恢复成功就再等一轮 —— 刚起来时 main 槽常常还空着 */
-            if (!restored && waited < 16) { setTimeout(boot, 150); return; }
+            if (!restored && waited < RESTORE_TRIES) { setTimeout(boot, 150); return; }
             panelSettled = true;
           };
           if (width === null) {
-            if (waited < 16) setTimeout(boot, 150);
+            if (waited < RESTORE_TRIES) setTimeout(boot, 150);
             else panelSettled = true;
             return;
           }
@@ -2875,8 +2884,8 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
           panelSettled = true;
         }
 
-        /* 万一重试环被什么打断，四秒后无论如何放开记账，别让它永远不记 */
-        const guard = setTimeout(() => { panelSettled = true; }, 4000);
+        /* 万一重试环被什么打断，等得比上面那圈更久一点再放开记账，别让它永远不记 */
+        const guard = setTimeout(() => { panelSettled = true; }, 12000);
         return () => { try { clearTimeout(guard); } catch (error) {} };
       }, 'workbench: boot, panel and sidebar');
 
@@ -2887,6 +2896,13 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
           if (!panelSettled) return;
           const here = activePanelFromStore();
           if (!here.known) return;
+          /* 这趟启动没能把盘放回来、而且人现在也没进盘：
+             不能拿这一下当「他想留在会话页」，否则记录被抹掉，下次启动又回不来。
+             等他自己点进盘一次（`activePanelId` 变成面板）再恢复正常记账。 */
+          if (bootUnresolved) {
+            if (here.id === null) return;
+            bootUnresolved = false;
+          }
           const next = here.id === null ? '' : String(here.id);
           if (next === lastSaved) return;             /* 同值不重复落盘 */
           lastSaved = next;
