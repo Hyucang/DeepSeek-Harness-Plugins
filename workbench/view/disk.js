@@ -4747,10 +4747,14 @@ var CX = 520, CY = 420;
       beam.setAttribute('stroke-dasharray', '17 100');
       beam.setAttribute('opacity', '0');
       group.appendChild(beam);
+      /* 位移一律 linear：从重卦位到八卦位匀速飞。
+         先前用的是 cubic-bezier(.14,.72,.3,1)，起步 780px/s、末段只剩 20px/s，
+         尾虽晚 80ms 出发，末段那点速度差只折算成 1px —— 看着就是「两发同时到」。
+         匀速之后，80ms 恒定等于约 18px（169px 行程），全程都分得开。 */
       spotRunAnim(beam, [
         { strokeDashoffset: '17' },
         { strokeDashoffset: '-83' },
-      ], { duration: FLY, easing: 'cubic-bezier(.14,.72,.3,1)', fill: 'forwards' });
+      ], { duration: FLY, easing: 'linear', fill: 'forwards' });
       /* 三样在**飞行途中一律不淡**：只在起手的头一小段亮起来，
          到了八卦位还是实的 —— 淡出交给落地那一下统一做。
          以前光条末段淡到 0、尾巴全程往 0 掉，飞到半路颜色就虚了，
@@ -4768,11 +4772,14 @@ var CX = 520, CY = 420;
         { transform: 'translate(0px,0px)', opacity: 0 },
         { transform: 'translate(' + f(dx * .1) + 'px,' + f(dy * .1) + 'px)', opacity: 1, offset: .1 },
         { transform: 'translate(' + f(dx) + 'px,' + f(dy) + 'px)', opacity: 1 },
-      ], { duration: FLY, easing: 'cubic-bezier(.14,.72,.3,1)', fill: 'forwards' });
+      ], { duration: FLY, easing: 'linear', fill: 'forwards' });
 
-      /* 尾：与头同大、一样的实心，只是晚 80ms 出发 ——
-         80ms 在 760ms 里是一成行程，落地时它落在头后面一小段，看得见，不并进去。
-         起手 60ms 内亮到实心，之后一路不变，到站还是那颗点。
+      /* 尾：与头同大、一样的实心，只是晚 80ms 出发。
+         关键帧必须与头**逐帧一致**（连那个 10% 的中间点也要有），位移曲线才一模一样，
+         尾到哪儿都恰好比头落后 80ms 的行程。
+         先前这里少了 transform 的中间点，只留一个 offset .08 的 opacity 帧 ——
+         那一帧把缓动切成了两段，尾前段抢跑（80ms 走 48px，头同期只有 27px），
+         几十毫秒就把出发的差距追平，看着就是「两发同时到」。
          fill 用 both：那 80ms 的等待里它得是「还没出现」，
          否则会先在重卦位亮一颗、等动画开始又灭掉重亮。 */
       var tail = spotCircle(px, py, 3.4, color, 0, 0);
@@ -4780,9 +4787,9 @@ var CX = 520, CY = 420;
       group.appendChild(tail);
       spotRunAnim(tail, [
         { transform: 'translate(0px,0px)', opacity: 0 },
-        { opacity: 1, offset: .08 },
+        { transform: 'translate(' + f(dx * .1) + 'px,' + f(dy * .1) + 'px)', opacity: 1, offset: .1 },
         { transform: 'translate(' + f(dx) + 'px,' + f(dy) + 'px)', opacity: 1 },
-      ], { duration: FLY, delay: TAIL_LAG, easing: 'cubic-bezier(.14,.72,.3,1)', fill: 'both' });
+      ], { duration: FLY, delay: TAIL_LAG, easing: 'linear', fill: 'both' });
 
       /* ⑤ 落地 */
       setTimeout(function(){
