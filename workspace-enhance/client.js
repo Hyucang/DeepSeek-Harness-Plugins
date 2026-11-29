@@ -107,6 +107,32 @@ window.__ModuleLoader__.load({
         }
 
         /**
+         * 主区域此刻是不是停在某块面板上（比如八卦盘），而不是一条会话。
+         *
+         * 宿主约定：layout.panelInfo 的 activePanelId 为 null 就是「正在看会话」，
+         * 非 null 就是「正在看那块面板」。选择记录（ui.selection）不会随后者清空 ——
+         * 它记的是「上次打开的是哪条会话」，在盘上根本看不出人在看盘。
+         * 所以在盘上删会话时，凭 selection 会误判成「正在看它」，进而把人拽走。
+         *
+         * @returns {{known: boolean, id: (string|null|undefined)}}
+         *   known 为假表示拿不到这个字段，退回原来的保守判断。
+         */
+        function panelState() {
+          try {
+            const info = ctx.layout && ctx.layout.panelInfo;
+            if (info && typeof info.getSnapshot === 'function') {
+              const snapshot = info.getSnapshot();
+              if (snapshot && typeof snapshot === 'object' && 'activePanelId' in snapshot) {
+                return { known: true, id: snapshot.activePanelId };
+              }
+            }
+          } catch (error) {
+            /* 没有这个字段就退回原来的判断 */
+          }
+          return { known: false, id: null };
+        }
+
+        /**
          * 删当前会话之前先切走主面板。
          * openSession 是同步方法，参数必须是 sessionId 字符串；传
          * { kind: 'session', sessionId } 会被 resolveTarget 当成子代理地址，
@@ -164,7 +190,17 @@ window.__ModuleLoader__.load({
           const name = displayTitle || sessionId;
           if (!window.confirm(`确定删除会话「${name}」？删除后无法恢复。`)) return;
 
-          if (currentSessionId() === sessionId && !moveAwayFrom(sessionId)) {
+          /* 只有「主区域真的停在这条会话上」才需要先切走 ——
+             不切的话，删完输入框会停在「会话不可用」。
+             在面板上（八卦盘、任务板…）不需要切：人看的是面板，
+             会话被删顶多是盘上少一格，把他拽到新会话页是没有道理的。
+             ui.selection 在这里帮不上忙 —— 它记着上次打开的会话，
+             哪怕人已经回了盘，它也不会清空。 */
+          const panel = panelState();
+          /* 只有拿到一个真面板 id 才算「人在面板上」。空串/拿不到都按「在看会话」处理，
+             退回原来的保守做法 —— 宁可多切一次，也别让人停在一条已经删掉的会话上。 */
+          const onPanel = panel.known && typeof panel.id === 'string' && panel.id !== '';
+          if (!onPanel && currentSessionId() === sessionId && !moveAwayFrom(sessionId)) {
             window.alert('无法切换主面板，已取消删除，以免界面停在已删除的会话上。');
             return;
           }
@@ -179,8 +215,9 @@ window.__ModuleLoader__.load({
               console.log('[workspace-enhance] 已删除会话', sessionId, result.removed);
               // 兜底：无论前面的判断有没有命中，主面板若仍指向已删会话，立刻清掉。
               // 放在 handleSessionRemoved 之前，避免旧引用被标记成 removed 后残留。
+              // 人在面板上时不清 —— 那一下会把主区域从面板上摘下来，正是要避免的跳转。
               const ui = ctx.get('uiWorkspace');
-              if (ui?.mainReference?.sessionId === sessionId && typeof ui.clearMain === 'function') {
+              if (!onPanel && ui?.mainReference?.sessionId === sessionId && typeof ui.clearMain === 'function') {
                 try {
                   ui.clearMain();
                 } catch (error) {
