@@ -359,7 +359,27 @@ export function applyDispatch(ctx, options = {}) {
     return removed
   }
 
-  async function composePrompt(text, manifest, delivered) {
+  /** 把 aliases 里的触发词挂回各自的会话上：模型看见「开始任务 → 某条」才知道该落哪儿。 */
+  function attachTriggers(rows) {
+    const aliases = readAliases()
+    if (aliases.length === 0) return rows
+    for (const row of rows) row.triggers = []
+    for (const alias of aliases) {
+      const triggers = Array.isArray(alias && alias.triggers) ? alias.triggers : []
+      if (triggers.length === 0) continue
+      let target = null
+      try { target = findByLabel(rows, alias.target) } catch { target = null }
+      if (target === null || target === undefined) continue
+      if (!Array.isArray(target.triggers)) target.triggers = []
+      for (const word of triggers) {
+        const one = String(word || '').trim()
+        if (one !== '' && target.triggers.indexOf(one) < 0) target.triggers.push(one)
+      }
+    }
+    return rows
+  }
+
+  async function composePrompt(text, manifest, delivered, rows) {
     const rules = (await ensureCompactRules()).trim()
     const lines = [
       '【派发规矩】',
@@ -368,6 +388,22 @@ export function applyDispatch(ctx, options = {}) {
       '【本次请求】',
       text,
     ]
+    /* 在册会话：模型此前只看得见标题，等于只看见门牌号、看不见屋里有没有人。
+       补上「在跑/停着」和「最后在说什么」，它才判断得出该落在哪条上。
+       顺带把触发词也摆出来 —— 别名表里配过的，一眼就知道是它的活。 */
+    if (Array.isArray(rows) && rows.length > 0) {
+      const CAP = 40
+      const shown = rows.slice(0, CAP)
+      lines.push('', '【在册会话】')
+      lines.push('只能从这里挑；看不准的，用工具去看全文再说。')
+      for (const row of shown) {
+        const bits = [row.workspace + '/' + (row.title || '(无标题)'), row.running ? '在跑' : '停着']
+        if (row.recent) bits.push('最近：' + row.recent)
+        if (Array.isArray(row.triggers) && row.triggers.length > 0) bits.push('触发词：' + row.triggers.join('、'))
+        lines.push('- ' + bits.join(' · '))
+      }
+      if (rows.length > CAP) lines.push('（还有 ' + (rows.length - CAP) + ' 条没列出来）')
+    }
     /* 前半段已经由确定性路由投妥的那几条，得告诉模型 ——
        不然它会把整段再派一遍，目标会话里就多出一条重复的。 */
     if (Array.isArray(delivered) && delivered.length > 0) {
@@ -627,18 +663,84 @@ export function applyDispatch(ctx, options = {}) {
     return rows
   }
 
+  /** 一条会话最后说的那句话（用户或助手），压成一行、截断。 */
+  function lastLineOf(snapshot) {
+    const events = (snapshot && snapshot.events) || []
+    for (let i = events.length - 1; i >= 0; i--) {
+      const event = events[i]
+      if (!event || typeof event.type !== 'string') continue
+      if (event.type !== 'user/message' && event.type !== 'assistant/message') continue
+      const blocks = Array.isArray(event.data && event.data.content) ? event.data.content : []
+      const text = blocks
+        .filter((block) => block && block.type === 'text' && typeof block.text === 'string')
+        .map((block) => block.text)
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+      if (text !== '') return text.slice(0, 44)
+    }
+    return ''
+  }
+
+  /**
+   * 给最近活动的几条补一句「最近在说什么」。
+   * 派活时模型只能看见标题，等于只看见门牌号、看不见屋里有没有人；
+   * 补上这一句，它才判断得出该落在哪条上。
+   * 只补最近活动的几条、每条最多等 400ms —— 台账是派发的前置，不能被它拖住。
+   */
+  async function recentLines(rows, limit) {
+    const out = new Map()
+    const query = service('sessionQuery')
+    if (query === undefined || typeof query.readSurface !== 'function') return out
+    const top = rows
+      .slice()
+      .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
+      .slice(0, limit)
+    await Promise.all(top.map(async (row) => {
+      try {
+        const snapshot = await Promise.race([
+          query.readSurface(row.sessionId),
+          new Promise((resolve) => setTimeout(() => resolve(null), 400)),
+        ])
+        const line = lastLineOf(snapshot)
+        if (line !== '') out.set(row.sessionId, line)
+      } catch {
+        /* 单条读不到就算了，摘要只是锦上添花 */
+      }
+    }))
+    return out
+  }
+
+  /** 只在真要交给模型前补一次：把这几位「最近一句」填进去。 */
+  async function fillRecent(rows, limit) {
+    try {
+      const recent = await recentLines(rows, limit)
+      for (const row of rows) {
+        const line = recent.get(row.sessionId)
+        if (line !== undefined) row.recent = line
+      }
+    } catch {
+      /* 拿不到就没有这一栏 */
+    }
+    return rows
+  }
+
   async function buildLedgerRows() {
     const registry = service('workspaceRegistry')
     const controller = service('sessionController')
     const query = service('sessionQuery')
     if (registry === undefined) return []
     const workspaces = typeof registry.list === 'function' ? registry.list() || [] : []
-    let running = new Map()
+    /* 会话摘要：运行状态与「最后什么时候动过」都在这里。
+       子会话由父会话带着走，不进台账 —— 派给它是错投。 */
+    const summaries = new Map()
     try {
       const listed = controller === undefined ? null : await controller.list({})
-      running = new Map(((listed && listed.items) || []).map((item) => [item.sessionId, !!item.running]))
+      for (const item of (listed && listed.items) || []) {
+        if (item && typeof item.sessionId === 'string') summaries.set(item.sessionId, item)
+      }
     } catch {
-      running = new Map()
+      /* 摘要拿不到就按「停着、无时间」处理 */
     }
     const ids = []
     for (const workspace of workspaces) for (const id of workspace.sessionIds || []) ids.push(id)
@@ -659,15 +761,26 @@ export function applyDispatch(ctx, options = {}) {
     for (const workspace of workspaces) {
       for (const id of workspace.sessionIds || []) {
         if (archived.has(String(id))) continue
+        const summary = summaries.get(id)
+        if (summary !== undefined) {
+          if (summary.origin === 'subagent' || summary.parentSessionId) continue
+          /* 空白会话（建了还没说过话）：让模型派给它是错投，
+             真要新建由「新建一个…」那句话去开，不靠指名。 */
+          if (summary.blank === true) continue
+        }
         const title = titles.get(id) || ''
         rows.push({
           sessionId: id,
           workspace: String(workspace.title || workspace.name || ''),
           title,
-          running: running.get(id) === true,
+          updatedAt: summary && Number.isFinite(summary.updatedAt) ? summary.updatedAt : 0,
+          running: Boolean(summary && summary.running),
+          recent: '',
         })
       }
     }
+    /* 最近在说什么：留给「要交给模型」的时候补（见 fillRecent）。
+       确定性路由用不着，全命中时也就不必白等这几百毫秒。 */
     return rows
   }
 
@@ -696,11 +809,19 @@ export function applyDispatch(ctx, options = {}) {
    * 确定性路由：不叫模型，只看触发词 / 「工作区/标题」/ 标题 / id 前缀。
    * 命中就返回目标，没命中返回 null（交给模型那条路）。
    */
+  /**
+   * 确定性路由：不叫模型，只看触发词 / 「工作区/标题」/ 标题。
+   * 命中就返回目标，没命中返回 null（交给模型那条路）。
+   *
+   * 命中多个时**不猜**：把候选一起带回来（candidates）。
+   * 「开始任务」这种触发词，好几条会话都可能配过 —— 以前是取第一个命中，
+   * 等于静默投给碰巧排在前面的那条，投错了还查不出来。
+   */
   function routeDeterministic(rows, text) {
     const body = String(text || '')
     if (body.trim() === '') return null
     const aliases = readAliases()
-    let best = null
+    const hits = []
     for (const alias of aliases) {
       const triggers = Array.isArray(alias && alias.triggers) ? alias.triggers : []
       const hit = triggers.some((word) => String(word || '') !== '' && body.includes(String(word)))
@@ -708,15 +829,26 @@ export function applyDispatch(ctx, options = {}) {
       const row = findByLabel(rows, alias.target)
       if (row === null) continue
       const strength = triggers.filter((word) => body.includes(String(word))).length
-      if (best === null || strength > best.strength) best = { row, strength, kind: 'trigger' }
+      hits.push({ row, strength })
     }
-    if (best !== null) return { row: best.row, kind: best.kind }
-    // 「工作区/标题」整串出现
-    for (const row of rows) {
+    if (hits.length > 0) {
+      const max = hits.reduce((top, one) => Math.max(top, one.strength), 0)
+      const uniq = []
+      for (const one of hits) {
+        if (one.strength !== max) continue
+        if (uniq.some((kept) => kept.row.sessionId === one.row.sessionId)) continue
+        uniq.push(one)
+      }
+      if (uniq.length === 1) return { row: uniq[0].row, kind: 'trigger' }
+      return { row: uniq[0].row, kind: 'trigger', candidates: uniq.map((one) => one.row) }
+    }
+    /* 「工作区/标题」整串出现：同名的那几条一起算，别拿第一条充数 */
+    const labelHits = rows.filter((row) => {
       const label = String(row.title || '').trim()
-      if (label.length < 2) continue
-      if (body.includes(row.workspace + '/' + label)) return { row, kind: 'label' }
-    }
+      return label.length >= 2 && body.includes(row.workspace + '/' + label)
+    })
+    if (labelHits.length === 1) return { row: labelHits[0], kind: 'label' }
+    if (labelHits.length > 1) return { row: labelHits[0], kind: 'label', candidates: labelHits }
     /* 只认标题：三字以下不算 —— 「话题」这种两个字的标题，随便一句话都能沾上，
        猜错的代价比多叫一次模型大得多。剩下的交给模型去查内容。 */
     const byTitle = rows
@@ -729,6 +861,7 @@ export function applyDispatch(ctx, options = {}) {
       const first = byTitle[0]
       const tie = byTitle.filter((row) => row.title.length === first.title.length && row.sessionId !== first.sessionId)
       if (tie.length === 0) return { row: first, kind: 'title' }
+      return { row: first, kind: 'title', candidates: [first].concat(tie) }
     }
     return null
   }
@@ -762,6 +895,33 @@ export function applyDispatch(ctx, options = {}) {
      只在本轮派发开着的时候记；精炼不记（它不针对某条会话）。 */
   let targets = []
   let dispatchOpen = false
+
+  /* 待确认的派发单：命中多个候选时不猜，先挂在这儿等人点。
+     只存原文与那一单的设置，五分钟没人理就作废。 */
+  const pendingPlans = new Map()
+  const PLAN_TTL = 5 * 60 * 1000
+  function sweepPlans() {
+    const now = Date.now()
+    for (const [key, one] of pendingPlans) {
+      if (now - one.at > PLAN_TTL) pendingPlans.delete(key)
+    }
+  }
+  /* 给界面看的精简计划：不带整条台账，只留能显示、能选的字段。
+     index 是这一条在本单里的序号 —— 界面回执用它把选择对回来，
+     不要用文本对：文本会被截断、空白会被压，对不上就把人的选择丢了。 */
+  function briefPlan(plan) {
+    return plan.map((one, index) => ({
+      index,
+      text: String(one.text || '').replace(/\s+/g, ' ').trim().slice(0, 160),
+      kind: one.kind,
+      target: one.row
+        ? { sessionId: one.row.sessionId, workspace: one.row.workspace, title: one.row.title || '' }
+        : null,
+      candidates: Array.isArray(one.candidates)
+        ? one.candidates.map((row) => ({ sessionId: row.sessionId, workspace: row.workspace, title: row.title || '' }))
+        : null,
+    }))
+  }
   function noteTarget(id) {
     const key = String(id ?? '')
     if (key === '') return
@@ -827,48 +987,88 @@ export function applyDispatch(ctx, options = {}) {
     return lines.join('\n')
   }
 
-  async function runDispatch(text, images, keep) {
+  async function runDispatch(text, images, keep, more) {
     const parts = Array.isArray(images) ? images : []
     const controller = service('sessionController')
     const canSend = controller !== undefined && typeof controller.prompt === 'function'
     const delivered = []
     const failures = []
     let rest = String(text || '')
+    /* 确认过的那一单：block 原文 → 人在界面上点的目标 */
+    const resolved = (more && more.resolved && typeof more.resolved === 'object') ? more.resolved : null
 
-    /* 带图的不走确定性路由：图只有模型那条路能带过去。 */
-    if (parts.length === 0 && canSend) {
-      let rows = []
+    /* 台账先读一遍：路由要用，交给模型时也要用。
+       派发这一刻重新读（不走 10 秒缓存）—— 否则刚删完就再发，会照旧派给那条已经删掉的会话。
+       派发本来就不频繁，读一次不亏。 */
+    let rows = []
+    if (canSend) {
       try {
-        /* 派发这一刻重新读一遍：10 秒的缓存会让人刚删完就再发，
-           结果照旧派给那条已经删掉的会话。派发本来就不频繁，读一次不亏。 */
         rows = await ledgerRows({ fresh: true })
       } catch (error) {
         console.warn('[workbench] 台账读不到，这一轮全交给模型：', error && error.message ? error.message : error)
       }
+    }
 
-      /* 逐条分流：能定死的先投出去，定不下来的才留给模型。
-         以前是「有一条没中，整条就退回去叫模型」，前面算好的那几条白费了。 */
+    /* 带图的不走确定性路由：图只有模型那条路能带过去。 */
+    if (parts.length === 0 && canSend) {
       const items = splitNumbered(text)
       const blocks = items.length >= 2 ? items : [String(text || '')]
       const inviting = wantsNewSession(text)
-      const left = []
 
-      for (const block of blocks) {
+      /* 第一趟只算不投：先把每条的去处定下来。
+         row = 定死了可以直接投；ask = 命中多个候选，得人来点；
+         model = 定不下来，交给调度台。 */
+      const plan = []
+      for (let bi = 0; bi < blocks.length; bi++) {
+        const block = blocks[bi]
+        const picked = resolved ? String(resolved[String(bi)] || '') : ''
+        if (picked !== '') {
+          const row = rows.find((one) => one.sessionId === picked) || null
+          if (row !== null) { plan.push({ text: block, kind: 'row', row }); continue }
+        }
         /* 「新建一个…」这类话注定要开会话，别抢着按标题投 */
-        if (inviting || rows.length === 0) { left.push(block); continue }
+        if (inviting || rows.length === 0) { plan.push({ text: block, kind: 'model' }); continue }
         const hit = routeDeterministic(rows, block)
         if (hit === null || !hit.row || String(hit.row.sessionId || '') === '') {
-          left.push(block)
-          continue
+          plan.push({ text: block, kind: 'model' }); continue
         }
-        const sent = await deliverTo(controller, hit.row.sessionId, block)
+        if (Array.isArray(hit.candidates) && hit.candidates.length > 1) {
+          plan.push({ text: block, kind: 'ask', candidates: hit.candidates }); continue
+        }
+        plan.push({ text: block, kind: 'row', row: hit.row })
+      }
+
+      /* 有要问的：这一单原样挂起，一条都不投。
+         宁可多一次确认，也不静默投给碰巧排在前面的那条 ——
+         消息进了错的会话是撤不回来的。 */
+      if (!resolved && plan.some((one) => one.kind === 'ask')) {
+        const planId = randomUUID()
+        sweepPlans()
+        pendingPlans.set(planId, { text: String(text || ''), keep: keep === true, at: Date.now() })
+        return {
+          needConfirm: true,
+          planId,
+          plan: briefPlan(plan),
+          sessionId: '',
+          reply: '',
+          kept: false,
+          routeKind: 'confirm',
+        }
+      }
+
+      /* 逐条分流：能定死的投出去，定不下来的才留给模型。
+         以前是「有一条没中，整条就退回去叫模型」，前面算好的那几条白费了。 */
+      const left = []
+      for (const one of plan) {
+        if (one.kind !== 'row' || !one.row) { left.push(one.text); continue }
+        const sent = await deliverTo(controller, one.row.sessionId, one.text)
         if (sent.ok) {
-          delivered.push({ row: hit.row, text: block, note: sent.reason })
-          noteTarget(hit.row.sessionId)
+          delivered.push({ row: one.row, text: one.text, note: sent.reason })
+          noteTarget(one.row.sessionId)
         } else {
           /* 投不进去：把原因记下来，这一条也交回模型 —— 它还能新开一条。 */
-          failures.push({ row: hit.row, reason: sent.reason })
-          left.push(block)
+          failures.push({ row: one.row, reason: sent.reason })
+          left.push(one.text)
         }
       }
 
@@ -883,9 +1083,16 @@ export function applyDispatch(ctx, options = {}) {
       rest = left.length === 1 ? left[0] : left.map((one, i) => (i + 1) + '、' + one).join('\n')
     }
 
+    /* 真有活儿要交给模型了：这时候才补「最近一句」和触发词 ——
+       全命中那一趟一步都不必付。 */
+    if (rows.length > 0) {
+      attachTriggers(rows)
+      await fillRecent(rows, 12)
+    }
+
     const { token, manifest } = beginAttachments(images)
     try {
-      const result = await runOnce(await composePrompt(rest, manifest, delivered), preset, images, keep, token)
+      const result = await runOnce(await composePrompt(rest, manifest, delivered, rows), preset, images, keep, token)
       /* 前半段已经投妥/投失败的，也得写进回执 —— 不然用户只看到模型那一半。 */
       if (delivered.length > 0 || failures.length > 0) {
         const head = receiptOf(delivered, failures)
@@ -1085,6 +1292,20 @@ export function applyDispatch(ctx, options = {}) {
     appendLog({ role: 'user', text: said, at: startedAt })
     try {
       const result = await runDispatch(text === '' ? '（见附图）' : text, images, body.keep === true)
+      /* 有歧义：一个字都没投，先把清单交回去等人点。
+         这一趟不进日志 —— 它不是一次「说过的话」，是一次待决。 */
+      if (result.needConfirm === true) {
+        sendJson(res, 200, {
+          ok: true,
+          needConfirm: true,
+          planId: result.planId,
+          plan: result.plan,
+          reply: '',
+          targets: [],
+          ms: Date.now() - startedAt,
+        })
+        return
+      }
       const tail = result.kept === true ? '（会话留着）' : ''
       const reply = (result.reply !== '' ? result.reply : '（调度台没有回复）') + tail
       const log = appendLog({ role: 'assistant', text: reply, at: Date.now(), sessionId: result.sessionId })
@@ -1107,6 +1328,65 @@ export function applyDispatch(ctx, options = {}) {
       inFlight.delete(ticket)
     }
   }, 'send route')
+
+  /* 确认那一单：人把每个问号点成了目标，这才真派。
+     整单重跑一遍（此前一条都没投），把点的结果当「已经定死的」喂回去。 */
+  route('/dispatcher/confirm', async (req, res) => {
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+      return
+    }
+    const body = await readJsonBody(req, 256 * 1024)
+    const planId = String(body.planId || '')
+    const plan = pendingPlans.get(planId)
+    if (plan === undefined) {
+      sendJson(res, 410, { ok: false, error: '这一单已经过期，重新发一次吧' })
+      return
+    }
+    pendingPlans.delete(planId)
+    if (active >= MAX_ACTIVE) {
+      sendJson(res, 409, { ok: false, error: '同时派发太多，等一条跑完再发' })
+      return
+    }
+    /* 界面回的是 [{ index, sessionId }]：用这一条在本单里的序号对回去 */
+    const resolved = {}
+    for (const one of Array.isArray(body.picks) ? body.picks : []) {
+      if (!one) continue
+      const index = Number(one.index)
+      const id = String(one.sessionId || '')
+      if (Number.isInteger(index) && index >= 0 && id !== '') resolved[String(index)] = id
+    }
+    active += 1
+    targets = []
+    dispatchOpen = true
+    const startedAt = Date.now()
+    const ticket = randomUUID()
+    inFlight.set(ticket, { said: plan.text, at: startedAt })
+    appendLog({ role: 'user', text: plan.text, at: startedAt })
+    try {
+      const result = await runDispatch(plan.text, [], plan.keep === true, { resolved })
+      const tail = result.kept === true ? '（会话留着）' : ''
+      const reply = (result.reply !== '' ? result.reply : '（调度台没有回复）') + tail
+      const log = appendLog({ role: 'assistant', text: reply, at: Date.now(), sessionId: result.sessionId })
+      sendJson(res, 200, {
+        ok: true,
+        reply,
+        sessionId: result.sessionId,
+        targets: targets.slice(),
+        ms: Date.now() - startedAt,
+        log,
+      })
+    } catch (error) {
+      const message = String(error && error.message ? error.message : error)
+      const reply = '派发失败：' + message
+      const log = appendLog({ role: 'assistant', text: reply, at: Date.now() })
+      sendJson(res, 200, { ok: false, error: message, reply, targets: targets.slice(), log })
+    } finally {
+      active -= 1
+      dispatchOpen = false
+      inFlight.delete(ticket)
+    }
+  }, 'confirm route')
 
   console.log('[workbench] 派发已就绪：' + workspacePath + '（预设 ' + preset + '）')
 

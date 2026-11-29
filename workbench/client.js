@@ -50,6 +50,8 @@ window.__ModuleLoader__.load({
       seatCount: '{n} 个会话',
       dispatchTitle: '派发',
       dispatchPlaceholder: '说一件事，派给对应的会话…（回车派发，Shift+回车换行；图可直接粘贴、拖入）',
+      confirmTitle: '派给谁',
+      confirmSend: '确认派出',
       imgPick: '图片',
       imgDrop: '松手就贴上',
       imgType: '这个格式看不了，只收 PNG / JPG / WebP / GIF。',
@@ -108,6 +110,8 @@ window.__ModuleLoader__.load({
       seatCount: '{n} sessions',
       dispatchTitle: 'Dispatch',
       dispatchPlaceholder: 'Say one thing and it routes it… (Enter to dispatch, Shift+Enter for a new line; paste or drop images)',
+      confirmTitle: 'Where should it go',
+      confirmSend: 'Send it',
       imgPick: 'Image',
       imgDrop: 'Drop to attach',
       imgType: 'That format is not readable — PNG / JPG / WebP / GIF only.',
@@ -801,6 +805,18 @@ window.__ModuleLoader__.load({
           });
           const body = await response.json().catch(() => ({}));
           if (!response.ok || body.ok !== true) throw new Error(body.error || body.reason || ('HTTP ' + response.status));
+          /* 命中多个候选：一个字都还没投，先把清单拿回来让人点。
+             这条不是失败，所以不红闪、也不把原文塞回去。 */
+          if (body.needConfirm === true) {
+            if (typeof props.onNeedConfirm === 'function') {
+              props.onNeedConfirm({
+                planId: String(body.planId || ''),
+                plan: Array.isArray(body.plan) ? body.plan : [],
+                text: order.text,
+              });
+            }
+            return;
+          }
           /* 真派给了哪几条会话：盘上要拿它演「找到了」 */
           const targets = Array.isArray(body.targets) ? body.targets : [];
           if (typeof props.onDispatchEnd === 'function') props.onDispatchEnd(true, targets);
@@ -970,6 +986,123 @@ window.__ModuleLoader__.load({
             }, '×'),
           ),
           props.children,
+        ),
+      );
+    }
+
+    /** 有歧义的那一单：命中多个候选时不猜，把清单摆出来让人点。
+        一个字都还没投 —— 这一步只是把「打算怎么派」摊开。 */
+    function ConfirmSheet(props) {
+      const t = typeof props.t === 'function' ? props.t : (key) => key;
+      const plan = Array.isArray(props.plan) ? props.plan : [];
+      /* 候选默认选第一个：多数时候第一条就是对的，人只需扫一眼；
+         要换再点。全都要手动选反而慢。 */
+      const [picks, setPicks] = useState(() => {
+        const init = {};
+        for (const one of plan) {
+          if (one && one.kind === 'ask' && Array.isArray(one.candidates) && one.candidates.length > 0) {
+            init[String(one.index)] = String(one.candidates[0].sessionId || '');
+          }
+        }
+        return init;
+      });
+      const [busy, setBusy] = useState(false);
+      const [error, setError] = useState('');
+
+      const closeRef = useRef(props.onClose);
+      closeRef.current = props.onClose;
+      useEffect(() => {
+        const onKey = (event) => {
+          if (event.key !== 'Escape') return;
+          const close = closeRef.current;
+          if (typeof close === 'function') close();
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+      }, []);
+
+      const labelOf = (row) => {
+        if (!row) return '';
+        const title = row.title === '' || row.title === undefined ? '(无标题)' : row.title;
+        return row.workspace ? row.workspace + '/' + title : title;
+      };
+
+      const submit = async () => {
+        if (busy) return;
+        setBusy(true);
+        setError('');
+        /* 和直接派那条路一样：盘上重新起手（扫描、停太极），
+           刚才挂起时停掉的那一套在这里接回来。 */
+        if (typeof props.onStart === 'function') props.onStart();
+        const list = Object.keys(picks).map((index) => ({ index: Number(index), sessionId: picks[index] }));
+        try {
+          const response = await fetch('/dispatcher/confirm', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-dsh-client': '1' },
+            body: JSON.stringify({ planId: props.planId, picks: list }),
+          });
+          const body = await response.json().catch(() => ({}));
+          if (!response.ok || body.ok !== true) throw new Error(body.error || body.reason || ('HTTP ' + response.status));
+          const targets = Array.isArray(body.targets) ? body.targets : [];
+          if (typeof props.onDone === 'function') props.onDone(true, targets);
+        } catch (cause) {
+          setError(String(cause && cause.message ? cause.message : cause));
+          setBusy(false);
+        }
+      };
+
+      return h('div', {
+        className: 'dsh-wb-mask',
+        onClick: (event) => {
+          if (event.target === event.currentTarget) props.onClose();
+        },
+      },
+        h('div', { className: 'dsh-wb-dlg', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('confirmTitle') },
+          h('div', { className: 'dsh-wb-dlg-head' },
+            h('span', { className: 'dsh-wb-dlg-title' }, t('confirmTitle')),
+            h('button', { type: 'button', className: 'dsh-wb-dlg-x', onClick: props.onClose, 'aria-label': 'close' }, '×'),
+          ),
+          h('div', { style: { maxHeight: '48vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '12px' } },
+            plan.map((one, index) => h('div', {
+              key: index,
+              style: { display: 'flex', flexDirection: 'column', gap: '6px' },
+            },
+              h('div', { style: { fontSize: '13px', lineHeight: 1.5, opacity: 0.82, wordBreak: 'break-word' } }, one.text),
+              one.kind === 'ask'
+                ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px' } },
+                    (one.candidates || []).map((row) => {
+                      const id = String(row.sessionId || '');
+                      const on = picks[String(one.index)] === id;
+                      return h('button', {
+                        key: id,
+                        type: 'button',
+                        className: 'dsh-wb-dlg-btn' + (on ? ' is-primary' : ''),
+                        style: { fontSize: '12px' },
+                        onClick: () => setPicks((prev) => {
+                          const next = {};
+                          for (const key of Object.keys(prev)) next[key] = prev[key];
+                          next[String(one.index)] = id;
+                          return next;
+                        }),
+                      }, labelOf(row));
+                    }),
+                  )
+                : h('div', { style: { fontSize: '12px', opacity: 0.62 } },
+                    one.kind === 'row' && one.target
+                      ? '→ ' + labelOf(one.target)
+                      : '→ 交给调度台判断'),
+            )),
+          ),
+          error === '' ? null : h('p', { className: 'dsh-wb-dlg-error' }, error),
+          h('div', { className: 'dsh-wb-dlg-actions' },
+            h('button', { type: 'button', className: 'dsh-wb-dlg-btn', onClick: props.onClose, disabled: busy }, t('cancel')),
+            h('button', {
+              type: 'button',
+              className: 'dsh-wb-dlg-btn is-primary',
+              onClick: () => void submit(),
+              disabled: busy,
+            }, busy ? '…' : t('confirmSend')),
+          ),
         ),
       );
     }
@@ -1451,10 +1584,12 @@ window.__ModuleLoader__.load({
       }), [t]);
 
       const [tip, setTip] = useState(null);
-      /* 现在开着哪一张纸：dispatch / refine / rules / log，一次只开一张 */
+      /* 现在开着哪一张纸：dispatch / confirm / refine / rules / log，一次只开一张 */
       const [sheet, setSheet] = useState(null);
       /* 派发失败时把框叫回来要用的东西：原文、图、原因 */
       const [dialogRestore, setDialogRestore] = useState(null);
+      /* 有歧义的那一单：planId + 清单，等人点完再真派 */
+      const [confirmPlan, setConfirmPlan] = useState(null);
       /* 精炼失败时同理：原文与原因 */
       const [refineRestore, setRefineRestore] = useState(null);
       const diskHandle = useRef(null);
@@ -1714,11 +1849,41 @@ window.__ModuleLoader__.load({
               onDispatchStart,
               onDispatchEnd,
               onRestore: onDispatchFail,
+              onNeedConfirm: (next) => {
+                /* 挂起期间盘不转：这一单还一个字都没投，扫描没有理由继续扫。
+                   点「确认派出」时 onStart 会把它接回来。 */
+                const handle = diskHandle.current;
+                if (handle && typeof handle.scanStop === 'function') handle.scanStop();
+                if (handle && typeof handle.workStop === 'function') handle.workStop();
+                setConfirmPlan(next);
+                setSheet('confirm');
+              },
               onMissing: (message) => {
                 setSheet(null);
                 setDialogRestore(null);
                 if (typeof onDispatchEnd === 'function') onDispatchEnd(false);
                 setTip({ kind: 'entry', x: 480, y: 380, title: message });
+              },
+            })
+          : null,
+        sheet === 'confirm' && confirmPlan !== null
+          ? h(ConfirmSheet, {
+              t,
+              planId: confirmPlan.planId,
+              plan: confirmPlan.plan,
+              onStart: onDispatchStart,
+              onClose: () => { setSheet(null); setConfirmPlan(null); },
+              /* 点完「确认派出」就照常演「找到了」：和直接派完那条路一样 */
+              onDone: (ok, targets) => {
+                setSheet(null);
+                setConfirmPlan(null);
+                const canSpot = diskHandle.current && typeof diskHandle.current.spot === 'function';
+                const hasTargets = ok && Array.isArray(targets) && targets.length > 0;
+                if (hasTargets && canSpot) diskHandle.current.spot(targets, { hold: true });
+                if (!hasTargets || !canSpot) {
+                  if (diskHandle.current && typeof diskHandle.current.scanStop === 'function') diskHandle.current.scanStop();
+                  if (diskHandle.current && typeof diskHandle.current.workStop === 'function') diskHandle.current.workStop();
+                }
               },
             })
           : null,
