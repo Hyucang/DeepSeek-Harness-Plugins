@@ -637,8 +637,15 @@ export function apply(ctx, config) {
         const mark = text.indexOf('【本次请求】')
         if (mark < 0) continue
         let body = text.slice(mark + '【本次请求】'.length)
-        const attach = body.indexOf('【附件】')
-        if (attach >= 0) body = body.slice(0, attach)
+        /* 到下一个「给模型看的段落」为止。现在组装时已经把请求放在最后
+           （见 dispatch.js composePrompt），这一步是兜底：万一以后顺序又变了，
+           也不能把内部段落当原话发出去。
+           只认这几个固定的段名，不用正则扫所有【】—— 用户自己会写【需求】这类方括号，
+           那是原话的一部分，不能截。 */
+        for (const stop of ['【在册会话】', '【已经派出去的】', '【附件】', '【派发规矩】']) {
+          const at = body.indexOf(stop)
+          if (at >= 0) body = body.slice(0, at)
+        }
         body = body.trim()
         if (body !== '') return body
       }

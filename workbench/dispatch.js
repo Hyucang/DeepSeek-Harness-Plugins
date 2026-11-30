@@ -384,9 +384,6 @@ export function applyDispatch(ctx, options = {}) {
     const lines = [
       '【派发规矩】',
       rules === '' ? '（还没写）' : rules,
-      '',
-      '【本次请求】',
-      text,
     ]
     /* 在册会话：模型此前只看得见标题，等于只看见门牌号、看不见屋里有没有人。
        补上「在跑/停着」和「最后在说什么」，它才判断得出该落在哪条上。
@@ -418,12 +415,18 @@ export function applyDispatch(ctx, options = {}) {
     if (images.length > 0) {
       lines.push('', '【附件】')
       lines.push('图片已经在你手里（上图），同时也在派发通道里。')
-      lines.push('正文里的［图1］［图2］是用户在草稿里标好的位置，不是装饰：连标记一起原样转达，别删、别改编号、别自己另编号。')
+      lines.push('【本次请求】里的［图1］［图2］是用户在草稿里标好的位置，不是装饰：连标记一起原样转达，别删、别改编号、别自己另编号。')
       lines.push('派发时把要带过去的 id 写进 attachments 参数，原图会按用户贴的顺序过去，不用你描述图片内容：')
       for (const image of images) {
         lines.push('- ' + image.id + '：' + image.mediaType + (image.name ? '，' + image.name : '') + '，' + image.bytes)
       }
     }
+    /* 【本次请求】必须放在最后一段。
+       插件投给对方的是「用户原话」，它是从这一条 prompt 里把【本次请求】之后的内容
+       整段抠出来的（见 tools.js readOwnRequest）——后面再跟任何参考段落，
+       那些段落就会被当成原话一起发到对方会话里（【在册会话】整段漏出去，就是这个原因）。
+       所以：所有给模型看的材料都在前，请求永远是最后一块。 */
+    lines.push('', '【本次请求】', text)
     return lines.join('\n')
   }
 
