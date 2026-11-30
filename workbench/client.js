@@ -49,7 +49,8 @@ window.__ModuleLoader__.load({
       idleLabel: '待命',
       seatCount: '{n} 个会话',
       dispatchTitle: '派发',
-      dispatchPlaceholder: '说一件事，派给对应的会话…（回车派发，Shift+回车换行；图可直接粘贴、拖入）',
+      dispatchPlaceholder: '说一件事，派给对应的会话…',
+      dispatchKeyHint: '回车派发，Shift+回车换行；图片可直接粘贴或拖入',
       confirmTitle: '派给谁',
       confirmSend: '确认派出',
       presetAny: '模式 · 默认',
@@ -63,6 +64,13 @@ window.__ModuleLoader__.load({
       imgMany: '最多贴 8 张。',
       imgTotal: '图总共太大了，删掉一两张再发。',
       imgRemove: '移掉这张',
+      imgOpen: '看原图',
+      imgPreview: '原图',
+      imgClosePreview: '关闭原图',
+      modelAny: '模型 · 默认',
+      modelHint: '只对本次新建的会话生效；派给已有会话时忽略',
+      effortAny: '思考 · 默认',
+      effortHint: '只对本次新建的会话生效；不选就用模型自己的默认',
       send: '发送',
       sending: '正在发送…',
       cancel: '取消',
@@ -113,7 +121,8 @@ window.__ModuleLoader__.load({
       idleLabel: 'Standby',
       seatCount: '{n} sessions',
       dispatchTitle: 'Dispatch',
-      dispatchPlaceholder: 'Say one thing and it routes it… (Enter to dispatch, Shift+Enter for a new line; paste or drop images)',
+      dispatchPlaceholder: 'Say one thing and it routes it…',
+      dispatchKeyHint: 'Enter to dispatch, Shift+Enter for a new line; paste or drop images',
       confirmTitle: 'Where should it go',
       confirmSend: 'Send it',
       presetAny: 'Preset · default',
@@ -127,6 +136,13 @@ window.__ModuleLoader__.load({
       imgMany: 'Up to 8 images.',
       imgTotal: 'Images are too large in total; remove one or two.',
       imgRemove: 'Remove this image',
+      imgOpen: 'View original',
+      imgPreview: 'Original',
+      imgClosePreview: 'Close preview',
+      modelAny: 'Model · default',
+      modelHint: 'New sessions only; ignored when sending to an existing session',
+      effortAny: 'Thinking · default',
+      effortHint: 'New sessions only; the model default applies when unset',
       send: 'Dispatch',
       sending: 'Dispatching…',
       cancel: 'Cancel',
@@ -722,9 +738,13 @@ window.__ModuleLoader__.load({
       const [over, setOver] = useState(false);
       /* 两个只对「新建会话」生效的选择：预设（标准/创造…）与权限档位。
          派给已有会话时后端一律不读，所以这里不必管目标是不是旧的。 */
-      const [options, setOptions] = useState({ presets: [], permissions: [] });
+      const [options, setOptions] = useState({ presets: [], permissions: [], models: [], why: [] });
       const [preset, setPreset] = useState('');
       const [permission, setPermission] = useState('');
+      /* 模型用「在 options.models 里的下标」记：选项 value 是字符串，下标最不容易出歧义 */
+      const [modelIndex, setModelIndex] = useState('');
+      const [effort, setEffort] = useState('');
+      const [zoom, setZoom] = useState('');
       const areaRef = useRef(null);
       const fileRef = useRef(null);
       const limits = useImageLimits();
@@ -738,6 +758,9 @@ window.__ModuleLoader__.load({
             setOptions({
               presets: Array.isArray(body.presets) ? body.presets : [],
               permissions: Array.isArray(body.permissions) ? body.permissions : [],
+              models: Array.isArray(body.models) ? body.models : [],
+              /* 空表时宿主给的原因码，挂在下拉的悬停提示上，便于当场看清是哪一步没拿到 */
+              why: Array.isArray(body.why) ? body.why : [],
             });
           })
           .catch(() => {
@@ -748,6 +771,7 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         if (areaRef.current && typeof areaRef.current.focus === 'function') areaRef.current.focus();
+        fitArea();
       }, []);
       /* onClose 走 ref：依赖写成 [props] 会让这个监听每次渲染都拆挂一遍 */
       const closeRef = useRef(props.onClose);
@@ -764,6 +788,31 @@ window.__ModuleLoader__.load({
 
       /* 调度台如今是面板，没有常驻会话 —— 只要它在，就能发。 */
       const ready = true;
+      /* 空表时把原因码挂到悬停提示上：看得见是哪一步没拿到，不用翻宿主日志 */
+      const whyOf = (prefix) => options.why.filter((one) => String(one).indexOf(prefix) === 0).join(' ');
+      /* 选中的模型（含它的思考强度候选）。按 provider 分组成 optgroup，和官方那栏一样。 */
+      const pickedModel = modelIndex === '' ? null : (options.models[Number(modelIndex)] || null);
+      const modelGroups = (() => {
+        const order = [];
+        const grouped = new Map();
+        options.models.forEach((one, index) => {
+          const key = one.group || one.provider || t('modelAny');
+          if (!grouped.has(key)) {
+            grouped.set(key, []);
+            order.push(key);
+          }
+          grouped.get(key).push({ index: String(index), name: one.name || one.model });
+        });
+        return order.map((name) => ({ name, items: grouped.get(name) }));
+      })();
+      /* 输入框跟着字长高，封顶四成屏高 */
+      const fitArea = () => {
+        const area = areaRef.current;
+        if (!area) return;
+        area.style.height = 'auto';
+        const cap = Math.round((window.innerHeight || 800) * 0.4);
+        area.style.height = Math.min(area.scrollHeight, cap) + 'px';
+      };
 
       const bytesOf = (data) => Math.floor((data.length * 3) / 4);
       const held = shots.reduce((sum, shot) => sum + shot.bytes, 0);
@@ -825,6 +874,9 @@ window.__ModuleLoader__.load({
           /* 只在本次新建会话时生效；派给已有会话，后端直接忽略 */
           preset: preset,
           permission: permission,
+          model: pickedModel === null
+            ? null
+            : { provider: pickedModel.provider, model: pickedModel.model, effort: effort },
         };
         if (typeof props.onDispatchStart === 'function') props.onDispatchStart();
         /* 框立刻收起、盘上开扫：发给调度台要等它那边有空，框杵在眼前
@@ -891,104 +943,141 @@ window.__ModuleLoader__.load({
           takeFiles(event.dataTransfer && event.dataTransfer.files);
         },
       },
-        h('div', { className: 'dsh-wb-dlg', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('dispatchTitle') },
-          h('div', { className: 'dsh-wb-dlg-title' }, t('dispatchTitle')),
-          shots.length === 0 ? null : h('div', { className: 'dsh-wb-dlg-shots' },
-            shots.map((shot) => h('div', { key: shot.key, className: 'dsh-wb-dlg-shot' },
-              h('img', { src: shot.url, alt: shot.name }),
-              h('button', {
-                type: 'button',
-                title: t('imgRemove'),
-                'aria-label': t('imgRemove'),
-                onClick: () => dropShot(shot.key),
-              }, '×'),
-            )),
-          ),
-          h('textarea', {
-            ref: areaRef,
-            className: 'dsh-wb-dlg-text',
-            rows: 4,
-            placeholder: over ? t('imgDrop') : t('dispatchPlaceholder'),
-            value: text,
-            onChange: (event) => setText(event.target.value),
-            onPaste: (event) => {
-              const items = event.clipboardData && event.clipboardData.items;
-              if (!items) return;
-              const files = [];
-              for (let i = 0; i < items.length; i += 1) {
-                const item = items[i];
-                if (item && item.kind === 'file' && String(item.type).indexOf('image/') === 0) {
-                  const file = item.getAsFile();
-                  if (file) files.push(file);
+        h('div', { className: 'dsh-wb-dlg is-composer', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('dispatchTitle') },
+          /* 一张卡：上面写字，下面一排小控件 —— 和官方新建会话的输入框一个形状。
+             没有标题、没有「取消」按钮：点空白处或按 Esc 就收起来。 */
+          h('div', { className: 'dsh-wb-cz' },
+            h('textarea', {
+              ref: areaRef,
+              className: 'dsh-wb-cz-text',
+              rows: 3,
+              title: t('dispatchKeyHint'),
+              placeholder: over ? t('imgDrop') : t('dispatchPlaceholder'),
+              value: text,
+              onChange: (event) => { setText(event.target.value); fitArea(); },
+              onPaste: (event) => {
+                const items = event.clipboardData && event.clipboardData.items;
+                if (!items) return;
+                const files = [];
+                for (let i = 0; i < items.length; i += 1) {
+                  const item = items[i];
+                  if (item && item.kind === 'file' && String(item.type).indexOf('image/') === 0) {
+                    const file = item.getAsFile();
+                    if (file) files.push(file);
+                  }
                 }
-              }
-              if (files.length > 0) {
-                event.preventDefault();
-                takeFiles(files);
-              }
-            },
-            onKeyDown: (event) => {
-              /* 回车即发；要换行就 Shift+回车。输入法在选字时的回车不算。 */
-              if (event.key === 'Enter' && !event.shiftKey
-                  && !(event.nativeEvent && event.nativeEvent.isComposing)) {
-                event.preventDefault();
-                void submit();
-              }
-            },
-          }),
-          h('div', { className: 'dsh-wb-dlg-bar' },
-            h('button', {
-              type: 'button',
-              className: 'dsh-wb-dlg-pick',
-              onClick: () => {
-                if (fileRef.current && typeof fileRef.current.click === 'function') fileRef.current.click();
+                if (files.length > 0) {
+                  event.preventDefault();
+                  takeFiles(files);
+                }
               },
-            }, '＋ ' + t('imgPick')),
-            h('input', {
-              ref: fileRef,
-              type: 'file',
-              accept: limits.types.join(','),
-              multiple: true,
-              style: { display: 'none' },
-              onChange: (event) => {
-                takeFiles(event.target.files);
-                event.target.value = '';
+              onKeyDown: (event) => {
+                /* 回车即发；要换行就 Shift+回车。输入法在选字时的回车不算。 */
+                if (event.key === 'Enter' && !event.shiftKey
+                    && !(event.nativeEvent && event.nativeEvent.isComposing)) {
+                  event.preventDefault();
+                  void submit();
+                }
               },
             }),
-            shots.length === 0 ? null : h('span', { className: 'dsh-wb-dlg-count' }, shots.length + ' / ' + limits.maxCount),
-            h('span', { className: 'is-gap' }),
-            /* 两个只对新建生效的选择：默认「不改」，选了才带上。
-               文案里点明「新会话」，免得以为能改现有会话。 */
-            h('select', {
-              className: 'dsh-wb-dlg-sel' + (preset === '' ? '' : ' is-set'),
-              value: preset,
-              title: t('presetHint'),
-              onChange: (event) => setPreset(event.target.value),
-            },
-              h('option', { value: '' }, t('presetAny')),
-              options.presets.map((one) => h('option', { key: one.id, value: one.id }, one.name)),
+            shots.length === 0 ? null : h('div', { className: 'dsh-wb-cz-shots' },
+              shots.map((shot) => h('div', { key: shot.key, className: 'dsh-wb-cz-shot' },
+                h('img', {
+                  src: shot.url,
+                  alt: shot.name,
+                  title: t('imgOpen'),
+                  onClick: () => setZoom(shot.url),
+                }),
+                h('button', {
+                  type: 'button',
+                  title: t('imgRemove'),
+                  'aria-label': t('imgRemove'),
+                  onClick: () => dropShot(shot.key),
+                }, '×'),
+              )),
+              h('span', { className: 'dsh-wb-cz-count' }, shots.length + ' / ' + limits.maxCount),
             ),
-            h('select', {
-              className: 'dsh-wb-dlg-sel' + (permission === '' ? '' : ' is-set'),
-              value: permission,
-              title: t('permissionHint'),
-              onChange: (event) => setPermission(event.target.value),
-            },
-              h('option', { value: '' }, t('permissionAny')),
-              options.permissions.map((one) => h('option', { key: one.id, value: one.id }, one.name)),
+            h('div', { className: 'dsh-wb-cz-bar' },
+              h('button', {
+                type: 'button',
+                className: 'dsh-wb-cz-ib',
+                title: t('imgPick'),
+                'aria-label': t('imgPick'),
+                onClick: () => {
+                  if (fileRef.current && typeof fileRef.current.click === 'function') fileRef.current.click();
+                },
+              }, '＋'),
+              h('input', {
+                ref: fileRef,
+                type: 'file',
+                accept: limits.types.join(','),
+                multiple: true,
+                style: { display: 'none' },
+                onChange: (event) => {
+                  takeFiles(event.target.files);
+                  event.target.value = '';
+                },
+              }),
+              /* 下面这几样都只对新建会话生效：默认「不改」，选了才带上。 */
+              h('select', {
+                className: 'dsh-wb-cz-sel' + (preset === '' ? '' : ' is-set'),
+                value: preset,
+                title: options.presets.length === 0 && whyOf('presets') !== ''
+                  ? t('presetHint') + ' · ' + whyOf('presets')
+                  : t('presetHint'),
+                onChange: (event) => setPreset(event.target.value),
+              },
+                h('option', { value: '' }, t('presetAny')),
+                options.presets.map((one) => h('option', { key: one.id, value: one.id }, one.name)),
+              ),
+              h('select', {
+                className: 'dsh-wb-cz-sel' + (permission === '' ? '' : ' is-set'),
+                value: permission,
+                title: options.permissions.length === 0 && whyOf('permissions') !== ''
+                  ? t('permissionHint') + ' · ' + whyOf('permissions')
+                  : t('permissionHint'),
+                onChange: (event) => setPermission(event.target.value),
+              },
+                h('option', { value: '' }, t('permissionAny')),
+                options.permissions.map((one) => h('option', { key: one.id, value: one.id }, one.name)),
+              ),
+              options.models.length === 0 ? null : h('select', {
+                className: 'dsh-wb-cz-sel' + (modelIndex === '' ? '' : ' is-set'),
+                value: modelIndex,
+                title: t('modelHint'),
+                onChange: (event) => { setModelIndex(event.target.value); setEffort(''); },
+              },
+                h('option', { value: '' }, t('modelAny')),
+                modelGroups.map((group) => h('optgroup', { key: group.name, label: group.name },
+                  group.items.map((one) => h('option', { key: one.index, value: one.index }, one.name)),
+                )),
+              ),
+              pickedModel !== null && pickedModel.efforts.length > 0 ? h('select', {
+                className: 'dsh-wb-cz-sel' + (effort === '' ? '' : ' is-set'),
+                value: effort,
+                title: t('effortHint'),
+                onChange: (event) => setEffort(event.target.value),
+              },
+                h('option', { value: '' }, t('effortAny')),
+                pickedModel.efforts.map((one) => h('option', { key: one.id, value: one.id }, one.name)),
+              ) : null,
+              h('button', {
+                type: 'button',
+                className: 'dsh-wb-cz-send',
+                title: busy ? t('sending') : t('send'),
+                'aria-label': busy ? t('sending') : t('send'),
+                onClick: () => void submit(),
+                disabled: busy || !ready || (text.trim() === '' && shots.length === 0),
+              }, busy ? h('span', { className: 'dsh-wb-cz-spin' }) : '↑'),
             ),
           ),
           error === '' ? null : h('p', { className: 'dsh-wb-dlg-error' }, error),
-          h('div', { className: 'dsh-wb-dlg-actions' },
-            h('button', { type: 'button', className: 'dsh-wb-dlg-btn', onClick: props.onClose, disabled: busy }, t('cancel')),
-            h('button', {
-              type: 'button',
-              className: 'dsh-wb-dlg-btn is-primary',
-              onClick: () => void submit(),
-              disabled: busy || !ready || (text.trim() === '' && shots.length === 0),
-            }, busy ? t('sending') : t('send')),
-          ),
         ),
+        zoom === '' ? null : h('div', {
+          className: 'dsh-wb-zoom',
+          onClick: () => setZoom(''),
+          title: t('imgClosePreview'),
+        }, h('img', { src: zoom, alt: t('imgPreview') })),
       );
     }
 
@@ -1998,25 +2087,77 @@ window.__ModuleLoader__.load({
 .dsh-wb-disk-host { flex: 1; min-width: 0; min-height: 420px; height: 100%; }
 
 /* 派活对话框 */
-.dsh-wb-dlg-shots { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; }
-.dsh-wb-dlg-shot { position: relative; width: 64px; height: 64px; border-radius: 10px; overflow: hidden;
+/* 派活输入框：照着官方新建会话那张卡做 —— 上面写字，下面一排小控件，右下圆形发送。 */
+.dsh-wb-dlg.is-composer { width: min(540px, 100%); padding: 8px; gap: 6px; }
+.dsh-wb-cz {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 10px 10px 8px;
+  border: 1px solid var(--wb-line);
+  border-radius: 14px;
+  background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base));
+}
+.dsh-wb-cz-text {
+  width: 100%; min-height: 56px; max-height: 40vh;
+  padding: 2px 2px 0; margin: 0;
+  border: 0; outline: none; resize: none;
+  background: transparent; color: var(--dsw-alias-label-primary);
+  font: inherit; font-size: 13.5px; line-height: 21px;
+  overflow-y: auto;
+}
+.dsh-wb-cz-text::placeholder { color: var(--dsw-alias-label-secondary); }
+.dsh-wb-cz-shots { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dsh-wb-cz-shot { position: relative; width: 56px; height: 56px; border-radius: 9px; overflow: hidden;
   border: 1px solid var(--wb-line); background: var(--dsw-alias-bg-layer-1, transparent); }
-.dsh-wb-dlg-shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.dsh-wb-dlg-shot button { position: absolute; top: 3px; right: 3px; display: flex; align-items: center;
-  justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%;
+.dsh-wb-cz-shot img { display: block; width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; }
+.dsh-wb-cz-shot button { position: absolute; top: 2px; right: 2px; display: flex; align-items: center;
+  justify-content: center; width: 17px; height: 17px; padding: 0; border: 0; border-radius: 50%;
   background: color-mix(in oklab, var(--dsw-alias-label-primary) 55%, transparent);
-  color: var(--dsw-alias-bg-base); font-size: 12px; line-height: 1; cursor: pointer; }
-.dsh-wb-dlg-bar { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
-.dsh-wb-dlg-pick { padding: 4px 10px; border: 1px dashed var(--wb-line); border-radius: 8px;
-  background: transparent; color: var(--dsw-alias-label-secondary); font-size: 12px; cursor: pointer; }
-.dsh-wb-dlg-pick:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-label-secondary); }
-.dsh-wb-dlg-count { color: var(--dsw-alias-label-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
-.dsh-wb-dlg-sel { padding: 4px 8px; border: 1px solid var(--wb-line); border-radius: 8px; background: transparent;
-  color: var(--dsw-alias-label-secondary); font-size: 12px; max-width: 168px; cursor: pointer; }
-.dsh-wb-dlg-sel:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-label-secondary); }
-.dsh-wb-dlg-sel.is-set { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-brand-primary, #6E97F0); }
-.dsh-wb-dlg-bar .is-gap { flex: 1 1 auto; }
-.dsh-wb-mask.is-over .dsh-wb-dlg { outline: 2px dashed var(--dsw-alias-brand-primary, #6E97F0); outline-offset: 6px; }
+  color: var(--dsw-alias-bg-base); font-size: 11px; line-height: 1; cursor: pointer; }
+.dsh-wb-cz-count { color: var(--dsw-alias-label-secondary); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.dsh-wb-cz-bar { display: flex; align-items: center; gap: 2px; }
+.dsh-wb-cz-ib {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; padding: 0;
+  border: 0; border-radius: 8px; background: transparent;
+  color: var(--dsw-alias-label-secondary); font-size: 16px; line-height: 1; cursor: pointer;
+}
+.dsh-wb-cz-ib:hover { background: var(--dsw-alias-border-l1); color: var(--dsw-alias-label-primary); }
+.dsh-wb-cz-sel {
+  height: 24px; max-width: 152px; padding: 0 4px;
+  border: 0; border-radius: 7px; background: transparent;
+  color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; cursor: pointer;
+}
+.dsh-wb-cz-sel:hover { background: var(--dsw-alias-border-l1); color: var(--dsw-alias-label-primary); }
+.dsh-wb-cz-sel.is-set { color: var(--dsw-alias-brand-primary, #6E97F0); }
+.dsh-wb-cz-send {
+  margin-left: auto; display: inline-flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px; padding: 0;
+  border: 0; border-radius: 50%;
+  background: var(--dsw-alias-brand-primary, #6E97F0);
+  color: #fff; font-size: 15px; line-height: 1; cursor: pointer;
+  transition: opacity .15s ease, transform .15s ease;
+}
+.dsh-wb-cz-send:hover:not(:disabled) { transform: translateY(-1px); }
+.dsh-wb-cz-send:disabled {
+  background: color-mix(in oklab, var(--dsw-alias-label-primary) 12%, transparent);
+  color: var(--dsw-alias-label-secondary); cursor: default;
+}
+.dsh-wb-cz-spin {
+  width: 12px; height: 12px; border-radius: 50%;
+  border: 2px solid color-mix(in oklab, currentColor 30%, transparent);
+  border-top-color: currentColor;
+  animation: wb-cz-spin .8s linear infinite;
+}
+@keyframes wb-cz-spin { to { transform: rotate(360deg); } }
+/* 原图预览：铺满遮罩，点一下回输入框 */
+.dsh-wb-zoom {
+  position: fixed; inset: 0; z-index: 2;
+  display: flex; align-items: center; justify-content: center;
+  padding: 32px; background: color-mix(in oklab, #000 62%, transparent);
+  cursor: zoom-out;
+}
+.dsh-wb-zoom img { max-width: 100%; max-height: 100%; border-radius: 10px; box-shadow: var(--dsw-elevation-prominent); }
+.dsh-wb-mask.is-over .dsh-wb-cz { border-color: var(--dsw-alias-brand-primary, #6E97F0); border-style: dashed; }
 .dsh-wb-mask {
   position: fixed;
   inset: 0;

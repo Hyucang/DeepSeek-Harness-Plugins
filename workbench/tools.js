@@ -142,13 +142,23 @@ export function apply(ctx, config) {
     }
   }
 
-  /** 取一个可选服务；缺失时返回 undefined 而不是抛错。 */
+  /** 取一个可选服务；缺失时返回 undefined 而不是抛错。老式 ctx.get，新式直接挂在 ctx 上。 */
   const pick = (key) => {
     try {
-      return typeof ctx.get === 'function' ? ctx.get(key) : undefined
+      if (typeof ctx.get === 'function') {
+        const found = ctx.get(key)
+        if (found !== undefined && found !== null) return found
+      }
     } catch {
-      return undefined
+      /* 未注册时 ctx.get 会抛 */
     }
+    try {
+      const direct = ctx[key]
+      if (direct !== undefined && direct !== null) return direct
+    } catch {
+      /* 忽略 */
+    }
+    return undefined
   }
 
   /** 这条调度会话这一轮用的图片 token（并行派发时各自独立）。 */
@@ -854,6 +864,27 @@ export function apply(ctx, config) {
         : { workspaceId: workspace.id, agentPreset: presetId })
       const sessionId = created && (created.sessionId || created.id)
       if (typeof sessionId !== 'string') throw new Error('创建会话失败：宿主没有返回 sessionId')
+      /* 模型与思考强度：面板上选的，同样只落在这次新建出来的会话上。
+         必须在第一轮开跑之前选，晚一步就只是改设置、不影响这一轮。 */
+      try {
+        const round = (typeof globalThis !== 'undefined' && globalThis.__dpRound) || null
+        const wanted = round && round.model && typeof round.model === 'object' ? round.model : null
+        if (wanted && typeof wanted.provider === 'string' && wanted.provider !== ''
+          && typeof wanted.model === 'string' && wanted.model !== '') {
+          const agents = pick('agents')
+          const agent = agents && typeof agents.get === 'function' ? agents.get(sessionId) : undefined
+          const selector = agent && agent.model && typeof agent.model.select === 'function' ? agent.model : null
+          if (selector !== null) {
+            const choice = { provider: wanted.provider, model: wanted.model }
+            if (typeof wanted.effort === 'string' && wanted.effort !== '') choice.reasoningEffort = wanted.effort
+            await selector.select(choice)
+          } else {
+            console.warn('[workbench] 模型没选上：拿不到 agent.model')
+          }
+        }
+      } catch (error) {
+        console.warn('[workbench] 模型没选上：', error && error.message ? error.message : error)
+      }
       /* 权限档位：同样只落在新会话上。拿不到 session 对象就跳过 ——
          宁可这条会话用默认档位，也不要因为设权限失败把整个新建给搞砸。 */
       try {

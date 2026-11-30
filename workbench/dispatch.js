@@ -134,12 +134,23 @@ export function applyDispatch(ctx, options = {}) {
   const rulesFile = String(config.rulesFile || join(base, 'rules.md'))
   const logFile = String(config.logFile || join(base, 'panel-log.json'))
 
+  /* 取可选服务。老式 ctx.get(name)，新式直接挂在 ctx 上 —— 两种都试。 */
   const service = (key) => {
     try {
-      return typeof ctx.get === 'function' ? ctx.get(key) : undefined
+      if (typeof ctx.get === 'function') {
+        const found = ctx.get(key)
+        if (found !== undefined && found !== null) return found
+      }
     } catch {
-      return undefined
+      /* 服务未注册时 ctx.get 会抛，落到下面 */
     }
+    try {
+      const direct = ctx[key]
+      if (direct !== undefined && direct !== null) return direct
+    } catch {
+      /* 只读代理不给读就算了 */
+    }
+    return undefined
   }
 
   function readRules() {
@@ -998,7 +1009,13 @@ export function applyDispatch(ctx, options = {}) {
     const failures = []
     let rest = String(text || '')
     /* 确认过的那一单：block 原文 → 人在界面上点的目标 */
-    const resolved = (more && more.resolved && typeof more.resolved === 'object') ? more.resolved : null
+    const confirmed = (more && typeof more === 'object') ? more : {}
+    const resolved = (confirmed.resolved && typeof confirmed.resolved === 'object') ? confirmed.resolved : null
+    /* 这一单选的三样（只对新会话生效）。以前这里直接引用了 send 路由里的
+       局部变量 —— ask 那一路一走到就 ReferenceError，等于「一有歧义就派不出去」。 */
+    const wantPreset = typeof confirmed.preset === 'string' ? confirmed.preset.trim() : ''
+    const wantPermission = typeof confirmed.permission === 'string' ? confirmed.permission.trim() : ''
+    const wantModel = (confirmed.model && typeof confirmed.model === 'object') ? confirmed.model : null
 
     /* 台账先读一遍：路由要用，交给模型时也要用。
        派发这一刻重新读（不走 10 秒缓存）—— 否则刚删完就再发，会照旧派给那条已经删掉的会话。
@@ -1052,6 +1069,7 @@ export function applyDispatch(ctx, options = {}) {
           keep: keep === true,
           preset: wantPreset,
           permission: wantPermission,
+          model: wantModel,
           at: Date.now(),
         })
         return {
@@ -1276,43 +1294,131 @@ export function applyDispatch(ctx, options = {}) {
   /* 派发用的两个下拉：预设（只给新会话）与权限档位（只给新会话）。
      两个都只在「本次要新建会话」时生效 —— 派给已经有会话的一律忽略，
      所以它们不进 prompt，只挂在一次派发的上下文里（见 send 路由）。 */
-  function pickList(result) {
-    if (Array.isArray(result)) return result
-    if (result && Array.isArray(result.value)) return result.value
-    if (result && result.value && Array.isArray(result.value.presets)) return result.value.presets
-    if (result && result.value && Array.isArray(result.value.items)) return result.value.items
-    if (result && Array.isArray(result.items)) return result.items
+  /* 宿主两套目录的返回值长得不一样，这里统一成一张表：
+       agentPresets.list()      → { presets: [{ id, name, description, broken? }] }
+       permissionPresets.catalog() → { options: [{ value, name, description }], defaultOptions: [...] }
+     直接调是裸值，走 remote 通道会多包一层 { ok, value } —— 两种都认。 */
+  function unwrapValue(result) {
+    if (result && typeof result === 'object' && result.ok === true && 'value' in result) return result.value
+    if (result && typeof result === 'object' && result.ok === false) return null
+    return result
+  }
+  function pickList(result, keys) {
+    const body = unwrapValue(result)
+    if (Array.isArray(body)) return body
+    if (!body || typeof body !== 'object') return []
+    for (const key of keys) {
+      if (Array.isArray(body[key])) return body[key]
+    }
     return []
   }
-  function shapeOption(raw) {
+  function shapeOption(raw, idKeys) {
+    if (typeof raw === 'string') {
+      const text = raw.trim()
+      return text === '' ? null : { id: text, name: text, description: '' }
+    }
     if (!raw || typeof raw !== 'object') return null
-    const id = String(raw.id || raw.preset || raw.key || '').trim()
+    let id = ''
+    for (const key of idKeys) {
+      const value = raw[key]
+      if (typeof value === 'string' && value.trim() !== '') {
+        id = value.trim()
+        break
+      }
+    }
     if (id === '') return null
+    let name = ''
+    for (const key of ['name', 'title', 'label']) {
+      const value = raw[key]
+      if (typeof value === 'string' && value.trim() !== '') {
+        name = value.trim()
+        break
+      }
+    }
     return {
       id,
-      name: String(raw.name || raw.title || raw.label || id).trim(),
+      name: name !== '' ? name : id,
       description: String(raw.description || raw.hint || '').trim(),
     }
   }
 
   // 两个下拉的候选：拿不到就回空表，界面上只剩「不改」。
   route('/dispatcher/options', async (req, res) => {
-    const out = { ok: true, presets: [], permissions: [] }
+    const out = { ok: true, presets: [], permissions: [], why: [] }
     try {
-      const presets = service('agentPresets')
+      const presets = await service('agentPresets')
       if (presets && typeof presets.list === 'function') {
-        out.presets = pickList(await presets.list()).map(shapeOption).filter(Boolean)
+        const roster = await presets.list()
+        out.presets = pickList(roster, ['presets', 'items', 'options'])
+          /* broken 的预设（激活失败）不列出来，选了也建不成会话 */
+          .filter((one) => !(one && typeof one === 'object' && one.broken !== undefined))
+          .map((one) => shapeOption(one, ['id', 'preset', 'key', 'value']))
+          .filter(Boolean)
+        if (out.presets.length === 0) out.why.push('presets-empty')
+      } else {
+        out.why.push('presets-no-service')
       }
     } catch (error) {
+      out.why.push('presets-error')
       console.warn('[workbench] 读不到预设目录：', error && error.message ? error.message : error)
     }
     try {
-      const permissions = service('permissionPresets')
+      const permissions = await service('permissionPresets')
       if (permissions && typeof permissions.catalog === 'function') {
-        out.permissions = pickList(await permissions.catalog()).map(shapeOption).filter(Boolean)
+        const catalog = await permissions.catalog()
+        out.permissions = pickList(catalog, ['options', 'presets', 'items'])
+          .map((one) => shapeOption(one, ['value', 'id', 'key', 'preset']))
+          .filter(Boolean)
+        if (out.permissions.length === 0) out.why.push('permissions-empty')
+      } else {
+        out.why.push('permissions-no-service')
       }
     } catch (error) {
+      out.why.push('permissions-error')
       console.warn('[workbench] 读不到权限档位：', error && error.message ? error.message : error)
+    }
+    /* 模型目录：sessionController.modelCatalog() 是宿主给「新建会话」用的同一份。
+       结构 { default, groups: [{ id, name, models: [{ id, name, reasoning: { efforts, defaultEffort } }] }] }。 */
+    out.models = []
+    try {
+      const controller = await service('sessionController')
+      if (controller && typeof controller.modelCatalog === 'function') {
+        const catalog = await controller.modelCatalog()
+        const groups = Array.isArray(catalog && catalog.groups) ? catalog.groups : []
+        for (const group of groups) {
+          const provider = String((group && group.id) || '').trim()
+          if (provider === '') continue
+          const groupName = String((group && group.name) || provider).trim()
+          for (const one of (Array.isArray(group.models) ? group.models : [])) {
+            const modelId = String((one && one.id) || '').trim()
+            if (modelId === '') continue
+            const reasoning = (one && one.reasoning) || null
+            out.models.push({
+              provider,
+              model: modelId,
+              name: String((one && one.name) || modelId).trim(),
+              group: groupName,
+              efforts: Array.isArray(reasoning && reasoning.efforts)
+                ? reasoning.efforts.map((effort) => ({
+                  id: String((effort && effort.id) || '').trim(),
+                  name: String((effort && effort.name) || (effort && effort.id) || '').trim(),
+                })).filter((effort) => effort.id !== '')
+                : [],
+              defaultEffort: String((reasoning && reasoning.defaultEffort) || '').trim(),
+            })
+          }
+        }
+        if (out.models.length === 0) out.why.push('models-empty')
+        const fallback = catalog && catalog.default
+        out.defaultModel = (fallback && fallback.provider && fallback.model)
+          ? { provider: String(fallback.provider), model: String(fallback.model), effort: String(fallback.reasoningEffort || '') }
+          : null
+      } else {
+        out.why.push('models-no-service')
+      }
+    } catch (error) {
+      out.why.push('models-error')
+      console.warn('[workbench] 读不到模型目录：', error && error.message ? error.message : error)
     }
     sendJson(res, 200, out)
   }, 'options route')
@@ -1343,8 +1449,13 @@ export function applyDispatch(ctx, options = {}) {
        两个模块不是同一个实例（见 cordis.patch.yml 里的两个子插件）。 */
     const wantPreset = typeof body.preset === 'string' ? body.preset.trim() : ''
     const wantPermission = typeof body.permission === 'string' ? body.permission.trim() : ''
-    globalThis.__dpRound = (wantPreset !== '' || wantPermission !== '')
-      ? { preset: wantPreset, permission: wantPermission, at: Date.now() }
+    const wantModel = (body.model && typeof body.model === 'object'
+      && typeof body.model.provider === 'string' && typeof body.model.model === 'string')
+      ? { provider: body.model.provider.trim(), model: body.model.model.trim(), effort: typeof body.model.effort === 'string' ? body.model.effort.trim() : '' }
+      : null
+    const hasRoundPicks = wantPreset !== '' || wantPermission !== '' || wantModel !== null
+    globalThis.__dpRound = hasRoundPicks
+      ? { preset: wantPreset, permission: wantPermission, model: wantModel, at: Date.now() }
       : null
     const startedAt = Date.now()
     const ticket = randomUUID()
@@ -1352,7 +1463,11 @@ export function applyDispatch(ctx, options = {}) {
     const said = images.length === 0 ? text : (text === '' ? '（见附图）' : text + '（含 ' + images.length + ' 张图）')
     appendLog({ role: 'user', text: said, at: startedAt })
     try {
-      const result = await runDispatch(text === '' ? '（见附图）' : text, images, body.keep === true)
+      const result = await runDispatch(text === '' ? '（见附图）' : text, images, body.keep === true, {
+        preset: wantPreset,
+        permission: wantPermission,
+        model: wantModel,
+      })
       /* 有歧义：一个字都没投，先把清单交回去等人点。
          这一趟不进日志 —— 它不是一次「说过的话」，是一次待决。 */
       if (result.needConfirm === true) {
@@ -1422,16 +1537,22 @@ export function applyDispatch(ctx, options = {}) {
     active += 1
     targets = []
     dispatchOpen = true
-    /* 挂起时选的那两个也跟着回来：确认后新建的会话照样按它来 */
-    globalThis.__dpRound = (plan.preset !== '' || plan.permission !== '')
-      ? { preset: plan.preset || '', permission: plan.permission || '', at: Date.now() }
+    /* 挂起时选的三样也跟着回来：确认后新建的会话照样按它来 */
+    const planModel = (plan.model && typeof plan.model === 'object') ? plan.model : null
+    globalThis.__dpRound = (plan.preset !== '' || plan.permission !== '' || planModel !== null)
+      ? { preset: plan.preset || '', permission: plan.permission || '', model: planModel, at: Date.now() }
       : null
     const startedAt = Date.now()
     const ticket = randomUUID()
     inFlight.set(ticket, { said: plan.text, at: startedAt })
     appendLog({ role: 'user', text: plan.text, at: startedAt })
     try {
-      const result = await runDispatch(plan.text, [], plan.keep === true, { resolved })
+      const result = await runDispatch(plan.text, [], plan.keep === true, {
+        resolved,
+        preset: plan.preset || '',
+        permission: plan.permission || '',
+        model: planModel,
+      })
       const tail = result.kept === true ? '（会话留着）' : ''
       const reply = (result.reply !== '' ? result.reply : '（调度台没有回复）') + tail
       const log = appendLog({ role: 'assistant', text: reply, at: Date.now(), sessionId: result.sessionId })
