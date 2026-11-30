@@ -841,12 +841,38 @@ export function apply(ctx, config) {
       const workspace = (typeof args.workspace === 'string' && args.workspace.trim() !== '')
         ? resolveWorkspace(workspaces, args.workspace)
         : pickFallbackWorkspace(workspaces, await readLedger({ includeEmpty: true }), exec)
-      const presetId = typeof args.preset === 'string' ? args.preset.trim() : ''
+      const presetId = (function(){
+        /* 面板上那两个下拉只对「新建出来的会话」有效（见 dispatch.js send 路由）。
+           用户自己点的模式压过模型猜的：他在输入框里选的就是他的意思。 */
+        const round = (typeof globalThis !== 'undefined' && globalThis.__dpRound) || null
+        const picked = round && typeof round.preset === 'string' ? round.preset.trim() : ''
+        if (picked !== '') return picked
+        return typeof args.preset === 'string' ? args.preset.trim() : ''
+      })()
       const created = await controller.create(presetId === ''
         ? { workspaceId: workspace.id }
         : { workspaceId: workspace.id, agentPreset: presetId })
       const sessionId = created && (created.sessionId || created.id)
       if (typeof sessionId !== 'string') throw new Error('创建会话失败：宿主没有返回 sessionId')
+      /* 权限档位：同样只落在新会话上。拿不到 session 对象就跳过 ——
+         宁可这条会话用默认档位，也不要因为设权限失败把整个新建给搞砸。 */
+      try {
+        const round = (typeof globalThis !== 'undefined' && globalThis.__dpRound) || null
+        const wanted = round && typeof round.permission === 'string' ? round.permission.trim() : ''
+        if (wanted !== '') {
+          const permissions = pick('permissionPresets')
+          const agents = pick('agents')
+          const agent = agents && typeof agents.get === 'function' ? agents.get(sessionId) : undefined
+          const session = agent && agent.session
+          if (permissions && typeof permissions.set === 'function' && session) {
+            await permissions.set(session, wanted)
+          } else {
+            console.warn('[workbench] 权限档位没设上：拿不到 session 或 permissionPresets')
+          }
+        }
+      } catch (error) {
+        console.warn('[workbench] 权限档位没设上：', error && error.message ? error.message : error)
+      }
       const original = await readOwnRequest(exec)
       const outgoing = original !== '' ? original : String(args.message || '')
       const said = outgoing.trim()

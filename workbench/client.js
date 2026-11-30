@@ -52,6 +52,10 @@ window.__ModuleLoader__.load({
       dispatchPlaceholder: '说一件事，派给对应的会话…（回车派发，Shift+回车换行；图可直接粘贴、拖入）',
       confirmTitle: '派给谁',
       confirmSend: '确认派出',
+      presetAny: '模式 · 默认',
+      presetHint: '只对本次新建的会话生效；派给已有会话时忽略',
+      permissionAny: '权限 · 默认',
+      permissionHint: '只对本次新建的会话生效；派给已有会话时忽略',
       imgPick: '图片',
       imgDrop: '松手就贴上',
       imgType: '这个格式看不了，只收 PNG / JPG / WebP / GIF。',
@@ -112,6 +116,10 @@ window.__ModuleLoader__.load({
       dispatchPlaceholder: 'Say one thing and it routes it… (Enter to dispatch, Shift+Enter for a new line; paste or drop images)',
       confirmTitle: 'Where should it go',
       confirmSend: 'Send it',
+      presetAny: 'Preset · default',
+      presetHint: 'New sessions only; ignored when sending to an existing session',
+      permissionAny: 'Access · default',
+      permissionHint: 'New sessions only; ignored when sending to an existing session',
       imgPick: 'Image',
       imgDrop: 'Drop to attach',
       imgType: 'That format is not readable — PNG / JPG / WebP / GIF only.',
@@ -712,9 +720,31 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false);
       const [error, setError] = useState(restore && restore.error ? String(restore.error) : '');
       const [over, setOver] = useState(false);
+      /* 两个只对「新建会话」生效的选择：预设（标准/创造…）与权限档位。
+         派给已有会话时后端一律不读，所以这里不必管目标是不是旧的。 */
+      const [options, setOptions] = useState({ presets: [], permissions: [] });
+      const [preset, setPreset] = useState('');
+      const [permission, setPermission] = useState('');
       const areaRef = useRef(null);
       const fileRef = useRef(null);
       const limits = useImageLimits();
+
+      useEffect(() => {
+        let alive = true;
+        fetch('/dispatcher/options', { headers: { 'x-dsh-client': '1' }, cache: 'no-store' })
+          .then((response) => (response.ok ? response.json() : null))
+          .then((body) => {
+            if (!alive || !body || body.ok !== true) return;
+            setOptions({
+              presets: Array.isArray(body.presets) ? body.presets : [],
+              permissions: Array.isArray(body.permissions) ? body.permissions : [],
+            });
+          })
+          .catch(() => {
+            /* 拿不到就只留「默认」——派发本身不受影响 */
+          });
+        return () => { alive = false; };
+      }, []);
 
       useEffect(() => {
         if (areaRef.current && typeof areaRef.current.focus === 'function') areaRef.current.focus();
@@ -792,6 +822,9 @@ window.__ModuleLoader__.load({
           /* 派完删不删：盘设置那一格说了算。说「保留」时这一次不删，
              派完仍是「保留」—— 它现在是一条设置，不再是一次性的开关。 */
           keep: props.dropAfter === false,
+          /* 只在本次新建会话时生效；派给已有会话，后端直接忽略 */
+          preset: preset,
+          permission: permission,
         };
         if (typeof props.onDispatchStart === 'function') props.onDispatchStart();
         /* 框立刻收起、盘上开扫：发给调度台要等它那边有空，框杵在眼前
@@ -923,6 +956,27 @@ window.__ModuleLoader__.load({
               },
             }),
             shots.length === 0 ? null : h('span', { className: 'dsh-wb-dlg-count' }, shots.length + ' / ' + limits.maxCount),
+            h('span', { className: 'is-gap' }),
+            /* 两个只对新建生效的选择：默认「不改」，选了才带上。
+               文案里点明「新会话」，免得以为能改现有会话。 */
+            h('select', {
+              className: 'dsh-wb-dlg-sel' + (preset === '' ? '' : ' is-set'),
+              value: preset,
+              title: t('presetHint'),
+              onChange: (event) => setPreset(event.target.value),
+            },
+              h('option', { value: '' }, t('presetAny')),
+              options.presets.map((one) => h('option', { key: one.id, value: one.id }, one.name)),
+            ),
+            h('select', {
+              className: 'dsh-wb-dlg-sel' + (permission === '' ? '' : ' is-set'),
+              value: permission,
+              title: t('permissionHint'),
+              onChange: (event) => setPermission(event.target.value),
+            },
+              h('option', { value: '' }, t('permissionAny')),
+              options.permissions.map((one) => h('option', { key: one.id, value: one.id }, one.name)),
+            ),
           ),
           error === '' ? null : h('p', { className: 'dsh-wb-dlg-error' }, error),
           h('div', { className: 'dsh-wb-dlg-actions' },
@@ -1957,6 +2011,11 @@ window.__ModuleLoader__.load({
   background: transparent; color: var(--dsw-alias-label-secondary); font-size: 12px; cursor: pointer; }
 .dsh-wb-dlg-pick:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-label-secondary); }
 .dsh-wb-dlg-count { color: var(--dsw-alias-label-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+.dsh-wb-dlg-sel { padding: 4px 8px; border: 1px solid var(--wb-line); border-radius: 8px; background: transparent;
+  color: var(--dsw-alias-label-secondary); font-size: 12px; max-width: 168px; cursor: pointer; }
+.dsh-wb-dlg-sel:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-label-secondary); }
+.dsh-wb-dlg-sel.is-set { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-brand-primary, #6E97F0); }
+.dsh-wb-dlg-bar .is-gap { flex: 1 1 auto; }
 .dsh-wb-mask.is-over .dsh-wb-dlg { outline: 2px dashed var(--dsw-alias-brand-primary, #6E97F0); outline-offset: 6px; }
 .dsh-wb-mask {
   position: fixed;

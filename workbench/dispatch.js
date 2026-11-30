@@ -1047,7 +1047,13 @@ export function applyDispatch(ctx, options = {}) {
       if (!resolved && plan.some((one) => one.kind === 'ask')) {
         const planId = randomUUID()
         sweepPlans()
-        pendingPlans.set(planId, { text: String(text || ''), keep: keep === true, at: Date.now() })
+        pendingPlans.set(planId, {
+          text: String(text || ''),
+          keep: keep === true,
+          preset: wantPreset,
+          permission: wantPermission,
+          at: Date.now(),
+        })
         return {
           needConfirm: true,
           planId,
@@ -1267,6 +1273,50 @@ export function applyDispatch(ctx, options = {}) {
     })()
   }, 'compact route')
 
+  /* 派发用的两个下拉：预设（只给新会话）与权限档位（只给新会话）。
+     两个都只在「本次要新建会话」时生效 —— 派给已经有会话的一律忽略，
+     所以它们不进 prompt，只挂在一次派发的上下文里（见 send 路由）。 */
+  function pickList(result) {
+    if (Array.isArray(result)) return result
+    if (result && Array.isArray(result.value)) return result.value
+    if (result && result.value && Array.isArray(result.value.presets)) return result.value.presets
+    if (result && result.value && Array.isArray(result.value.items)) return result.value.items
+    if (result && Array.isArray(result.items)) return result.items
+    return []
+  }
+  function shapeOption(raw) {
+    if (!raw || typeof raw !== 'object') return null
+    const id = String(raw.id || raw.preset || raw.key || '').trim()
+    if (id === '') return null
+    return {
+      id,
+      name: String(raw.name || raw.title || raw.label || id).trim(),
+      description: String(raw.description || raw.hint || '').trim(),
+    }
+  }
+
+  // 两个下拉的候选：拿不到就回空表，界面上只剩「不改」。
+  route('/dispatcher/options', async (req, res) => {
+    const out = { ok: true, presets: [], permissions: [] }
+    try {
+      const presets = service('agentPresets')
+      if (presets && typeof presets.list === 'function') {
+        out.presets = pickList(await presets.list()).map(shapeOption).filter(Boolean)
+      }
+    } catch (error) {
+      console.warn('[workbench] 读不到预设目录：', error && error.message ? error.message : error)
+    }
+    try {
+      const permissions = service('permissionPresets')
+      if (permissions && typeof permissions.catalog === 'function') {
+        out.permissions = pickList(await permissions.catalog()).map(shapeOption).filter(Boolean)
+      }
+    } catch (error) {
+      console.warn('[workbench] 读不到权限档位：', error && error.message ? error.message : error)
+    }
+    sendJson(res, 200, out)
+  }, 'options route')
+
   // 白半边：发一条消息，派发，拿回复。
   route('/dispatcher/send', async (req, res) => {
     if (req.method !== 'POST') {
@@ -1288,6 +1338,14 @@ export function applyDispatch(ctx, options = {}) {
     /* 新一单：名单清空，本轮只记这一单的目标 */
     targets = []
     dispatchOpen = true
+    /* 这一单选了什么：只影响「本轮新建出来的会话」，派给已有会话时一律不读。
+       挂在 globalThis 上是因为真正建会话的是另一个插件（tools.js 的 new_session），
+       两个模块不是同一个实例（见 cordis.patch.yml 里的两个子插件）。 */
+    const wantPreset = typeof body.preset === 'string' ? body.preset.trim() : ''
+    const wantPermission = typeof body.permission === 'string' ? body.permission.trim() : ''
+    globalThis.__dpRound = (wantPreset !== '' || wantPermission !== '')
+      ? { preset: wantPreset, permission: wantPermission, at: Date.now() }
+      : null
     const startedAt = Date.now()
     const ticket = randomUUID()
     inFlight.set(ticket, { said: text === '' ? '（见附图）' : text, at: startedAt })
@@ -1329,6 +1387,8 @@ export function applyDispatch(ctx, options = {}) {
       active -= 1
       dispatchOpen = false
       inFlight.delete(ticket)
+      /* 这一单完了：别再让后来新建的会话沾上这两个选择 */
+      globalThis.__dpRound = null
     }
   }, 'send route')
 
@@ -1362,6 +1422,10 @@ export function applyDispatch(ctx, options = {}) {
     active += 1
     targets = []
     dispatchOpen = true
+    /* 挂起时选的那两个也跟着回来：确认后新建的会话照样按它来 */
+    globalThis.__dpRound = (plan.preset !== '' || plan.permission !== '')
+      ? { preset: plan.preset || '', permission: plan.permission || '', at: Date.now() }
+      : null
     const startedAt = Date.now()
     const ticket = randomUUID()
     inFlight.set(ticket, { said: plan.text, at: startedAt })
@@ -1388,6 +1452,7 @@ export function applyDispatch(ctx, options = {}) {
       active -= 1
       dispatchOpen = false
       inFlight.delete(ticket)
+      globalThis.__dpRound = null
     }
   }, 'confirm route')
 
