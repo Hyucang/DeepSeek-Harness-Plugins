@@ -86,7 +86,8 @@ window.__ModuleLoader__.load({
       actRules: '派发规矩',
       actLog: '派发记录',
       refineTitle: '精炼',
-      refinePlaceholder: '写一条规矩，精炼后进「派发规矩」…（回车精炼，Shift+回车换行）',
+      refinePlaceholder: '写一条规矩，精炼后进「派发规矩」…',
+      refineHint: '回车精炼 · Shift+回车换行',
       refineGo: '精炼',
       refining: '精炼中…',
       refineOk: '已精炼进「派发规矩」',
@@ -162,7 +163,8 @@ window.__ModuleLoader__.load({
       actRules: 'Route sheet',
       actLog: 'History',
       refineTitle: 'Tighten',
-      refinePlaceholder: 'One rule, tightened into the route sheet… (Enter to tighten, Shift+Enter for a new line)',
+      refinePlaceholder: 'One rule, tightened into the route sheet…',
+      refineHint: 'Enter to tighten · Shift+Enter for a new line',
       refineGo: 'Tighten',
       refining: 'Tightening…',
       refineOk: 'Tightened into the route sheet',
@@ -1497,32 +1499,65 @@ window.__ModuleLoader__.load({
           if (typeof props.onBusy === 'function') props.onBusy(false);
         }
       };
-      return h(Modal, { title: t('refineTitle'), onClose: props.onClose, closeLabel: t('close') },
-        h('textarea', {
-          ref: areaRef,
-          className: 'dsh-wb-dlg-text dsh-wb-sheet-text',
-          rows: 6,
-          placeholder: t('refinePlaceholder'),
-          value: text,
-          onChange: (event) => setText(event.target.value),
-          onKeyDown: (event) => {
-            /* 回车就是精炼；要换行用 Shift+回车 */
-            if (event.key === 'Enter' && !event.shiftKey
-                && !(event.nativeEvent && event.nativeEvent.isComposing)) {
-              event.preventDefault();
-              void submit();
-            }
-          },
-        }),
-        error === '' ? null : h('p', { className: 'dsh-wb-dlg-error' }, error),
-        h('div', { className: 'dsh-wb-dlg-actions' },
-          h('button', { type: 'button', className: 'dsh-wb-dlg-btn', onClick: props.onClose, disabled: busy }, t('rulesCancel')),
-          h('button', {
-            type: 'button',
-            className: 'dsh-wb-dlg-btn is-primary',
-            onClick: () => void submit(),
-            disabled: busy || text.trim() === '',
-          }, busy ? t('refining') : t('refineGo')),
+      /* 和派发框同一张脸：同样的宽、同样的圆角与配色，底栏只留一个提交键。
+         精炼没有模式/权限/模型这些选项，就不放。 */
+      const closeRef = useRef(props.onClose);
+      closeRef.current = props.onClose;
+      useEffect(() => {
+        const onKey = (event) => {
+          if (event.key !== 'Escape') return;
+          if (typeof closeRef.current === 'function') closeRef.current();
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+      }, []);
+      const fitArea = () => {
+        const area = areaRef.current;
+        if (!area) return;
+        area.style.height = 'auto';
+        const cap = Math.round((window.innerHeight || 800) * 0.42);
+        area.style.height = Math.min(area.scrollHeight, cap) + 'px';
+      };
+      return h('div', {
+        className: 'dsh-wb-mask',
+        onClick: (event) => {
+          if (event.target === event.currentTarget) props.onClose();
+        },
+      },
+        h('div', { className: 'dsh-wb-dlg is-composer', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('refineTitle') },
+          h('div', { className: 'dsh-wb-cz' },
+            h('textarea', {
+              ref: areaRef,
+              className: 'dsh-wb-cz-text',
+              rows: 4,
+              placeholder: t('refinePlaceholder'),
+              value: text,
+              onChange: (event) => { setText(event.target.value); fitArea(); },
+              onKeyDown: (event) => {
+                /* 回车就是精炼；要换行用 Shift+回车 */
+                if (event.key === 'Enter' && !event.shiftKey
+                    && !(event.nativeEvent && event.nativeEvent.isComposing)) {
+                  event.preventDefault();
+                  void submit();
+                }
+              },
+            }),
+            h('div', { className: 'dsh-wb-cz-bar' },
+              h('span', { className: 'dsh-wb-cz-hint' }, t('refineHint')),
+              h('button', {
+                type: 'button',
+                className: 'dsh-wb-cz-send',
+                title: busy ? t('refining') : t('refineGo'),
+                'aria-label': busy ? t('refining') : t('refineGo'),
+                onClick: () => void submit(),
+                disabled: busy || text.trim() === '',
+              }, busy ? h('span', { className: 'dsh-wb-cz-spin' }) : h('svg', {
+                width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none',
+                stroke: 'currentColor', strokeWidth: 2.4, strokeLinecap: 'round', strokeLinejoin: 'round',
+              }, h('path', { d: 'M12 19V5M5 12l7-7 7 7' }))),
+            ),
+          ),
+          error === '' ? null : h('p', { className: 'dsh-wb-dlg-error' }, error),
         ),
       );
     }
@@ -2367,6 +2402,11 @@ window.__ModuleLoader__.load({
 }
 .dsh-wb-cz-pill.is-model .dsh-wb-cz-pv { max-width: 176px; }
 .dsh-wb-cz-caret { flex: 0 0 auto; opacity: .62; }
+.dsh-wb-cz-hint {
+  flex: 1 1 auto; min-width: 0; padding-left: 2px;
+  color: var(--dsw-alias-label-secondary); font-size: 12px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 
 /* 自绘下拉：圆角、hover、选中打勾，全在自家样式里 */
 .dsh-wb-menu {
