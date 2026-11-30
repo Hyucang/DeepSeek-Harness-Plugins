@@ -727,6 +727,32 @@ window.__ModuleLoader__.load({
       return limits;
     }
 
+    /* 宿主给的选项名不少是英文（standard / minimal / auto / high…），
+       能对上的一律换成中文；对不上的（模型型号、自定义档位）原样留着。 */
+    const TERMS_ZH = {
+      standard: '标准', minimal: '极简', ptc: 'PTC', cordis: 'Cordis',
+      dispatcher: '调度台', distiller: '精炼', default: '默认',
+      auto: '自动', custom: '自定义', manual: '手动', ask: '每次询问',
+      'read-only': '只读', readonly: '只读', plan: '只做计划',
+      'workspace-write': '可写工作区', workspacewrite: '可写工作区',
+      'danger-full-access': '完全访问', dangerfullaccess: '完全访问', fullaccess: '完全访问',
+      bypass: '跳过确认', 'bypass-permissions': '跳过确认', bypasspermissions: '跳过确认',
+      'full-access': '完全访问', accept: '自动接受', askeach: '每次询问',
+      none: '不思考', low: '低', medium: '中', high: '高', max: '最高', xhigh: '很高',
+      off: '关', on: '开',
+    };
+    function zhTerm(id, name) {
+      const key = String(id || '').trim().toLowerCase();
+      if (TERMS_ZH[key] !== undefined) return TERMS_ZH[key];
+      const text = String(name || '').trim();
+      if (text === '') return key;
+      const lowered = text.toLowerCase();
+      if (TERMS_ZH[lowered] !== undefined) return TERMS_ZH[lowered];
+      const squeezed = lowered.replace(/[\s_-]+/g, '');
+      if (TERMS_ZH[squeezed] !== undefined) return TERMS_ZH[squeezed];
+      return text;
+    }
+
     function DispatcherDialog(props) {
       const t = typeof props.t === 'function' ? props.t : (key) => key;
       /* 上一回派发失败时留下的原文与原因：框被叫回来时，字还在 */
@@ -944,13 +970,13 @@ window.__ModuleLoader__.load({
         },
       },
         h('div', { className: 'dsh-wb-dlg is-composer', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('dispatchTitle') },
-          /* 一张卡：上面写字，下面一排小控件 —— 和官方新建会话的输入框一个形状。
+          /* 一张卡：上面写字，下面一排胶囊控件 —— 和官方新建会话的输入框一个形状。
              没有标题、没有「取消」按钮：点空白处或按 Esc 就收起来。 */
           h('div', { className: 'dsh-wb-cz' },
             h('textarea', {
               ref: areaRef,
               className: 'dsh-wb-cz-text',
-              rows: 3,
+              rows: 4,
               title: t('dispatchKeyHint'),
               placeholder: over ? t('imgDrop') : t('dispatchPlaceholder'),
               value: text,
@@ -1006,7 +1032,10 @@ window.__ModuleLoader__.load({
                 onClick: () => {
                   if (fileRef.current && typeof fileRef.current.click === 'function') fileRef.current.click();
                 },
-              }, '＋'),
+              }, h('svg', {
+                width: 15, height: 15, viewBox: '0 0 24 24', fill: 'none',
+                stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round',
+              }, h('path', { d: 'M12 5v14M5 12h14' }))),
               h('input', {
                 ref: fileRef,
                 type: 'file',
@@ -1019,47 +1048,67 @@ window.__ModuleLoader__.load({
                 },
               }),
               /* 下面这几样都只对新建会话生效：默认「不改」，选了才带上。 */
-              h('select', {
-                className: 'dsh-wb-cz-sel' + (preset === '' ? '' : ' is-set'),
-                value: preset,
-                title: options.presets.length === 0 && whyOf('presets') !== ''
-                  ? t('presetHint') + ' · ' + whyOf('presets')
-                  : t('presetHint'),
-                onChange: (event) => setPreset(event.target.value),
-              },
-                h('option', { value: '' }, t('presetAny')),
-                options.presets.map((one) => h('option', { key: one.id, value: one.id }, one.name)),
+              h('label', { className: 'dsh-wb-cz-pill' + (preset === '' ? '' : ' is-set') },
+                h('svg', {
+                  className: 'dsh-wb-cz-ic', width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none',
+                  stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
+                }, h('path', { d: 'M12 3.2l8.2 4.4-8.2 4.4L3.8 7.6zM3.8 12.4l8.2 4.4 8.2-4.4M3.8 16.8l8.2 4.4 8.2-4.4' })),
+                h('select', {
+                  value: preset,
+                  title: options.presets.length === 0 && whyOf('presets') !== ''
+                    ? t('presetHint') + ' · ' + whyOf('presets')
+                    : t('presetHint'),
+                  onChange: (event) => setPreset(event.target.value),
+                },
+                  h('option', { value: '' }, t('presetAny')),
+                  options.presets.map((one) => h('option', { key: one.id, value: one.id }, zhTerm(one.id, one.name))),
+                ),
               ),
-              h('select', {
-                className: 'dsh-wb-cz-sel' + (permission === '' ? '' : ' is-set'),
-                value: permission,
-                title: options.permissions.length === 0 && whyOf('permissions') !== ''
-                  ? t('permissionHint') + ' · ' + whyOf('permissions')
-                  : t('permissionHint'),
-                onChange: (event) => setPermission(event.target.value),
-              },
-                h('option', { value: '' }, t('permissionAny')),
-                options.permissions.map((one) => h('option', { key: one.id, value: one.id }, one.name)),
+              h('label', { className: 'dsh-wb-cz-pill' + (permission === '' ? '' : ' is-set') },
+                h('svg', {
+                  className: 'dsh-wb-cz-ic', width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none',
+                  stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
+                }, h('path', { d: 'M12 3.5l7 2.6v5.4c0 4.2-2.9 7.1-7 8.5-4.1-1.4-7-4.3-7-8.5V6.1l7-2.6z' })),
+                h('select', {
+                  value: permission,
+                  title: options.permissions.length === 0 && whyOf('permissions') !== ''
+                    ? t('permissionHint') + ' · ' + whyOf('permissions')
+                    : t('permissionHint'),
+                  onChange: (event) => setPermission(event.target.value),
+                },
+                  h('option', { value: '' }, t('permissionAny')),
+                  options.permissions.map((one) => h('option', { key: one.id, value: one.id }, zhTerm(one.id, one.name))),
+                ),
               ),
-              options.models.length === 0 ? null : h('select', {
-                className: 'dsh-wb-cz-sel' + (modelIndex === '' ? '' : ' is-set'),
-                value: modelIndex,
-                title: t('modelHint'),
-                onChange: (event) => { setModelIndex(event.target.value); setEffort(''); },
-              },
-                h('option', { value: '' }, t('modelAny')),
-                modelGroups.map((group) => h('optgroup', { key: group.name, label: group.name },
-                  group.items.map((one) => h('option', { key: one.index, value: one.index }, one.name)),
-                )),
+              options.models.length === 0 ? null : h('label', { className: 'dsh-wb-cz-pill is-model' + (modelIndex === '' ? '' : ' is-set') },
+                h('svg', {
+                  className: 'dsh-wb-cz-ic', width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none',
+                  stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
+                }, h('path', { d: 'M9 3.5v2M15 3.5v2M9 18.5v2M15 18.5v2M3.5 9h2M3.5 15h2M18.5 9h2M18.5 15h2M7 7h10v10H7z' })),
+                h('select', {
+                  value: modelIndex,
+                  title: t('modelHint'),
+                  onChange: (event) => { setModelIndex(event.target.value); setEffort(''); },
+                },
+                  h('option', { value: '' }, t('modelAny')),
+                  modelGroups.map((group) => h('optgroup', { key: group.name, label: group.name },
+                    group.items.map((one) => h('option', { key: one.index, value: one.index }, one.name)),
+                  )),
+                ),
               ),
-              pickedModel !== null && pickedModel.efforts.length > 0 ? h('select', {
-                className: 'dsh-wb-cz-sel' + (effort === '' ? '' : ' is-set'),
-                value: effort,
-                title: t('effortHint'),
-                onChange: (event) => setEffort(event.target.value),
-              },
-                h('option', { value: '' }, t('effortAny')),
-                pickedModel.efforts.map((one) => h('option', { key: one.id, value: one.id }, one.name)),
+              pickedModel !== null && pickedModel.efforts.length > 0 ? h('label', { className: 'dsh-wb-cz-pill' + (effort === '' ? '' : ' is-set') },
+                h('svg', {
+                  className: 'dsh-wb-cz-ic', width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none',
+                  stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
+                }, h('path', { d: 'M12 3.6l1.9 4.9 4.9 1.9-4.9 1.9L12 17.2l-1.9-4.9L5.2 10.4l4.9-1.9zM18.5 16.2l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z' })),
+                h('select', {
+                  value: effort,
+                  title: t('effortHint'),
+                  onChange: (event) => setEffort(event.target.value),
+                },
+                  h('option', { value: '' }, t('effortAny')),
+                  pickedModel.efforts.map((one) => h('option', { key: one.id, value: one.id }, zhTerm(one.id, one.name))),
+                ),
               ) : null,
               h('button', {
                 type: 'button',
@@ -1068,7 +1117,10 @@ window.__ModuleLoader__.load({
                 'aria-label': busy ? t('sending') : t('send'),
                 onClick: () => void submit(),
                 disabled: busy || !ready || (text.trim() === '' && shots.length === 0),
-              }, busy ? h('span', { className: 'dsh-wb-cz-spin' }) : '↑'),
+              }, busy ? h('span', { className: 'dsh-wb-cz-spin' }) : h('svg', {
+                width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none',
+                stroke: 'currentColor', strokeWidth: 2.4, strokeLinecap: 'round', strokeLinejoin: 'round',
+              }, h('path', { d: 'M12 19V5M5 12l7-7 7 7' }))),
             ),
           ),
           error === '' ? null : h('p', { className: 'dsh-wb-dlg-error' }, error),
@@ -2087,64 +2139,101 @@ window.__ModuleLoader__.load({
 .dsh-wb-disk-host { flex: 1; min-width: 0; min-height: 420px; height: 100%; }
 
 /* 派活对话框 */
-/* 派活输入框：照着官方新建会话那张卡做 —— 上面写字，下面一排小控件，右下圆形发送。 */
-.dsh-wb-dlg.is-composer { width: min(540px, 100%); padding: 8px; gap: 6px; }
-.dsh-wb-cz {
-  display: flex; flex-direction: column; gap: 6px;
-  padding: 10px 10px 8px;
-  border: 1px solid var(--wb-line);
-  border-radius: 14px;
-  background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base));
+/* 派活输入框：一张大卡，上面写字，下面一排胶囊控件，右下圆形发送。
+   留白比上一版松一倍：字 14px / 行高 22，输入区起高 108px。 */
+.dsh-wb-dlg.is-composer {
+  width: min(640px, 100%);
+  padding: 18px 18px 14px;
+  gap: 8px;
+  border-radius: 20px;
 }
+.dsh-wb-cz { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .dsh-wb-cz-text {
-  width: 100%; min-height: 56px; max-height: 40vh;
-  padding: 2px 2px 0; margin: 0;
+  width: 100%; min-height: 120px; max-height: 42vh;
+  padding: 0 2px; margin: 0;
   border: 0; outline: none; resize: none;
   background: transparent; color: var(--dsw-alias-label-primary);
-  font: inherit; font-size: 13.5px; line-height: 21px;
+  font: inherit; font-size: 14px; line-height: 22px;
   overflow-y: auto;
 }
-.dsh-wb-cz-text::placeholder { color: var(--dsw-alias-label-secondary); }
-.dsh-wb-cz-shots { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.dsh-wb-cz-shot { position: relative; width: 56px; height: 56px; border-radius: 9px; overflow: hidden;
+.dsh-wb-cz-text::placeholder { color: color-mix(in oklab, var(--dsw-alias-label-secondary) 76%, transparent); }
+.dsh-wb-cz-shots { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dsh-wb-cz-shot { position: relative; width: 60px; height: 60px; border-radius: 11px; overflow: hidden;
   border: 1px solid var(--wb-line); background: var(--dsw-alias-bg-layer-1, transparent); }
-.dsh-wb-cz-shot img { display: block; width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; }
-.dsh-wb-cz-shot button { position: absolute; top: 2px; right: 2px; display: flex; align-items: center;
-  justify-content: center; width: 17px; height: 17px; padding: 0; border: 0; border-radius: 50%;
-  background: color-mix(in oklab, var(--dsw-alias-label-primary) 55%, transparent);
-  color: var(--dsw-alias-bg-base); font-size: 11px; line-height: 1; cursor: pointer; }
+.dsh-wb-cz-shot img { display: block; width: 100%; height: 100%; object-fit: cover; cursor: zoom-in;
+  transition: transform .2s ease; }
+.dsh-wb-cz-shot:hover img { transform: scale(1.05); }
+.dsh-wb-cz-shot button { position: absolute; top: 3px; right: 3px; display: flex; align-items: center;
+  justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%;
+  background: color-mix(in oklab, var(--dsw-alias-label-primary) 58%, transparent);
+  color: var(--dsw-alias-bg-base); font-size: 11px; line-height: 1; cursor: pointer;
+  opacity: 0; transition: opacity .16s ease; }
+.dsh-wb-cz-shot:hover button, .dsh-wb-cz-shot button:focus-visible { opacity: 1; }
 .dsh-wb-cz-count { color: var(--dsw-alias-label-secondary); font-size: 11.5px; font-variant-numeric: tabular-nums; }
-.dsh-wb-cz-bar { display: flex; align-items: center; gap: 2px; }
+
+/* 底栏：加号、四枚胶囊、发送 */
+.dsh-wb-cz-bar { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .dsh-wb-cz-ib {
+  flex: 0 0 auto;
   display: inline-flex; align-items: center; justify-content: center;
-  width: 26px; height: 26px; padding: 0;
-  border: 0; border-radius: 8px; background: transparent;
-  color: var(--dsw-alias-label-secondary); font-size: 16px; line-height: 1; cursor: pointer;
-}
-.dsh-wb-cz-ib:hover { background: var(--dsw-alias-border-l1); color: var(--dsw-alias-label-primary); }
-.dsh-wb-cz-sel {
-  height: 24px; max-width: 152px; padding: 0 4px;
-  border: 0; border-radius: 7px; background: transparent;
-  color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; cursor: pointer;
-}
-.dsh-wb-cz-sel:hover { background: var(--dsw-alias-border-l1); color: var(--dsw-alias-label-primary); }
-.dsh-wb-cz-sel.is-set { color: var(--dsw-alias-brand-primary, #6E97F0); }
-.dsh-wb-cz-send {
-  margin-left: auto; display: inline-flex; align-items: center; justify-content: center;
   width: 30px; height: 30px; padding: 0;
   border: 0; border-radius: 50%;
-  background: var(--dsw-alias-brand-primary, #6E97F0);
-  color: #fff; font-size: 15px; line-height: 1; cursor: pointer;
-  transition: opacity .15s ease, transform .15s ease;
+  background: color-mix(in oklab, var(--dsw-alias-label-primary) 7%, transparent);
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer; transition: background .16s ease, color .16s ease;
 }
-.dsh-wb-cz-send:hover:not(:disabled) { transform: translateY(-1px); }
+.dsh-wb-cz-ib:hover {
+  background: color-mix(in oklab, var(--dsw-alias-label-primary) 13%, transparent);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-wb-cz-pill {
+  flex: 0 1 auto; min-width: 0;
+  display: inline-flex; align-items: center;
+  height: 30px; padding: 0 2px;
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--dsw-alias-label-primary) 7%, transparent);
+  color: var(--dsw-alias-label-secondary);
+  transition: background .16s ease, color .16s ease;
+}
+.dsh-wb-cz-pill:hover {
+  background: color-mix(in oklab, var(--dsw-alias-label-primary) 13%, transparent);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-wb-cz-pill.is-set { color: var(--dsw-alias-brand-primary, #6E97F0); }
+.dsh-wb-cz-ic {
+  flex: 0 0 auto; margin-left: 9px; margin-right: 1px;
+  color: color-mix(in oklab, var(--dsw-alias-label-primary) 60%, transparent);
+}
+.dsh-wb-cz-pill select {
+  max-width: 150px; height: 100%; min-width: 0;
+  padding: 0 4px; border: 0; border-radius: 10px;
+  background: transparent; color: inherit;
+  font: inherit; font-size: 13px; cursor: pointer;
+}
+.dsh-wb-cz-pill.is-model select { max-width: 190px; }
+.dsh-wb-cz-send {
+  flex: 0 0 auto; margin-left: auto;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 34px; height: 34px; padding: 0;
+  border: 0; border-radius: 50%;
+  background: var(--dsw-alias-brand-primary, #6E97F0);
+  color: #fff; cursor: pointer;
+  box-shadow: 0 4px 12px color-mix(in oklab, var(--dsw-alias-brand-primary, #6E97F0) 30%, transparent);
+  transition: transform .16s ease, box-shadow .16s ease, background .16s ease, color .16s ease;
+}
+.dsh-wb-cz-send:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 7px 18px color-mix(in oklab, var(--dsw-alias-brand-primary, #6E97F0) 38%, transparent);
+}
+.dsh-wb-cz-send:active:not(:disabled) { transform: translateY(0); }
 .dsh-wb-cz-send:disabled {
-  background: color-mix(in oklab, var(--dsw-alias-label-primary) 12%, transparent);
-  color: var(--dsw-alias-label-secondary); cursor: default;
+  background: color-mix(in oklab, var(--dsw-alias-label-primary) 10%, transparent);
+  color: var(--dsw-alias-label-secondary);
+  box-shadow: none; cursor: default;
 }
 .dsh-wb-cz-spin {
-  width: 12px; height: 12px; border-radius: 50%;
-  border: 2px solid color-mix(in oklab, currentColor 30%, transparent);
+  width: 13px; height: 13px; border-radius: 50%;
+  border: 2px solid color-mix(in oklab, currentColor 28%, transparent);
   border-top-color: currentColor;
   animation: wb-cz-spin .8s linear infinite;
 }
@@ -2153,11 +2242,14 @@ window.__ModuleLoader__.load({
 .dsh-wb-zoom {
   position: fixed; inset: 0; z-index: 2;
   display: flex; align-items: center; justify-content: center;
-  padding: 32px; background: color-mix(in oklab, #000 62%, transparent);
-  cursor: zoom-out;
+  padding: 32px; background: color-mix(in oklab, #000 68%, transparent);
+  cursor: zoom-out; backdrop-filter: blur(2px);
 }
-.dsh-wb-zoom img { max-width: 100%; max-height: 100%; border-radius: 10px; box-shadow: var(--dsw-elevation-prominent); }
-.dsh-wb-mask.is-over .dsh-wb-cz { border-color: var(--dsw-alias-brand-primary, #6E97F0); border-style: dashed; }
+.dsh-wb-zoom img { max-width: 100%; max-height: 100%; border-radius: 12px; box-shadow: var(--dsw-elevation-prominent); }
+.dsh-wb-mask.is-over .dsh-wb-dlg.is-composer {
+  outline: 2px dashed var(--dsw-alias-brand-primary, #6E97F0);
+  outline-offset: 3px;
+}
 .dsh-wb-mask {
   position: fixed;
   inset: 0;
