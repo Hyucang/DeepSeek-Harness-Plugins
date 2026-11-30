@@ -53,9 +53,11 @@ window.__ModuleLoader__.load({
       dispatchKeyHint: '回车派发，Shift+回车换行；图片可直接粘贴或拖入',
       confirmTitle: '派给谁',
       confirmSend: '确认派出',
-      presetAny: '模式 · 默认',
+      presetPill: '模式',
+      presetAuto: '跟随默认',
       presetHint: '只对本次新建的会话生效；派给已有会话时忽略',
-      permissionAny: '权限 · 默认',
+      permissionPill: '权限',
+      permissionAuto: '跟随默认',
       permissionHint: '只对本次新建的会话生效；派给已有会话时忽略',
       imgPick: '图片',
       imgDrop: '松手就贴上',
@@ -67,10 +69,13 @@ window.__ModuleLoader__.load({
       imgOpen: '看原图',
       imgPreview: '原图',
       imgClosePreview: '关闭原图',
-      modelAny: '模型 · 默认',
+      modelPill: '模型',
+      modelAuto: '跟随默认',
       modelHint: '只对本次新建的会话生效；派给已有会话时忽略',
-      effortAny: '思考 · 默认',
+      effortPill: '思考',
+      effortAuto: '跟随默认',
       effortHint: '只对本次新建的会话生效；不选就用模型自己的默认',
+      menuEmpty: '这一项拿不到候选',
       send: '发送',
       sending: '正在发送…',
       cancel: '取消',
@@ -125,9 +130,11 @@ window.__ModuleLoader__.load({
       dispatchKeyHint: 'Enter to dispatch, Shift+Enter for a new line; paste or drop images',
       confirmTitle: 'Where should it go',
       confirmSend: 'Send it',
-      presetAny: 'Preset · default',
+      presetPill: 'Preset',
+      presetAuto: 'Follow default',
       presetHint: 'New sessions only; ignored when sending to an existing session',
-      permissionAny: 'Access · default',
+      permissionPill: 'Access',
+      permissionAuto: 'Follow default',
       permissionHint: 'New sessions only; ignored when sending to an existing session',
       imgPick: 'Image',
       imgDrop: 'Drop to attach',
@@ -139,10 +146,13 @@ window.__ModuleLoader__.load({
       imgOpen: 'View original',
       imgPreview: 'Original',
       imgClosePreview: 'Close preview',
-      modelAny: 'Model · default',
+      modelPill: 'Model',
+      modelAuto: 'Follow default',
       modelHint: 'New sessions only; ignored when sending to an existing session',
-      effortAny: 'Thinking · default',
+      effortPill: 'Thinking',
+      effortAuto: 'Follow default',
       effortHint: 'New sessions only; the model default applies when unset',
+      menuEmpty: 'No choices available',
       send: 'Dispatch',
       sending: 'Dispatching…',
       cancel: 'Cancel',
@@ -727,17 +737,19 @@ window.__ModuleLoader__.load({
       return limits;
     }
 
-    /* 宿主给的选项名不少是英文（standard / minimal / auto / high…），
-       能对上的一律换成中文；对不上的（模型型号、自定义档位）原样留着。 */
+    /* 名字一律照官方界面写（宿主 locale 里的 presetStandardName / permission 标签），
+       对不上的（模型型号、自己建的档位）原样留着。
+       官方：标准模式 / PTC 模式 / 极简模式 / 创造模式；
+             仅可查看 / 工作区内修改 / 完全权限 / 自动审查（带 EXP）。 */
     const TERMS_ZH = {
-      standard: '标准', minimal: '极简', ptc: 'PTC', cordis: 'Cordis',
-      dispatcher: '调度台', distiller: '精炼', default: '默认',
-      auto: '自动', custom: '自定义', manual: '手动', ask: '每次询问',
-      'read-only': '只读', readonly: '只读', plan: '只做计划',
-      'workspace-write': '可写工作区', workspacewrite: '可写工作区',
-      'danger-full-access': '完全访问', dangerfullaccess: '完全访问', fullaccess: '完全访问',
+      standard: '标准模式', minimal: '极简模式', ptc: 'PTC 模式', cordis: '创造模式',
+      dispatcher: '调度台', distiller: '要求精炼', default: '默认',
+      auto: '自动审查', custom: '自定义', manual: '手动', ask: '每次询问',
+      'read-only': '仅可查看', readonly: '仅可查看', plan: '只做计划',
+      'workspace-write': '工作区内修改', workspacewrite: '工作区内修改',
+      'danger-full-access': '完全权限', dangerfullaccess: '完全权限', fullaccess: '完全权限',
       bypass: '跳过确认', 'bypass-permissions': '跳过确认', bypasspermissions: '跳过确认',
-      'full-access': '完全访问', accept: '自动接受', askeach: '每次询问',
+      'full-access': '完全权限', accept: '自动接受', askeach: '每次询问',
       none: '不思考', low: '低', medium: '中', high: '高', max: '最高', xhigh: '很高',
       off: '关', on: '开',
     };
@@ -771,8 +783,14 @@ window.__ModuleLoader__.load({
       const [modelIndex, setModelIndex] = useState('');
       const [effort, setEffort] = useState('');
       const [zoom, setZoom] = useState('');
+      /* 自绘下拉：kind 表示哪一枚开着，pos 是它贴在屏幕上的位置。
+         原生 select 的弹出层归系统画，深浅色、圆角、高亮都改不动 —— 干脆自己画。 */
+      const [menu, setMenu] = useState('');
+      const [menuPos, setMenuPos] = useState(null);
       const areaRef = useRef(null);
       const fileRef = useRef(null);
+      const menuRef = useRef('');
+      menuRef.current = menu;
       const limits = useImageLimits();
 
       useEffect(() => {
@@ -805,6 +823,8 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         const onKey = (event) => {
           if (event.key !== 'Escape') return;
+          /* 先收下拉，再收整张框：一下 Esc 不该把写着的话一起关掉 */
+          if (menuRef.current !== '') { setMenu(''); return; }
           const close = closeRef.current;
           if (typeof close === 'function') close();
         };
@@ -822,7 +842,7 @@ window.__ModuleLoader__.load({
         const order = [];
         const grouped = new Map();
         options.models.forEach((one, index) => {
-          const key = one.group || one.provider || t('modelAny');
+          const key = one.group || one.provider || t('modelPill');
           if (!grouped.has(key)) {
             grouped.set(key, []);
             order.push(key);
@@ -838,6 +858,96 @@ window.__ModuleLoader__.load({
         area.style.height = 'auto';
         const cap = Math.round((window.innerHeight || 800) * 0.4);
         area.style.height = Math.min(area.scrollHeight, cap) + 'px';
+      };
+
+      /* ── 自绘下拉 ──
+         菜单挂在遮罩层里（position: fixed），位置按被点的胶囊算：
+         下面放得下就往下开，放不下往上翻，两边都按 6px 留白。 */
+      const menuRows = (kind) => {
+        const rows = [];
+        if (kind === 'preset') {
+          rows.push({ id: '', label: t('presetAuto'), muted: true });
+          options.presets.forEach((one) => rows.push({ id: one.id, label: zhTerm(one.id, one.name) }));
+          return rows;
+        }
+        if (kind === 'permission') {
+          rows.push({ id: '', label: t('permissionAuto'), muted: true });
+          options.permissions.forEach((one) => rows.push({
+            id: one.id,
+            label: zhTerm(one.id, one.name),
+            /* 官方的「自动审查」挂 EXP 小标 */
+            badge: String(one.id).toLowerCase() === 'auto' ? 'EXP' : '',
+          }));
+          return rows;
+        }
+        if (kind === 'effort') {
+          rows.push({ id: '', label: t('effortAuto'), muted: true });
+          (pickedModel ? pickedModel.efforts : []).forEach((one) => rows.push({ id: one.id, label: zhTerm(one.id, one.name) }));
+          return rows;
+        }
+        if (kind === 'model') {
+          rows.push({ id: '', label: t('modelAuto'), muted: true });
+          modelGroups.forEach((group) => {
+            rows.push({ id: null, label: group.name, group: true });
+            group.items.forEach((item) => rows.push({ id: item.index, label: item.name }));
+          });
+          return rows;
+        }
+        return rows;
+      };
+      const currentOf = (kind) => (kind === 'preset' ? preset
+        : kind === 'permission' ? permission
+          : kind === 'model' ? modelIndex : effort);
+      /* 候选拿不到时，菜单里写一行原因码 —— 比一个空壳有用 */
+      const rowsFor = (kind) => {
+        const rows = menuRows(kind);
+        const usable = rows.some((row) => row.group !== true && row.muted !== true);
+        if (!usable && kind !== 'effort') {
+          const prefix = kind === 'preset' ? 'presets' : kind === 'permission' ? 'permissions' : 'models';
+          rows.push({ note: whyOf(prefix) || t('menuEmpty') });
+        }
+        return rows;
+      };
+      const openMenu = (kind, anchor) => {
+        if (menu === kind) { setMenu(''); return; }
+        const rect = anchor.getBoundingClientRect();
+        const width = kind === 'model' ? 264 : 208;
+        const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+        const below = window.innerHeight - rect.bottom - 12;
+        const above = rect.top - 12;
+        const up = below < 240 && above > below;
+        setMenuPos(up
+          ? { left, width, bottom: window.innerHeight - rect.top + 6, maxHeight: Math.max(120, above - 6) }
+          : { left, width, top: rect.bottom + 6, maxHeight: Math.max(120, below - 6) });
+        setMenu(kind);
+      };
+      const choose = (kind, id) => {
+        if (kind === 'preset') setPreset(id);
+        else if (kind === 'permission') setPermission(id);
+        else if (kind === 'model') { setModelIndex(id); setEffort(''); }
+        else setEffort(id);
+        setMenu('');
+      };
+      /* 胶囊上写什么：没选就写「模式 / 权限 / 模型 / 思考」，选了就写选中的那个 */
+      const pillLabel = (kind) => {
+        if (kind === 'preset') {
+          if (preset === '') return t('presetPill');
+          const one = options.presets.find((item) => item.id === preset);
+          return zhTerm(preset, one ? one.name : '');
+        }
+        if (kind === 'permission') {
+          if (permission === '') return t('permissionPill');
+          const one = options.permissions.find((item) => item.id === permission);
+          return zhTerm(permission, one ? one.name : '');
+        }
+        if (kind === 'model') {
+          if (modelIndex === '') return t('modelPill');
+          const one = options.models[Number(modelIndex)];
+          return one ? (one.name || one.model) : t('modelPill');
+        }
+        if (effort === '') return t('effortPill');
+        const one = pickedModel ? pickedModel.efforts.find((item) => item.id === effort) : null;
+        return zhTerm(effort, one ? one.name : '');
       };
 
       const bytesOf = (data) => Math.floor((data.length * 3) / 4);
@@ -954,7 +1064,10 @@ window.__ModuleLoader__.load({
       return h('div', {
         className: over ? 'dsh-wb-mask is-over' : 'dsh-wb-mask',
         onClick: (event) => {
-          if (event.target === event.currentTarget) props.onClose();
+          if (event.target !== event.currentTarget) return;
+          /* 开着下拉时，点空白只收下拉；再点一次才收框 */
+          if (menu !== '') { setMenu(''); return; }
+          props.onClose();
         },
         onDragOver: (event) => {
           event.preventDefault();
@@ -980,6 +1093,7 @@ window.__ModuleLoader__.load({
               title: t('dispatchKeyHint'),
               placeholder: over ? t('imgDrop') : t('dispatchPlaceholder'),
               value: text,
+              onMouseDown: () => { if (menu !== '') setMenu(''); },
               onChange: (event) => { setText(event.target.value); fitArea(); },
               onPaste: (event) => {
                 const items = event.clipboardData && event.clipboardData.items;
@@ -1048,67 +1162,69 @@ window.__ModuleLoader__.load({
                 },
               }),
               /* 下面这几样都只对新建会话生效：默认「不改」，选了才带上。 */
-              h('label', { className: 'dsh-wb-cz-pill' + (preset === '' ? '' : ' is-set') },
+              h('button', {
+                type: 'button',
+                className: 'dsh-wb-cz-pill' + (preset === '' ? '' : ' is-set'),
+                title: t('presetHint'),
+                onClick: (event) => openMenu('preset', event.currentTarget),
+              },
                 h('svg', {
                   className: 'dsh-wb-cz-ic', width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none',
                   stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
                 }, h('path', { d: 'M12 3.2l8.2 4.4-8.2 4.4L3.8 7.6zM3.8 12.4l8.2 4.4 8.2-4.4M3.8 16.8l8.2 4.4 8.2-4.4' })),
-                h('select', {
-                  value: preset,
-                  title: options.presets.length === 0 && whyOf('presets') !== ''
-                    ? t('presetHint') + ' · ' + whyOf('presets')
-                    : t('presetHint'),
-                  onChange: (event) => setPreset(event.target.value),
-                },
-                  h('option', { value: '' }, t('presetAny')),
-                  options.presets.map((one) => h('option', { key: one.id, value: one.id }, zhTerm(one.id, one.name))),
-                ),
+                h('span', { className: 'dsh-wb-cz-pv' }, pillLabel('preset')),
+                h('svg', {
+                  className: 'dsh-wb-cz-caret', width: 10, height: 10, viewBox: '0 0 24 24', fill: 'none',
+                  stroke: 'currentColor', strokeWidth: 2.6, strokeLinecap: 'round', strokeLinejoin: 'round',
+                }, h('path', { d: 'M6 9.5l6 6 6-6' })),
               ),
-              h('label', { className: 'dsh-wb-cz-pill' + (permission === '' ? '' : ' is-set') },
+              h('button', {
+                type: 'button',
+                className: 'dsh-wb-cz-pill' + (permission === '' ? '' : ' is-set'),
+                title: t('permissionHint'),
+                onClick: (event) => openMenu('permission', event.currentTarget),
+              },
                 h('svg', {
                   className: 'dsh-wb-cz-ic', width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none',
                   stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
                 }, h('path', { d: 'M12 3.5l7 2.6v5.4c0 4.2-2.9 7.1-7 8.5-4.1-1.4-7-4.3-7-8.5V6.1l7-2.6z' })),
-                h('select', {
-                  value: permission,
-                  title: options.permissions.length === 0 && whyOf('permissions') !== ''
-                    ? t('permissionHint') + ' · ' + whyOf('permissions')
-                    : t('permissionHint'),
-                  onChange: (event) => setPermission(event.target.value),
-                },
-                  h('option', { value: '' }, t('permissionAny')),
-                  options.permissions.map((one) => h('option', { key: one.id, value: one.id }, zhTerm(one.id, one.name))),
-                ),
+                h('span', { className: 'dsh-wb-cz-pv' }, pillLabel('permission')),
+                h('svg', {
+                  className: 'dsh-wb-cz-caret', width: 10, height: 10, viewBox: '0 0 24 24', fill: 'none',
+                  stroke: 'currentColor', strokeWidth: 2.6, strokeLinecap: 'round', strokeLinejoin: 'round',
+                }, h('path', { d: 'M6 9.5l6 6 6-6' })),
               ),
-              options.models.length === 0 ? null : h('label', { className: 'dsh-wb-cz-pill is-model' + (modelIndex === '' ? '' : ' is-set') },
+              h('button', {
+                type: 'button',
+                className: 'dsh-wb-cz-pill is-model' + (modelIndex === '' ? '' : ' is-set'),
+                title: t('modelHint'),
+                onClick: (event) => openMenu('model', event.currentTarget),
+              },
                 h('svg', {
                   className: 'dsh-wb-cz-ic', width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none',
                   stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
                 }, h('path', { d: 'M9 3.5v2M15 3.5v2M9 18.5v2M15 18.5v2M3.5 9h2M3.5 15h2M18.5 9h2M18.5 15h2M7 7h10v10H7z' })),
-                h('select', {
-                  value: modelIndex,
-                  title: t('modelHint'),
-                  onChange: (event) => { setModelIndex(event.target.value); setEffort(''); },
-                },
-                  h('option', { value: '' }, t('modelAny')),
-                  modelGroups.map((group) => h('optgroup', { key: group.name, label: group.name },
-                    group.items.map((one) => h('option', { key: one.index, value: one.index }, one.name)),
-                  )),
-                ),
+                h('span', { className: 'dsh-wb-cz-pv' }, pillLabel('model')),
+                h('svg', {
+                  className: 'dsh-wb-cz-caret', width: 10, height: 10, viewBox: '0 0 24 24', fill: 'none',
+                  stroke: 'currentColor', strokeWidth: 2.6, strokeLinecap: 'round', strokeLinejoin: 'round',
+                }, h('path', { d: 'M6 9.5l6 6 6-6' })),
               ),
-              pickedModel !== null && pickedModel.efforts.length > 0 ? h('label', { className: 'dsh-wb-cz-pill' + (effort === '' ? '' : ' is-set') },
+              pickedModel !== null && pickedModel.efforts.length > 0 ? h('button', {
+                type: 'button',
+                className: 'dsh-wb-cz-pill' + (effort === '' ? '' : ' is-set'),
+                title: t('effortHint'),
+                onClick: (event) => openMenu('effort', event.currentTarget),
+              },
                 h('svg', {
                   className: 'dsh-wb-cz-ic', width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none',
                   stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
                 }, h('path', { d: 'M12 3.6l1.9 4.9 4.9 1.9-4.9 1.9L12 17.2l-1.9-4.9L5.2 10.4l4.9-1.9zM18.5 16.2l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z' })),
-                h('select', {
-                  value: effort,
-                  title: t('effortHint'),
-                  onChange: (event) => setEffort(event.target.value),
-                },
-                  h('option', { value: '' }, t('effortAny')),
-                  pickedModel.efforts.map((one) => h('option', { key: one.id, value: one.id }, zhTerm(one.id, one.name))),
-                ),
+                h('span', { className: 'dsh-wb-cz-pv' }, pillLabel('effort')),
+                h('svg', {
+                  className: 'dsh-wb-cz-caret', width: 10, height: 10, viewBox: '0 0 24 24', fill: 'none',
+                  stroke: 'currentColor', strokeWidth: 2.6, strokeLinecap: 'round', strokeLinejoin: 'round',
+                }, h('path', { d: 'M6 9.5l6 6 6-6' })),
               ) : null,
               h('button', {
                 type: 'button',
@@ -1124,6 +1240,41 @@ window.__ModuleLoader__.load({
             ),
           ),
           error === '' ? null : h('p', { className: 'dsh-wb-dlg-error' }, error),
+        ),
+        /* 下拉菜单：固定在屏幕上，位置由被点的胶囊算出来（见 openMenu） */
+        menu === '' || menuPos === null ? null : h('div', {
+          className: 'dsh-wb-menu',
+          style: Object.assign({
+            left: menuPos.left + 'px',
+            width: menuPos.width + 'px',
+            maxHeight: menuPos.maxHeight + 'px',
+          }, menuPos.bottom !== undefined
+            ? { bottom: menuPos.bottom + 'px' }
+            : { top: menuPos.top + 'px' }),
+          onClick: (event) => event.stopPropagation(),
+        },
+          rowsFor(menu).map((row, index) => {
+            if (row.note !== undefined) {
+              return h('div', { key: 'n-' + index, className: 'dsh-wb-menu-note' }, String(row.note));
+            }
+            if (row.group === true) {
+              return h('div', { key: 'g-' + index, className: 'dsh-wb-menu-group' }, row.label);
+            }
+            const on = String(currentOf(menu)) === String(row.id);
+            return h('button', {
+              key: 'i-' + index,
+              type: 'button',
+              className: 'dsh-wb-menu-item' + (on ? ' is-on' : '') + (row.muted ? ' is-muted' : ''),
+              onClick: () => choose(menu, row.id),
+            },
+              h('span', { className: 'dsh-wb-menu-label' }, row.label),
+              row.badge ? h('span', { className: 'dsh-wb-menu-badge' }, row.badge) : null,
+              on ? h('svg', {
+                className: 'dsh-wb-menu-check', width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none',
+                stroke: 'currentColor', strokeWidth: 2.4, strokeLinecap: 'round', strokeLinejoin: 'round',
+              }, h('path', { d: 'M5 12.6l4.4 4.4L19 7.6' })) : null,
+            );
+          }),
         ),
         zoom === '' ? null : h('div', {
           className: 'dsh-wb-zoom',
@@ -2188,29 +2339,82 @@ window.__ModuleLoader__.load({
 }
 .dsh-wb-cz-pill {
   flex: 0 1 auto; min-width: 0;
-  display: inline-flex; align-items: center;
-  height: 30px; padding: 0 2px;
-  border-radius: 10px;
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 30px; padding: 0 8px 0 0;
+  border: 0; border-radius: 10px;
   background: color-mix(in oklab, var(--dsw-alias-label-primary) 7%, transparent);
   color: var(--dsw-alias-label-secondary);
+  font: inherit; cursor: pointer;
   transition: background .16s ease, color .16s ease;
 }
 .dsh-wb-cz-pill:hover {
   background: color-mix(in oklab, var(--dsw-alias-label-primary) 13%, transparent);
   color: var(--dsw-alias-label-primary);
 }
-.dsh-wb-cz-pill.is-set { color: var(--dsw-alias-brand-primary, #6E97F0); }
+.dsh-wb-cz-pill.is-set {
+  color: var(--dsw-alias-brand-primary, #6E97F0);
+  background: color-mix(in oklab, var(--dsw-alias-brand-primary, #6E97F0) 12%, transparent);
+}
 .dsh-wb-cz-ic {
-  flex: 0 0 auto; margin-left: 9px; margin-right: 1px;
+  flex: 0 0 auto; margin-left: 9px;
   color: color-mix(in oklab, var(--dsw-alias-label-primary) 60%, transparent);
 }
-.dsh-wb-cz-pill select {
-  max-width: 150px; height: 100%; min-width: 0;
-  padding: 0 4px; border: 0; border-radius: 10px;
-  background: transparent; color: inherit;
-  font: inherit; font-size: 13px; cursor: pointer;
+.dsh-wb-cz-pill.is-set .dsh-wb-cz-ic { color: inherit; }
+.dsh-wb-cz-pv {
+  min-width: 0; max-width: 150px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 13px;
 }
-.dsh-wb-cz-pill.is-model select { max-width: 190px; }
+.dsh-wb-cz-pill.is-model .dsh-wb-cz-pv { max-width: 176px; }
+.dsh-wb-cz-caret { flex: 0 0 auto; opacity: .62; }
+
+/* 自绘下拉：圆角、hover、选中打勾，全在自家样式里 */
+.dsh-wb-menu {
+  position: fixed; z-index: 3; overflow-y: auto;
+  padding: 5px; border-radius: 12px;
+  border: 1px solid var(--wb-line);
+  background: var(--dsw-specific-menu, var(--dsw-alias-bg-base));
+  -webkit-backdrop-filter: blur(20px) saturate(1.3);
+  backdrop-filter: blur(20px) saturate(1.3);
+  box-shadow: 0 16px 40px rgba(18, 22, 36, .18), 0 2px 6px rgba(18, 22, 36, .06);
+  animation: wb-menu-in .12s ease-out;
+}
+@keyframes wb-menu-in {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: none; }
+}
+.dsh-wb-menu-item {
+  display: flex; align-items: center; gap: 6px; width: 100%;
+  height: 30px; padding: 0 8px;
+  border: 0; border-radius: 8px; background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.dsh-wb-menu-item:hover {
+  background: color-mix(in oklab, var(--dsw-alias-label-primary) 7%, transparent);
+}
+.dsh-wb-menu-item.is-muted { color: var(--dsw-alias-label-secondary); }
+.dsh-wb-menu-item.is-on { color: var(--dsw-alias-brand-primary, #6E97F0); font-weight: 500; }
+.dsh-wb-menu-label {
+  flex: 1 1 auto; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.dsh-wb-menu-check { flex: 0 0 auto; color: var(--dsw-alias-brand-primary, #6E97F0); }
+.dsh-wb-menu-badge {
+  flex: 0 0 auto; height: 16px; line-height: 16px; padding: 0 5px;
+  border-radius: 5px; font-size: 10px; letter-spacing: .02em;
+  color: var(--dsw-alias-label-secondary);
+  background: color-mix(in oklab, var(--dsw-alias-label-primary) 9%, transparent);
+}
+.dsh-wb-menu-group {
+  padding: 7px 8px 3px;
+  font-size: 11px; color: var(--dsw-alias-label-secondary);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.dsh-wb-menu-note {
+  padding: 8px; font-size: 11.5px; line-height: 17px;
+  color: var(--dsw-alias-label-secondary);
+}
 .dsh-wb-cz-send {
   flex: 0 0 auto; margin-left: auto;
   display: inline-flex; align-items: center; justify-content: center;
@@ -2240,7 +2444,7 @@ window.__ModuleLoader__.load({
 @keyframes wb-cz-spin { to { transform: rotate(360deg); } }
 /* 原图预览：铺满遮罩，点一下回输入框 */
 .dsh-wb-zoom {
-  position: fixed; inset: 0; z-index: 2;
+  position: fixed; inset: 0; z-index: 4;
   display: flex; align-items: center; justify-content: center;
   padding: 32px; background: color-mix(in oklab, #000 68%, transparent);
   cursor: zoom-out; backdrop-filter: blur(2px);
