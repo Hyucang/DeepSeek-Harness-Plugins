@@ -488,15 +488,19 @@ export function applyDispatch(ctx, options = {}) {
     const handle = workspaceHandle
     workspaceHandle = null
     if (handle === null || handle === undefined || !handle.id) return
+    /* 只收「这一趟自己刚建出来的」那个工作区。
+       以前这里还顺手删「名下没有会话的工作区」—— 可「调度台」这个路径
+       用户自己也可能登记过，只要它那一刻恰好没有在册会话，就会被连根删掉：
+       底下的会话丢掉归属变成孤儿，侧栏里看着就是「会话被删了」。
+       宁可偶尔留一个空壳（人能自己删），也不动不是自己建的东西。 */
+    if (handle.created !== true) return
     const registry = service('workspaceRegistry')
     if (registry === undefined || typeof registry.delete !== 'function') return
-    let leftover = handle.created === true
-    if (!leftover && typeof registry.list === 'function') {
-      // 上次没删干净留下的空壳：列表里已经没有它会话，就一并收走。
+    /* 临时会话还没收干净时先留着：一个工作区没了、会话还在，就是孤儿。 */
+    if (typeof registry.list === 'function') {
       const found = (registry.list() || []).find((item) => item && item.id === handle.id)
-      leftover = found !== undefined && (found.sessionIds || []).length === 0
+      if (found !== undefined && (found.sessionIds || []).length > 0) return
     }
-    if (!leftover) return
     try {
       await registry.delete(handle.id)
     } catch (error) {
