@@ -302,6 +302,35 @@ export function apply(ctx, config) {
               total: page === null ? null : page.total,
               ids: items.slice(0, 30).map((one) => one && one.sessionId),
             }
+            /* 侧栏是「工作区登记的会话 ∩ 列表」，两边的差额就是根因所在：
+               registeredButUnlisted 非空 = 列表少给了，行会整条不见；
+               untitled 非空 = 列表给了但没标题/目录，侧栏会显示成 session id。 */
+            const listed = new Set(items.map((one) => one && one.sessionId))
+            const byId = new Map(items.map((one) => [one && one.sessionId, one]))
+            out.untitled = items
+              .filter((one) => one && !one.title && !one.cwd)
+              .slice(0, 12)
+              .map((one) => ({ id: one.sessionId, blank: one.blank, format: one.formatStatus }))
+            try {
+              const registry = typeof ctx.get === 'function' ? ctx.get('workspaceRegistry') : undefined
+              const workspaces = registry && typeof registry.list === 'function' ? registry.list() : []
+              const registered = []
+              for (const one of workspaces) {
+                for (const id of one.sessionIds || []) registered.push(id)
+              }
+              out.workspaces = workspaces.map((one) => ({
+                title: one.title,
+                count: (one.sessionIds || []).length,
+              }))
+              out.registeredButUnlisted = registered.filter((id) => !listed.has(id)).slice(0, 20)
+              out.listedButUnregistered = items
+                .map((one) => one && one.sessionId)
+                .filter((id) => typeof id === 'string' && !registered.includes(id))
+                .slice(0, 20)
+              void byId
+            } catch (error) {
+              out.workspacesError = String(error && error.message ? error.message : error)
+            }
           } catch (error) {
             out.controller = { error: String(error && error.message ? error.message : error) }
           }
