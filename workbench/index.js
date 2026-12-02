@@ -271,6 +271,52 @@ export function apply(ctx, config) {
       }
     }, 'workbench: activity route')
 
+    /* 诊断用：宿主自己眼里有多少会话。
+       只读，不写任何东西 —— 侧栏空、标题变成 session id 时，用它区分
+       「宿主真的没有这些会话」和「宿主有、只是界面没画出来」。 */
+    scope.effect(() => {
+      const dispose = webServer.register({
+        kind: 'exact',
+        path: '/workbench/probe',
+        handler: guarded('probe', async (req, res) => {
+          if (!sameOrigin(req) || !isLoopbackHost(req.headers?.host)) {
+            sendJson(res, 403, { ok: false, reason: 'forbidden' })
+            return
+          }
+          const out = { ok: true, at: Date.now() }
+          try {
+            const store = typeof ctx.get === 'function' ? ctx.get('sessions') : undefined
+            const list = store && typeof store.list === 'function' ? store.list() : null
+            out.store = Array.isArray(list)
+              ? { count: list.length, ids: list.slice(0, 30).map((one) => one && one.id) }
+              : { error: 'sessions 服务不可用' }
+          } catch (error) {
+            out.store = { error: String(error && error.message ? error.message : error) }
+          }
+          try {
+            const controller = typeof ctx.get === 'function' ? ctx.get('sessionController') : undefined
+            const page = controller && typeof controller.list === 'function' ? await controller.list({}) : null
+            const items = (page && page.items) || []
+            out.controller = {
+              count: items.length,
+              total: page === null ? null : page.total,
+              ids: items.slice(0, 30).map((one) => one && one.sessionId),
+            }
+          } catch (error) {
+            out.controller = { error: String(error && error.message ? error.message : error) }
+          }
+          sendJson(res, 200, out)
+        }),
+      })
+      return () => {
+        try {
+          dispose?.()
+        } catch {
+          /* 忽略卸载期错误 */
+        }
+      }
+    }, 'workbench: probe route')
+
     /* 前端回盘逻辑的自述：写几行 JSON，事后一眼能看出卡在哪一步。 */
     scope.effect(() => {
       const dispose = webServer.register({
