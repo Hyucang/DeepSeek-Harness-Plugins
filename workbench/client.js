@@ -2800,6 +2800,121 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
           /* 记日志失败不影响回盘 */
         }
       };
+
+      /* ── 侧栏掉行观察器（只读）───────────────────────────────
+         会话文件完好、也没被归档，却从侧栏消失，只可能是三种之一：
+         被归档、被从列表里摘掉（byId 没了）、被当成空白会话藏起来。
+         这里把「掉了哪一条、掉的那一刻它长什么样」写一行给宿主，
+         事后直接对账，不用猜。不订阅任何写入，不改任何状态。 */
+      ctx.effect(() => {
+        const pick = (key) => {
+          try {
+            return ctx.get(key);
+          } catch (error) {
+            return undefined;
+          }
+        };
+        const sessions = pick('sessions');
+        const list = sessions && sessions.list;
+        if (!list || typeof list.subscribe !== 'function') return undefined;
+        const ui = pick('uiWorkspace');
+
+        const archivedSet = () => {
+          try {
+            const snap = ui && ui.workspaces && ui.workspaces.list
+              ? ui.workspaces.list.getSnapshot()
+              : null;
+            return new Set((snap && snap.archivedSessionIds) || []);
+          } catch (error) {
+            return new Set();
+          }
+        };
+        const currentId = () => {
+          try {
+            const one = ui && ui.selection ? ui.selection.getSnapshot() : null;
+            return one && typeof one.sessionId === 'string' ? one.sessionId : '';
+          } catch (error) {
+            return '';
+          }
+        };
+
+        let prevIds = null;
+        const tick = (snap) => {
+          const ids = Array.isArray(snap && snap.ids) ? snap.ids : Object.keys((snap && snap.byId) || {});
+          const next = new Set(ids);
+          if (prevIds === null) {
+            reportIdle({ kind: 'side', note: 'baseline', count: next.size });
+            prevIds = next;
+            return;
+          }
+          const gone = [];
+          prevIds.forEach((id) => {
+            if (!next.has(id)) gone.push(id);
+          });
+          /* 只有「变少」才记：新增不必管 */
+          if (gone.length > 0) {
+            const byId = (snap && snap.byId) || {};
+            const archived = archivedSet();
+            const cur = currentId();
+            const rows = gone.map((id) => {
+              const row = byId[id];
+              return {
+                id,
+                row: row === undefined || row === null ? null : {
+                  title: String(row.displayTitle || row.title || '').slice(0, 40),
+                  cwd: String(row.cwd || '').slice(0, 90),
+                  blank: row.blank === true,
+                  origin: String(row.origin || ''),
+                  running: row.running === true,
+                },
+                archived: archived.has(id),
+                current: id === cur,
+              };
+            });
+            reportIdle({
+              kind: 'side',
+              note: 'gone',
+              before: prevIds.size,
+              after: next.size,
+              rows,
+            });
+          }
+          prevIds = next;
+        };
+
+        const off = list.subscribe(tick);
+
+        /* 宿主主动说「这条没了」是另一条线索：它走的是 api-session/removed，
+           客户端收到就把它从列表里摘掉。和上面「行变少」对上，就能分清是
+           宿主发的还是界面自己丢的。 */
+        let offRemoved = null;
+        try {
+          const remote = ctx.remote && typeof ctx.remote.$on === 'function'
+            ? ctx.remote
+            : (typeof ctx.get === 'function' ? ctx.get('remote') : undefined);
+          if (remote && typeof remote.$on === 'function') {
+            offRemoved = remote.$on('api-session/removed', (sessionId) => {
+              reportIdle({ kind: 'side', note: 'host-removed', id: String(sessionId || '') });
+            });
+          }
+        } catch (error) {
+          /* 订阅不上就只靠行数变化 */
+        }
+
+        return () => {
+          try {
+            if (typeof off === 'function') off();
+          } catch (error) {
+            /* 忽略 */
+          }
+          try {
+            if (typeof offRemoved === 'function') offRemoved();
+          } catch (error) {
+            /* 忽略 */
+          }
+        };
+      }, 'workbench: sidebar watch');
+
       /* 布局自己的账本：比翻 DOM 可靠 */
       const activePanelFromStore = () => {
         try {
