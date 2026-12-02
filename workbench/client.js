@@ -2844,6 +2844,68 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
         /* 订阅在插件隔离里收不到后续变更（实测只触发了一次），所以改成轮询。
            除了列表本身，同时数一下侧栏真实画出来的会话行（data-row-key="session:…"），
            两边对不上就说明是「界面的锅」而不是列表的锅。 */
+        /* 面板一卸载观察器就没了，而「点侧栏会话」正好会让面板卸载 ——
+           所以除了在场时轮询，还把上一次的名单落进 localStorage；下次挂载
+           先跟它对账，面板关着的那段时间掉的行也跑不掉。 */
+        const SIDE_KEY = 'dsh-wb-side-v1';
+        const readSaved = () => {
+          try {
+            const raw = window.localStorage.getItem(SIDE_KEY);
+            if (!raw) return null;
+            const one = JSON.parse(raw);
+            return one && Array.isArray(one.ids) ? one : null;
+          } catch (error) {
+            return null;
+          }
+        };
+        const writeSaved = (ids, rows, arch) => {
+          try {
+            window.localStorage.setItem(SIDE_KEY, JSON.stringify({
+              at: Date.now(),
+              ids,
+              rows,
+              arch,
+            }));
+          } catch (error) {
+            /* 存不下就算了，只影响跨挂载对比 */
+          }
+        };
+        const shapeOf = (row) => (row === undefined || row === null ? null : {
+          title: String(row.displayTitle || row.title || '').slice(0, 40),
+          cwd: String(row.cwd || '').slice(0, 90),
+          blank: row.blank === true,
+          origin: String(row.origin || ''),
+          running: row.running === true,
+        });
+
+        /* 挂载即对账：上一次记的名单里，有哪些这次没了 */
+        const reconcileSaved = (snap, arch) => {
+          const saved = readSaved();
+          if (saved === null) return;
+          const now = new Set(Array.isArray(snap && snap.ids) ? snap.ids : Object.keys((snap && snap.byId) || {}));
+          /* 列表还没加载完就别下结论，也不覆盖旧基准 */
+          if (now.size === 0) return;
+          const archived = archivedSet();
+          const gone = saved.ids.filter((id) => !now.has(id));
+          const stillThere = gone.filter((id) => !archived.has(id));
+          if (stillThere.length > 0) {
+            reportIdle({
+              kind: 'side',
+              note: 'gone-while-closed',
+              since: saved.at,
+              before: saved.ids.length,
+              after: now.size,
+              archBefore: saved.arch,
+              arch,
+              rows: stillThere.slice(0, 8).map((id) => ({
+                id,
+                row: (saved.rows && saved.rows[id]) || null,
+                archived: archived.has(id),
+              })),
+            });
+          }
+        };
+
         const sample = () => {
           const snap = typeof list.getSnapshot === 'function' ? list.getSnapshot() : null;
           const ids = Array.isArray(snap && snap.ids) ? snap.ids : Object.keys((snap && snap.byId) || {});
@@ -2862,12 +2924,22 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
             : -1;
 
           if (prevIds === null) {
+            /* 第一次采样：先跟上次挂载记下的名单对账，再立新基准 */
+            reconcileSaved(snap, arch);
             reportIdle({
               kind: 'side', note: 'baseline',
               count: next.size, dom, ws, arch, cur: currentId(),
             });
             prevIds = next;
             prevDom = dom;
+            if (next.size === 0) return;
+            const savedNow = {};
+            const byId0 = (snap && snap.byId) || {};
+            ids.forEach((id) => {
+              const shaped = shapeOf(byId0[id]);
+              if (shaped !== null) savedNow[id] = shaped;
+            });
+            writeSaved(ids, savedNow, arch);
             return;
           }
 
@@ -2880,21 +2952,12 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
             const byId = (snap && snap.byId) || {};
             const archived = archivedSet();
             const cur = currentId();
-            const rows = gone.slice(0, 8).map((id) => {
-              const row = byId[id];
-              return {
-                id,
-                row: row === undefined || row === null ? null : {
-                  title: String(row.displayTitle || row.title || '').slice(0, 40),
-                  cwd: String(row.cwd || '').slice(0, 90),
-                  blank: row.blank === true,
-                  origin: String(row.origin || ''),
-                  running: row.running === true,
-                },
-                archived: archived.has(id),
-                current: id === cur,
-              };
-            });
+            const rows = gone.slice(0, 8).map((id) => ({
+              id,
+              row: shapeOf(byId[id]),
+              archived: archived.has(id),
+              current: id === cur,
+            }));
             reportIdle({
               kind: 'side',
               note: gone.length > 0 ? 'gone' : 'count',
@@ -2906,6 +2969,12 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
               cur,
               rows,
             });
+            const savedNow = {};
+            ids.forEach((id) => {
+              const shaped = shapeOf(byId[id]);
+              if (shaped !== null) savedNow[id] = shaped;
+            });
+            writeSaved(ids, savedNow, arch);
           }
           prevIds = next;
           prevDom = dom;
