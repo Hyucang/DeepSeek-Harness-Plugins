@@ -2888,6 +2888,7 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
            客户端收到就把它从列表里摘掉。和上面「行变少」对上，就能分清是
            宿主发的还是界面自己丢的。 */
         let offRemoved = null;
+        let offAdded = null;
         try {
           const remote = ctx.remote && typeof ctx.remote.$on === 'function'
             ? ctx.remote
@@ -2895,6 +2896,18 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
           if (remote && typeof remote.$on === 'function') {
             offRemoved = remote.$on('api-session/removed', (sessionId) => {
               reportIdle({ kind: 'side', note: 'host-removed', id: String(sessionId || '') });
+            });
+            /* 回来的那条：是宿主推回来的，还是 refresh 拉回来的，看这里 */
+            offAdded = remote.$on('api-session/added', (summary) => {
+              const id = String((summary && (summary.sessionId || summary.id)) || '');
+              if (id === '') return;
+              reportIdle({
+                kind: 'side',
+                note: 'host-added',
+                id,
+                title: String((summary && summary.title) || '').slice(0, 40),
+                blank: summary && summary.blank === true,
+              });
             });
           }
         } catch (error) {
@@ -2909,6 +2922,11 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
           }
           try {
             if (typeof offRemoved === 'function') offRemoved();
+          } catch (error) {
+            /* 忽略 */
+          }
+          try {
+            if (typeof offAdded === 'function') offAdded();
           } catch (error) {
             /* 忽略 */
           }
