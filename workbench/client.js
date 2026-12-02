@@ -2816,7 +2816,7 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
         };
         const sessions = pick('sessions');
         const list = sessions && sessions.list;
-        if (!list || typeof list.subscribe !== 'function') return undefined;
+        if (!list || typeof list.getSnapshot !== 'function') return undefined;
         const ui = pick('uiWorkspace');
 
         const archivedSet = () => {
@@ -2839,24 +2839,48 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
         };
 
         let prevIds = null;
-        const tick = (snap) => {
+        let prevDom = -1;
+
+        /* 订阅在插件隔离里收不到后续变更（实测只触发了一次），所以改成轮询。
+           除了列表本身，同时数一下侧栏真实画出来的会话行（data-row-key="session:…"），
+           两边对不上就说明是「界面的锅」而不是列表的锅。 */
+        const sample = () => {
+          const snap = typeof list.getSnapshot === 'function' ? list.getSnapshot() : null;
           const ids = Array.isArray(snap && snap.ids) ? snap.ids : Object.keys((snap && snap.byId) || {});
           const next = new Set(ids);
+          const dom = document.querySelectorAll('[data-row-key^="session:"]').length;
+          const wsSnap = (() => {
+            try {
+              return ui && ui.workspaces ? ui.workspaces.list.getSnapshot() : null;
+            } catch (error) {
+              return null;
+            }
+          })();
+          const ws = wsSnap && Array.isArray(wsSnap.items) ? wsSnap.items.length : -1;
+          const arch = wsSnap && Array.isArray(wsSnap.archivedSessionIds)
+            ? wsSnap.archivedSessionIds.length
+            : -1;
+
           if (prevIds === null) {
-            reportIdle({ kind: 'side', note: 'baseline', count: next.size });
+            reportIdle({
+              kind: 'side', note: 'baseline',
+              count: next.size, dom, ws, arch, cur: currentId(),
+            });
             prevIds = next;
+            prevDom = dom;
             return;
           }
+
           const gone = [];
           prevIds.forEach((id) => {
             if (!next.has(id)) gone.push(id);
           });
-          /* 只有「变少」才记：新增不必管 */
-          if (gone.length > 0) {
+          const moved = gone.length > 0 || next.size !== prevIds.size || dom !== prevDom;
+          if (moved) {
             const byId = (snap && snap.byId) || {};
             const archived = archivedSet();
             const cur = currentId();
-            const rows = gone.map((id) => {
+            const rows = gone.slice(0, 8).map((id) => {
               const row = byId[id];
               return {
                 id,
@@ -2873,16 +2897,27 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
             });
             reportIdle({
               kind: 'side',
-              note: 'gone',
+              note: gone.length > 0 ? 'gone' : 'count',
               before: prevIds.size,
               after: next.size,
+              dom,
+              ws,
+              arch,
+              cur,
               rows,
             });
           }
           prevIds = next;
+          prevDom = dom;
         };
 
-        const off = list.subscribe(tick);
+        const timer = setInterval(() => {
+          try {
+            sample();
+          } catch (error) {
+            /* 一次采样失败不影响下一次 */
+          }
+        }, 400);
 
         /* 宿主主动说「这条没了」是另一条线索：它走的是 api-session/removed，
            客户端收到就把它从列表里摘掉。和上面「行变少」对上，就能分清是
@@ -2916,7 +2951,7 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
 
         return () => {
           try {
-            if (typeof off === 'function') off();
+            clearInterval(timer);
           } catch (error) {
             /* 忽略 */
           }
