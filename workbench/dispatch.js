@@ -1427,6 +1427,42 @@ export function applyDispatch(ctx, options = {}) {
     sendJson(res, 200, out)
   }, 'options route')
 
+  /* 诊断：拿某个预设试建一条会话，看它到底能不能立起来。
+     立不起来的预设，点开会话时会被宿主当成 setup 失败回滚销毁（行就没了）。
+     建成的探针会话立刻收走：归档 + 删目录，不在侧栏留痕。 */
+  route('/dispatcher/trypreset', async (req, res) => {
+    const out = { ok: false }
+    try {
+      const url = new URL(req.url || '/', 'http://localhost')
+      const preset = String(url.searchParams.get('preset') || '').trim()
+      out.preset = preset
+      const controller = service('sessionController')
+      const registry = service('workspaceRegistry')
+      const workspaces = registry && typeof registry.list === 'function' ? registry.list() : []
+      const ws = workspaces.find((one) => one && one.path) || null
+      if (ws === null) throw new Error('没有可用工作区')
+      out.workspace = ws.title || ws.path
+      const created = await controller.create(
+        preset === '' ? { workspaceId: ws.id } : { workspaceId: ws.id, agentPreset: preset },
+      )
+      out.sessionId = String((created && (created.sessionId || created.id)) || '')
+      out.ok = out.sessionId !== ''
+      if (out.ok) {
+        /* 建成了也要收走：探针不该在侧栏留一条空会话 */
+        try {
+          out.cleaned = await retireSession(out.sessionId)
+        } catch (error) {
+          out.cleanHint = String(error && error.message ? error.message : error)
+        }
+      }
+    } catch (error) {
+      out.error = String(error && error.message ? error.message : error)
+      out.code = String((error && error.code) || '')
+      out.stack = String((error && error.stack) || '').slice(0, 600)
+    }
+    sendJson(res, 200, out)
+  }, 'trypreset route')
+
   // 白半边：发一条消息，派发，拿回复。
   route('/dispatcher/send', async (req, res) => {
     if (req.method !== 'POST') {
