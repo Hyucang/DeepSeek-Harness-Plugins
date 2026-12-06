@@ -11,6 +11,7 @@
  * 影子逻辑（一个工具名只装一次影子），由 index.js 通过 hooks.hiddenToolNames() 提供。
  *
  * 状态沿用 ~/.dsh/tool-manager/state.json。
+ * 工具页另带用量（tools/result 实时计数，缓存在同目录 tool-stats.json）与参数表，只读展示。
  * 读用 GET /six-arms/tools，写用 POST /six-arms/tools/toggle。
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
@@ -21,6 +22,9 @@ import { TOOLS_ZH } from './glossary.js'
 import { TOOL_DETAIL_ZH } from './tools-zh-detail.js'
 import { categoryOfTool } from './official-tools.js'
 import { logTiming } from './timing.js'
+import { createToolStats } from './tool-stats.js'
+import { scanSessionFiles } from './tool-history.js'
+import { createCategories } from './categories.js'
 
 const SKILL_TOOL = 'skill'
 const RESERVED_TOOL_NAMES = new Set(['run_code'])
@@ -31,6 +35,9 @@ const SECTION_INDEX_TTL_MS = 60_000
 
 const ROUTE_STATE = '/six-arms/tools'
 const ROUTE_TOGGLE = '/six-arms/tools/toggle'
+const ROUTE_CATEGORIES = '/six-arms/tools/categories'
+const ROUTE_NOTE = '/six-arms/tools/note'
+const NOTE_MAX_LENGTH = 8000
 
 function resolveHomeDir() {
   const fromEnv = process.env.DSH_HOME
@@ -63,6 +70,67 @@ function shortDescription(value) {
   if (typeof value !== 'string') return ''
   const normalized = value.replaceAll(/\s+/g, ' ').trim()
   return normalized.length <= 400 ? normalized : `${normalized.slice(0, 397)}...`
+}
+
+/** MCP 工具名的裸名：mcp__<server>__<tool> → <tool>；不是 MCP 就返回空。 */
+function bareToolName(name) {
+  if (typeof name !== 'string' || !name.startsWith('mcp__')) return ''
+  const rest = name.slice('mcp__'.length)
+  const at = rest.indexOf('__')
+  return at > 0 ? rest.slice(at + 2) : ''
+}
+
+/** 详细说明：手写备注 > 词典（含 MCP 裸名）> 英文描述 > 占位。 */
+function detailFor(toolName, definition) {
+  if (TOOL_DETAIL_ZH[toolName] !== undefined) return TOOL_DETAIL_ZH[toolName]
+  const bare = bareToolName(toolName)
+  if (bare !== '' && TOOL_DETAIL_ZH[bare] !== undefined) return TOOL_DETAIL_ZH[bare]
+  const description = shortDescription(definition?.description ?? '')
+  if (description !== '') return description
+  return toolName.startsWith('mcp__') ? '（该 MCP 工具没有提供说明）' : '（该工具没有提供说明）'
+}
+
+/** 一句话用途：词典里查全名，再查 MCP 裸名。 */
+function labelFor(toolName) {
+  const bare = bareToolName(toolName)
+  return TOOLS_ZH[toolName] ?? (bare === '' ? '' : TOOLS_ZH[bare]) ?? ''
+}
+
+/** 读用户备注（双击编辑保存的那份）。 */
+function readNotes(file) {
+  try {
+    if (!existsSync(file)) return {}
+    const parsed = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))
+    const raw = parsed?.tools
+    if (raw === null || typeof raw !== 'object') return {}
+    const notes = {}
+    for (const [name, text] of Object.entries(raw)) {
+      if (typeof name === 'string' && name !== '' && typeof text === 'string' && text.trim() !== '') {
+        notes[name] = text
+      }
+    }
+    return notes
+  } catch {
+    return {}
+  }
+}
+
+/** 原子写入用户备注。 */
+function writeNotes(file, notes) {
+  const payload = JSON.stringify({ version: 1, tools: notes }, null, 2)
+  mkdirSync(dirname(file), { recursive: true })
+  const temporary = `${file}.${process.pid}.tmp`
+  writeFileSync(temporary, payload, 'utf8')
+  renameSync(temporary, file)
+}
+
+/** 工具结果的一句话说明：输出 schema 自带的描述优先。 */
+function describeReturns(definition) {
+  const schema = definition?.output?.schema
+  if (schema === null || typeof schema !== 'object') return ''
+  if (typeof schema.description === 'string') return shortDescription(schema.description)
+  if (typeof schema.type === 'string') return schema.type
+  return ''
 }
 
 /** 从 MCP 工具名拆出服务器名：mcp__<server>__<tool>。 */
@@ -114,6 +182,25 @@ export async function applyTools(ctx, hooks = {}) {
   const stateFile = join(resolveHomeDir(), 'tool-manager', 'state.json')
   const state = readState(stateFile)
   const disabled = new Set(state.disabled)
+  /** 用量表：订阅 tools/result 实时记，跨重启靠同目录下的缓存文件。 */
+  const stats = createToolStats(join(resolveHomeDir(), 'tool-manager', 'tool-stats.json'))
+  /** 历史扫描：会话库 + 归档库，后台跑；结果并进总数，不挡界面。 */
+  const historyAbort = new AbortController()
+  const historyScan = scanSessionFiles({
+    dirs: [join(resolveHomeDir(), 'sessions'), join(resolveHomeDir(), 'session-archive')],
+    known: stats.scannedFiles,
+    signal: historyAbort.signal,
+    onFile: (path, entry) => stats.recordHistory(path, entry),
+  }).catch((error) => {
+    ctx.logger.warn(`三头六臂·工具: history scan failed: ${String(error)}`)
+  })
+  /** 工具分类：没手动分过的按官方 / MCP / 插件自动归类。 */
+  const categories = createCategories(join(resolveHomeDir(), 'tool-manager', 'categories.json'), {
+    autoCategory: categoryOfTool,
+  })
+  /** 用户给自己写的详细说明（双击编辑），优先于内置词典。 */
+  const notesFile = join(resolveHomeDir(), 'tool-manager', 'notes.json')
+  const notes = readNotes(notesFile)
 
   /** MCP 页签要求「从会话拿掉」的服务器，它们的工具名（由 index.js 提供）。 */
   const hiddenFromMcp = () => {
@@ -579,14 +666,15 @@ export async function applyTools(ctx, hooks = {}) {
       }
       const view = server === undefined ? undefined : servers.get(server)
       if (server !== undefined && disabledServers.has(server)) continue
+      const returnsText = describeReturns(definition)
+      const note = typeof notes[toolName] === 'string' ? notes[toolName] : ''
       tools.push({
         name: toolName,
         description: shortDescription(definition.description),
-        // 面板要能展开看完整说明，所以另给一份不截断的（中文优先，最长 4000 字符）。
-        detail: (TOOL_DETAIL_ZH[toolName] ?? (isMcp
-          ? '（MCP 工具：该服务器没有提供中文说明）'
-          : '（该工具由插件提供，暂无中文说明）')).slice(0, 4000),
-        label: TOOLS_ZH[toolName] ?? '',
+        // 面板要能展开看完整说明：自己的备注 > 词典 > 英文描述。
+        detail: (note !== '' ? note : detailFor(toolName, definition)).slice(0, NOTE_MAX_LENGTH),
+        ...note === '' ? {} : { note: true },
+        label: labelFor(toolName),
         kind: isMcp ? 'mcp' : 'builtin',
         category: categoryOfTool(toolName),
         ...server === undefined ? {} : { server },
@@ -595,6 +683,11 @@ export async function applyTools(ctx, hooks = {}) {
         tags: (tags.map.get(toolName) ?? []).slice(0, 6),
         // 服务器被「从会话拿掉」时，它下面的工具一律显示为关闭。
         enabled: !disabled.has(toolName) && !serverHidden,
+        // 用量：传了会话就给三档口径，没传只有全局。
+        usage: stats.countsFor(toolName, scoped ? agent : undefined),
+        // 分类：手动分的优先，否则按官方 / MCP / 插件自动归类。
+        group: categories.groupFor(toolName),
+        ...returnsText === '' ? {} : { returns: returnsText },
       })
     }
     const categoryOrder = { official: 0, mcp: 1, plugin: 2 }
@@ -618,6 +711,7 @@ export async function applyTools(ctx, hooks = {}) {
     return {
       ok: true,
       tools,
+      categories: categories.view(),
       skill: {
         name: SKILL_TOOL,
         available: skillTool !== undefined,
@@ -678,8 +772,14 @@ export async function applyTools(ctx, hooks = {}) {
     tagIndex = undefined
   }), 'tool-manager: skill changes')
 
+  ctx.effect(() => ctx.on('tools/result', (exec) => {
+    stats.record(exec)
+  }), '三头六臂·工具: usage counting')
+
   ctx.effect(() => () => {
     if (reconcileTimer !== undefined) clearTimeout(reconcileTimer)
+    historyAbort.abort()
+    stats.dispose()
     for (const owned of agents.values()) {
       for (const dispose of owned.values()) {
         try {
@@ -756,9 +856,68 @@ export async function applyTools(ctx, hooks = {}) {
         },
       })
 
+      const disposeCategories = webServer.register({
+        kind: 'exact',
+        path: ROUTE_CATEGORIES,
+        handler: (req, res) => {
+          if (req.method === 'GET' || req.method === 'HEAD') {
+            sendJson(res, 200, { ok: true, ...categories.view() })
+            return
+          }
+          if (requireJsonPost(req, res)) return
+          handle(req, res, async () => {
+            const body = await readJsonBody(req)
+            try {
+              const action = body?.action
+              if (action === 'create') categories.create({ name: body?.name, parent: body?.parent })
+              else if (action === 'rename') categories.rename({ id: body?.id, name: body?.name })
+              else if (action === 'delete') categories.remove({ id: body?.id })
+              else if (action === 'order') categories.reorder({ ids: body?.ids })
+              else if (action === 'assign') categories.assign({ names: body?.names, group: body?.group })
+              else {
+                sendJson(res, 400, { ok: false, error: 'unknown action' })
+                return
+              }
+              sendJson(res, 200, { ok: true, ...categories.view() })
+            } catch (error) {
+              sendJson(res, 400, { ok: false, error: errorMessage(error) })
+            }
+          })
+        },
+      })
+
+      const disposeNote = webServer.register({
+        kind: 'exact',
+        path: ROUTE_NOTE,
+        handler: (req, res) => {
+          if (requireJsonPost(req, res)) return
+          handle(req, res, async () => {
+            const body = await readJsonBody(req)
+            const name = typeof body?.name === 'string' ? body.name.trim() : ''
+            if (name === '') {
+              sendJson(res, 400, { ok: false, error: 'missing tool name' })
+              return
+            }
+            const text = typeof body?.text === 'string' ? body.text.trim() : ''
+            try {
+              if (text === '') delete notes[name]
+              else notes[name] = text.slice(0, NOTE_MAX_LENGTH)
+              writeNotes(notesFile, notes)
+            } catch (error) {
+              ctx.logger.warn(`三头六臂·工具: cannot save note: ${String(error)}`)
+              sendJson(res, 500, { ok: false, error: 'write failed' })
+              return
+            }
+            sendJson(res, 200, { ok: true })
+          })
+        },
+      })
+
       return () => {
         disposeState?.()
         disposeToggle?.()
+        disposeCategories?.()
+        disposeNote?.()
       }
     }, '三头六臂·工具: routes')
   })
@@ -781,5 +940,11 @@ export async function applyTools(ctx, hooks = {}) {
     },
     /** 全局工具目录（会话面板要在它的基础上算会话级的开关状态）。 */
     catalog,
+    /** 用量表：测试与后续历史扫描要能直接拿到。 */
+    stats,
+    /** 历史扫描的完成信号（测试用）。 */
+    historyScan,
+    /** 工具分类表（测试用）。 */
+    categories,
   }
 }

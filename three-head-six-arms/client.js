@@ -40,6 +40,8 @@ window.__ModuleLoader__.load({
       return 'plugin';
     }
 
+    /** 参数类型的中文说法；英文界面由字典里的 type_* 覆盖。 */
+
     /* ───────────────────── 统一页面外壳（MCP / 技能 / 工具共用） ───────────────────── */
 
     const UI_CSS = [
@@ -83,8 +85,8 @@ window.__ModuleLoader__.load({
       '.six-page .ui-tab{font-size:12px;padding:4px 12px}',
       '.six-page .sm-lede,.six-page .tm-subtitle,.six-page .mcp-sub{margin:4px 0 0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}',
       '.six-page .sm-eyebrow{display:none}',
-      '.six-page .sm-page,.six-page .tm-page,.six-page .mcp-page{padding:0 0 32px;max-width:none;height:auto;overflow:auto}',
-      '.six-page .sm-shell{max-width:none;padding:0}',
+      '.six-page .sm-page,.six-page .tm-page,.six-page .mcp-page{display:block;width:100%;padding:0 0 32px;max-width:960px;margin:0 auto;height:auto;overflow:auto;overflow-x:hidden;box-sizing:border-box}',
+      '.six-page .sm-shell{max-width:none;width:100%;padding:0}',
       '.six-page .sm-stats,.six-page .sm-toolbar,.six-page .sm-note{margin-left:28px;margin-right:28px}',
       '.six-page .mcp-list,.six-page .mcp-note,.six-page .mcp-notice{margin-left:28px;margin-right:28px}',
       '.six-page .tm-block,.six-page .sm-section{margin-left:28px;margin-right:28px}',
@@ -227,9 +229,9 @@ window.__ModuleLoader__.load({
       nav: '三头六臂',
       title: '三头六臂',
       subtitle: '一个页面管三件事：MCP 服务器、技能、工具。关掉的东西不再进会话上下文，但都还能按名字调用。',
-      tabMcp: 'MCP 管理',
-      tabSkills: '技能管理',
-      tabTools: '工具管理',
+      tabMcp: 'MCP',
+      tabSkills: '技能',
+      tabTools: '工具',
       mcpTitle: 'MCP 管理',
       mcpSubtitle: '开关 = 把这台服务器的工具从会话里拿掉（连接保留，仍可按名字调用）；「停用」才真正卸载它。',
       refresh: '刷新',
@@ -261,6 +263,25 @@ window.__ModuleLoader__.load({
       toggleFailed: '操作失败：{reason}',
       readOnly: '这个条目由更高优先级的配置管理，不能在这里操作。',
       configPath: '配置文件：{path}',
+      uses: '{count} 次',
+      neverUsed: '未用过',
+      returns: '返回',
+      sortBy: '排序',
+      sortName: '按名称',
+      sortUses: '按次数',
+      params: '参数',
+      paramName: '名称',
+      paramType: '类型',
+      paramRequired: '必填',
+      paramDescription: '说明',
+      type_string: '文本',
+      type_number: '数字',
+      type_integer: '整数',
+      type_boolean: '开关',
+      type_array: '数组',
+      type_object: '对象',
+      type_enum: '选项',
+      type_any: '任意',
     };
 
     const en = {
@@ -301,6 +322,25 @@ window.__ModuleLoader__.load({
       toggleFailed: 'That did not work: {reason}',
       readOnly: 'A higher-priority layer manages this entry.',
       configPath: 'Config file: {path}',
+      uses: '{count}×',
+      neverUsed: 'never used',
+      returns: 'Returns',
+      sortBy: 'Sort',
+      sortName: 'Name',
+      sortUses: 'Uses',
+      params: 'Parameters',
+      paramName: 'Name',
+      paramType: 'Type',
+      paramRequired: 'Required',
+      paramDescription: 'Description',
+      type_string: 'text',
+      type_number: 'number',
+      type_integer: 'integer',
+      type_boolean: 'switch',
+      type_array: 'array',
+      type_object: 'object',
+      type_enum: 'choice',
+      type_any: 'any',
     };
 
     /** 外壳 + MCP 页的样式；技能页与工具页各自带样式。 */
@@ -403,19 +443,23 @@ window.__ModuleLoader__.load({
 
       /* ── 控制台皮肤：覆盖两页原有样式，统一成一张“状态表” ── */
       '.six-page .six-head{flex-direction:column;align-items:flex-start;gap:14px;padding:20px 26px 0;' +
-      'max-width:none;margin:0;' +
-      'border-bottom:1px solid var(--dsw-alias-border-l1)}',
+      'max-width:960px;margin:0 auto;box-sizing:border-box}',
       '.six-page .six-brand{font-size:18px;font-weight:650;letter-spacing:.01em;padding:0}',
-      '.six-page .six-tabs{margin-left:0;background:transparent;padding:0;gap:22px}',
-      '.six-page .six-tab{background:transparent;padding:6px 0 11px;border-radius:0;font-size:12.5px;' +
-      'color:var(--dsw-alias-label-secondary);position:relative}',
+      // 分段按钮：照插件管理页的 SegmentedTabs —— 一块白底滑块在选项之间平移。
+      '.six-page .six-tabs{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:96px;' +
+      'padding:4px;gap:0;border-radius:10px;width:fit-content;' +
+      'background:var(--dsw-alias-bg-module-platform,var(--dsw-alias-bg-layer-2))}',
+      '.six-page .six-tabInd{position:absolute;top:4px;bottom:4px;left:4px;border-radius:8px;' +
+      'background:var(--dsw-alias-bg-layer-3);box-shadow:inset 0 0 0 .5px var(--dsw-alias-border-l3);' +
+      'transition:transform 180ms ease;pointer-events:none}',
+      '.six-page .six-tab{position:relative;z-index:1;height:32px;padding:0 18px;border-radius:8px;font-size:13px;' +
+      'line-height:20px;background:transparent;border:0;color:var(--dsw-alias-label-secondary);' +
+      'transition:color 180ms ease}',
       '.six-page .six-tab[data-on=true]{background:transparent;color:var(--dsw-alias-label-primary);font-weight:600}',
-      '.six-page .six-tab[data-on=true]::after{content:"";position:absolute;left:0;right:0;bottom:-1px;' +
-      'height:2px;background:var(--dsw-alias-brand-primary)}',
-      '.six-page .six-tab:hover{background:transparent;color:var(--dsw-alias-label-primary)}',
+      '.six-page .six-tab:hover{color:var(--dsw-alias-label-primary)}',
 
-      '.six-page .sm-page,.six-page .tm-page{padding:20px 26px 48px}',
-      '.six-page .sm-shell{max-width:920px;padding:0}',
+      '.six-page .sm-page,.six-page .tm-page{padding:20px 26px 48px;max-width:960px;margin:0 auto;box-sizing:border-box}',
+      '.six-page .sm-shell{max-width:none;width:100%;padding:0}',
       '.six-page .sm-eyebrow{display:none}',
       '.six-page .sm-title,.six-page .tm-title{margin:0;font-size:17px;line-height:24px;font-weight:600;' +
       'letter-spacing:-.01em}',
@@ -461,8 +505,8 @@ window.__ModuleLoader__.load({
       '.six-page .sm-desc,.six-page .tm-desc{margin:2px 0 0;font-size:12px;line-height:17px;' +
       'color:var(--dsw-alias-label-secondary);-webkit-line-clamp:1}',
       '.six-page .sm-row[data-off=true] .sm-desc,.six-page .tm-row-off .tm-desc{opacity:.7}',
-      '.six-led{width:6px;height:6px;border-radius:50%;flex:none;background:var(--dsw-alias-border-l4);' +
-      'box-shadow:0 0 0 2px transparent}',
+      '.six-led{width:6px;height:6px;border-radius:50%;flex:none;align-self:flex-start;margin-top:6px;' +
+      'background:var(--dsw-alias-border-l4);box-shadow:0 0 0 2px transparent}',
       '.six-led[data-on=true]{background:var(--dsw-alias-state-success-primary,#16a34a)}',
       '.six-page .sm-badge,.six-page .tm-tag{font-size:10.5px;line-height:16px;padding:0 6px;border-radius:5px;' +
       'background:var(--dsw-alias-bg-layer-2);border:0;color:var(--dsw-alias-label-tertiary)}',
@@ -476,8 +520,9 @@ window.__ModuleLoader__.load({
       '.six-page .sm-master .six-switch{margin-left:auto}',
       '.six-page .tm-body{border:0;border-radius:0;background:transparent;margin-top:0}',
 
-      /* MCP 页也走同一张表：不分卡片，一条服务器一行 */
-      '.six-page .mcp-list{max-width:920px;margin:0;gap:0;border-top:1px solid var(--dsw-alias-border-l1)}',
+      /* MCP 页也走同一张表：不分卡片，一条服务器一行；宽度跟工具页对齐 */
+      '.six-page .mcp-head,.six-page .mcp-list,.six-page .mcp-note,.six-page .mcp-notice{max-width:none}',
+      '.six-page .mcp-list{margin:0;gap:0;border-top:1px solid var(--dsw-alias-border-l1)}',
       '.six-page .mcp-card{border:0;border-bottom:1px solid var(--dsw-alias-border-l1);border-radius:0;' +
       'padding:14px 0;background:transparent}',
       '.six-page .mcp-card[data-off=true]{opacity:.62}',
@@ -491,7 +536,7 @@ window.__ModuleLoader__.load({
       '.six-page .mcp-secondary{border:0;background:var(--dsw-alias-bg-layer-2);font-size:11.5px;' +
       'line-height:22px;padding:0 10px;border-radius:7px}',
       '.six-page .mcp-secondary:hover:not(:disabled){background:var(--dsw-alias-bg-layer-3)}',
-      '.six-page .mcp-note{max-width:920px;margin:16px 0 0}',
+      '.six-page .mcp-note{margin:16px 0 0}',
     ].join('');
 
     /** 侧边栏入口 / 品牌标记：三头六臂。 */
@@ -1455,6 +1500,25 @@ window.__ModuleLoader__.load({
       on: '已启用',
       skillTag: '技能 {name}',
       unavailable: '当前组合没有可管理的内置或 MCP 工具。',
+      uses: '{count} 次',
+      neverUsed: '未用过',
+      returns: '返回',
+      sortBy: '排序',
+      sortName: '按名称',
+      sortUses: '按次数',
+      params: '参数',
+      paramName: '名称',
+      paramType: '类型',
+      paramRequired: '必填',
+      paramDescription: '说明',
+      type_string: '文本',
+      type_number: '数字',
+      type_integer: '整数',
+      type_boolean: '开关',
+      type_array: '数组',
+      type_object: '对象',
+      type_enum: '选项',
+      type_any: '任意',
     }
     const en = {
       tab: 'Tools',
@@ -1479,6 +1543,25 @@ window.__ModuleLoader__.load({
       on: 'On',
       skillTag: 'skill {name}',
       unavailable: 'This composition has no built-in or MCP tools to manage.',
+      uses: '{count}×',
+      neverUsed: 'never used',
+      returns: 'Returns',
+      sortBy: 'Sort',
+      sortName: 'Name',
+      sortUses: 'Uses',
+      params: 'Parameters',
+      paramName: 'Name',
+      paramType: 'Type',
+      paramRequired: 'Required',
+      paramDescription: 'Description',
+      type_string: 'text',
+      type_number: 'number',
+      type_integer: 'integer',
+      type_boolean: 'switch',
+      type_array: 'array',
+      type_object: 'object',
+      type_enum: 'choice',
+      type_any: 'any',
     }
 
     function interpolate(text, params) {
@@ -1551,14 +1634,26 @@ window.__ModuleLoader__.load({
       }, h('span', { className: 'tm-switch-knob' }))
     }
 
-    function Row({ entry, pending, onToggle, t }) {
+    function Row({ entry, pending, onToggle, t, selectable, selected, onSelect, onSaveDetail }) {
       const [open, setOpen] = React.useState(false)
+      const [editing, setEditing] = React.useState(false)
+      const [draft, setDraft] = React.useState('')
       const tags = entry.tags ?? []
       const detail = typeof entry.detail === 'string' && entry.detail.trim() !== ''
         ? entry.detail
         : String(entry.description ?? '')
       const summary = entry.label || entry.description || '\u2014'
-      return h('div', { className: 'tm-row' + (entry.enabled ? '' : ' tm-row-off') },
+      const uses = typeof entry.usage?.all === 'number' ? entry.usage.all : 0
+      return h('div', { className: 'tm-row' + (entry.enabled ? '' : ' tm-row-off') + (selected ? ' tm-row-picked' : '') },
+        selectable
+          ? h('input', {
+            type: 'checkbox',
+            className: 'tm-check',
+            checked: selected === true,
+            'aria-label': entry.name,
+            onChange: onSelect,
+          })
+          : null,
         h('span', { className: 'six-led', 'data-on': entry.enabled ? 'true' : 'false' }),
         h('div', { className: 'tm-row-main' },
           h('div', { className: 'tm-row-title' },
@@ -1567,6 +1662,10 @@ window.__ModuleLoader__.load({
             entry.hiddenByServer === true ? h('span', { className: 'tm-tag tm-tag-muted' }, '服务器已关') : null,
             tags.map((tag) => h('span', { key: tag, className: 'tm-tag' }, t('skillTag', { name: tag }))),
             entry.enabled ? null : h('span', { className: 'tm-tag tm-tag-muted' }, t('off')),
+            uses === 0
+              ? h('span', { className: 'tm-tag tm-tag-muted', title: '装了但还没被调用过' }, t('neverUsed'))
+              : h('span', { className: 'tm-tag tm-uses' }, t('uses', { count: uses })),
+            entry.note === true ? h('span', { className: 'tm-tag' }, '我的备注') : null,
             h('button', {
               type: 'button',
               className: 'tm-more',
@@ -1575,7 +1674,45 @@ window.__ModuleLoader__.load({
             }, open ? '收起说明' : '详细说明'),
           ),
           h('p', { className: 'tm-desc' }, summary),
-          open && detail !== '' ? h('pre', { className: 'tm-detail' }, detail) : null,
+          open && editing
+            ? h('div', { className: 'tm-edit' },
+              h('textarea', {
+                className: 'tm-edit-box',
+                value: draft,
+                placeholder: '写这条工具的说明或你自己的备注…',
+                onChange: (event) => setDraft(event.target.value),
+              }),
+              h('div', { className: 'tm-edit-actions' },
+                h('button', {
+                  type: 'button',
+                  className: 'tm-mini tm-mini-primary',
+                  onClick: () => {
+                    setEditing(false)
+                    onSaveDetail(entry.name, draft)
+                  },
+                }, '保存'),
+                h('button', { type: 'button', className: 'tm-mini', onClick: () => setEditing(false) }, '取消'),
+                h('button', {
+                  type: 'button',
+                  className: 'tm-mini',
+                  onClick: () => {
+                    setEditing(false)
+                    onSaveDetail(entry.name, '')
+                  },
+                }, '恢复默认')))
+            : open
+              ? h('pre', {
+                className: 'tm-detail',
+                title: '双击编辑',
+                onDoubleClick: () => {
+                  setDraft(detail)
+                  setEditing(true)
+                },
+              }, detail)
+              : null,
+          open && entry.returns !== undefined
+            ? h('p', { className: 'tm-returns' }, `${t('returns')}: ${entry.returns}`)
+            : null,
         ),
         h(Switch, {
           checked: entry.enabled,
@@ -1597,6 +1734,89 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /** 分类管理：新建 / 改名 / 删除 / 拖动排序（最多两层）。 */
+    function CategoryManager({ groups, error, onAction }) {
+      const [name, setName] = React.useState('')
+      const [parent, setParent] = React.useState('')
+      const [dragId, setDragId] = React.useState('')
+      const [draft, setDraft] = React.useState({})
+      const tops = groups.filter((group) => group.parent === undefined)
+      const childrenOf = (id) => groups.filter((group) => group.parent === id)
+      const patchDraft = (id, value) => setDraft((current) => ({ ...current, [id]: value }))
+
+      const dropOn = (targetId) => {
+        if (dragId === '' || dragId === targetId) return
+        const ids = groups.map((group) => group.id)
+        const from = ids.indexOf(dragId)
+        const to = ids.indexOf(targetId)
+        if (from === -1 || to === -1) return
+        ids.splice(from, 1)
+        ids.splice(to, 0, dragId)
+        setDragId('')
+        onAction({ action: 'order', ids })
+      }
+
+      const rowOf = (group, depth) => h('div', {
+        key: group.id,
+        className: 'tm-cat-row',
+        draggable: true,
+        onDragStart: () => setDragId(group.id),
+        onDragOver: (event) => event.preventDefault(),
+        onDrop: () => dropOn(group.id),
+        style: depth > 0 ? { paddingLeft: '22px' } : undefined,
+      },
+      h('span', { className: 'tm-cat-drag', title: '拖动排序' }, '⠿'),
+      h('input', {
+        className: 'tm-cat-name',
+        value: draft[group.id] ?? group.name,
+        'aria-label': group.name,
+        onChange: (event) => patchDraft(group.id, event.target.value),
+        onBlur: () => {
+          const next = (draft[group.id] ?? group.name).trim()
+          if (next !== '' && next !== group.name) onAction({ action: 'rename', id: group.id, name: next })
+          else patchDraft(group.id, group.name)
+        },
+      }),
+      h('button', {
+        type: 'button',
+        className: 'tm-cat-del',
+        title: '删除分类',
+        onClick: () => {
+          if (!window.confirm(`删掉分类「${group.name}」？里面的工具会落到「未分类」。`)) return
+          onAction({ action: 'delete', id: group.id })
+        },
+      }, '删除'))
+
+      return h('div', { className: 'tm-cat-panel' },
+        h('div', { className: 'tm-cat-title' }, '分类管理'),
+        h('div', { className: 'tm-cat-hint' }, '拖动 ⠿ 调顺序；改完名字点一下别处保存；子分类最多一层。'),
+        ...tops.map((group) => [rowOf(group, 0), ...childrenOf(group.id).map((child) => rowOf(child, 1))]),
+        h('div', { className: 'tm-cat-add' },
+          h('input', {
+            className: 'tm-cat-name',
+            placeholder: '新分类名',
+            value: name,
+            onChange: (event) => setName(event.target.value),
+          }),
+          h('select', {
+            className: 'tm-select',
+            value: parent,
+            onChange: (event) => setParent(event.target.value),
+          },
+          h('option', { value: '' }, '顶层'),
+          ...tops.map((group) => h('option', { key: group.id, value: group.id }, `放在「${group.name}」下`))),
+          h('button', {
+            type: 'button',
+            className: 'tm-mini tm-mini-primary',
+            onClick: () => {
+              if (name.trim() === '') return
+              onAction({ action: 'create', name, parent: parent === '' ? undefined : parent })
+              setName('')
+            },
+          }, '添加')),
+        error !== '' ? h('div', { className: 'tm-batch-error' }, error) : null)
+    }
+
     function ToolManager(props) {
       const t = typeof props?.t === 'function' ? props.t : fallbackTranslate
       const [data, setData] = React.useState(null)
@@ -1607,6 +1827,12 @@ window.__ModuleLoader__.load({
       const [pending, setPending] = React.useState({})
       const [collapsed, toggleCollapsed] = useCollapsed('dsh.sixArms.tools.collapsed')
       const [busyGroup, setBusyGroup] = React.useState('')
+      const [sort, setSort] = React.useState('name')
+      const [batch, setBatch] = React.useState(false)
+      const [selected, setSelected] = React.useState(() => new Set())
+      const [batchTarget, setBatchTarget] = React.useState('')
+      const [manage, setManage] = React.useState(false)
+      const [catError, setCatError] = React.useState('')
 
       /** 整组一次开关：一次请求改完全组（宿主只写一次盘、只重装一轮影子）。 */
       const toggleGroup = async (key, names, enabled) => {
@@ -1676,6 +1902,7 @@ window.__ModuleLoader__.load({
         const needle = query.trim().toLowerCase()
         const matches = (entry) => needle.length === 0
           || entry.name.toLowerCase().includes(needle)
+          || (entry.label ?? '').toLowerCase().includes(needle)
           || (entry.description ?? '').toLowerCase().includes(needle)
           || (entry.server ?? '').toLowerCase().includes(needle)
         let total = 0
@@ -1683,28 +1910,111 @@ window.__ModuleLoader__.load({
           if (!matches(entry)) continue
           if (filter === 'on' && entry.enabled !== true) continue
           if (filter === 'off' && entry.enabled === true) continue
-          const category = toolCategoryOf(entry)
+          const category = entry.group ?? toolCategoryOf(entry)
           const group = map.get(category) ?? []
           group.push(entry)
           map.set(category, group)
           total += 1
         }
+        if (sort === 'uses') {
+          for (const group of map.values()) {
+            group.sort((left, right) => (right.usage?.all ?? 0) - (left.usage?.all ?? 0) || left.name.localeCompare(right.name))
+          }
+        }
         return { map, total }
-      }, [data, query, filter])
+      }, [data, query, filter, sort])
 
       const skillPending = pending['skill:skill'] === true
 
-      // 折叠是「按分组记」的；搜索时临时全展开，命中项不用再手点。
-      const openOf = (id) => query.trim() !== '' || !collapsed.has(id)
+      // 折叠是「按分组记」的；搜索或按状态筛选时临时全展开，命中项不用再手点。
+      const openOf = (id) => query.trim() !== '' || filter !== 'all' || !collapsed.has(id)
       // 组开关与计数按“整组”算，不按搜索结果算：搜索只是过滤显示的行。
       const allTools = data === null ? [] : (data.tools ?? [])
       const categoryAll = new Map()
       for (const entry of allTools) {
-        const category = toolCategoryOf(entry)
+        const category = entry.group ?? toolCategoryOf(entry)
         const list = categoryAll.get(category) ?? []
         list.push(entry)
         categoryAll.set(category, list)
       }
+
+      /* 分类：宿主的自定义分组；没拿到时退回默认三组。 */
+      const groupList = Array.isArray(data?.categories?.groups)
+        ? data.categories.groups
+        : TOOL_CATEGORIES.map((category) => ({ id: category.id, name: category.label }))
+      const groupById = new Map(groupList.map((group) => [group.id, group]))
+      const topGroups = groupList.filter((group) => group.parent === undefined)
+      const childrenOf = (id) => groupList.filter((group) => group.parent === id)
+      const groupNameOf = (id) => (id === 'unclassified' ? '未分类' : (groupById.get(id)?.name ?? id))
+      const toolsOfGroup = (id) => allTools.filter((entry) => (entry.group ?? toolCategoryOf(entry)) === id)
+
+      const categoryAction = async (body) => {
+        setCatError('')
+        try {
+          const response = await fetch('/six-arms/tools/categories', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json', accept: 'application/json' },
+            body: JSON.stringify(body),
+          })
+          const next = await response.json()
+          if (next?.ok !== true) throw new Error(next?.error ?? '操作失败')
+          await load()
+        } catch (cause) {
+          setCatError(String(cause?.message ?? cause))
+        }
+      }
+
+      const saveDetail = async (name, text) => {
+        setCatError('')
+        try {
+          const response = await fetch('/six-arms/tools/note', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json', accept: 'application/json' },
+            body: JSON.stringify({ name, text }),
+          })
+          const next = await response.json()
+          if (next?.ok !== true) throw new Error(next?.error ?? '保存失败')
+          await load()
+        } catch (cause) {
+          setCatError(String(cause?.message ?? cause))
+        }
+      }
+
+      const toggleSelect = (name) => {
+        setSelected((current) => {
+          const next = new Set(current)
+          if (next.has(name)) next.delete(name)
+          else next.add(name)
+          return next
+        })
+      }
+
+      const selectAllVisible = () => {
+        const next = new Set()
+        for (const list of filtered.map.values()) for (const entry of list) next.add(entry.name)
+        setSelected(next)
+      }
+
+      const moveSelected = async () => {
+        if (batchTarget === '' || selected.size === 0) return
+        await categoryAction({ action: 'assign', names: [...selected], group: batchTarget })
+        setSelected(new Set())
+        setBatchTarget('')
+      }
+
+      const renderRows = (entries) => entries.map((entry) => h(Row, {
+        key: entry.name,
+        entry,
+        t,
+        selectable: batch,
+        selected: selected.has(entry.name),
+        onSelect: () => toggleSelect(entry.name),
+        onSaveDetail: (name, text) => { void saveDetail(name, text) },
+        pending: pending[`tool:${entry.name}`] === true,
+        onToggle: (name, enabled) => toggle('tool', name, enabled),
+      }))
 
       return h('div', { className: 'tm-page' },
         h('style', null, TM_CSS),
@@ -1744,6 +2054,32 @@ window.__ModuleLoader__.load({
                 onClick: () => setFilter(id),
               }, `${label} ${counts[id]}`)
             })),
+          h('div', { className: 'ui-tabs', role: 'tablist', 'aria-label': t('sortBy') },
+            [['name', t('sortName')], ['uses', t('sortUses')]].map(([id, label]) => h('button', {
+              key: id,
+              type: 'button',
+              role: 'tab',
+              className: 'ui-tab',
+              'data-on': sort === id ? 'true' : 'false',
+              'aria-selected': sort === id ? 'true' : 'false',
+              onClick: () => setSort(id),
+            }, label))),
+          h('div', { className: 'ui-tabs' },
+            h('button', {
+              type: 'button',
+              className: 'ui-tab',
+              'data-on': manage ? 'true' : 'false',
+              onClick: () => setManage((value) => !value),
+            }, '分类管理'),
+            h('button', {
+              type: 'button',
+              className: 'ui-tab',
+              'data-on': batch ? 'true' : 'false',
+              onClick: () => {
+                setBatch((value) => !value)
+                setSelected(new Set())
+              },
+            }, '批量管理')),
           h(UiActions, {
             query,
             onQuery: setQuery,
@@ -1752,31 +2088,95 @@ window.__ModuleLoader__.load({
             searchPlaceholder: t('search'),
           })),
 
-        ...TOOL_CATEGORIES.map((category) => {
-          const rows = filtered.map.get(category.id) ?? []
-          const all = categoryAll.get(category.id) ?? []
-          if (data === null || all.length === 0) return null
-          return h('section', { key: category.id, className: 'tm-block' },
-            h(GroupHead, {
-              title: category.label,
-              hint: `${all.filter((entry) => entry.enabled).length}/${all.length}`,
-              items: all,
-              level: 'top',
-              open: openOf(category.id),
-              onOpen: () => toggleCollapsed(category.id),
-              onAll: (next) => { void toggleGroup(category.id, all.map((entry) => entry.name), next) },
-              busy: busyGroup === category.id,
-            }),
-            openOf(category.id)
-              ? h('div', { className: 'six-groupBody tm-body' }, rows.map((entry) => h(Row, {
-                key: entry.name,
-                entry,
-                t,
-                pending: pending[`tool:${entry.name}`] === true,
-                onToggle: (name, enabled) => toggle('tool', name, enabled),
-              })))
-              : null)
-        }),
+        batch
+          ? h('div', { className: 'tm-batch' },
+            h('span', { className: 'tm-batch-count' }, `已选 ${selected.size} 个`),
+            h('button', { type: 'button', className: 'tm-mini', onClick: selectAllVisible }, '全选当前'),
+            h('button', { type: 'button', className: 'tm-mini', onClick: () => setSelected(new Set()) }, '清空'),
+            h('select', {
+              className: 'tm-select',
+              value: batchTarget,
+              onChange: (event) => setBatchTarget(event.target.value),
+            },
+            h('option', { value: '' }, '移动到…'),
+            ...groupList.map((group) => h('option', { key: group.id, value: group.id }, `${group.parent === undefined ? '' : '　'}${group.name}`)),
+            h('option', { value: 'unclassified' }, '未分类')),
+            h('button', {
+              type: 'button',
+              className: 'tm-mini tm-mini-primary',
+              disabled: batchTarget === '' || selected.size === 0,
+              onClick: () => { void moveSelected() },
+            }, '应用'),
+            catError !== '' ? h('span', { className: 'tm-batch-error' }, catError) : null)
+          : null,
+
+        manage
+          ? h(CategoryManager, {
+            groups: groupList,
+            error: catError,
+            onAction: (body) => { void categoryAction(body) },
+          })
+          : null,
+
+        ...(manage ? [] : (() => {
+          const blocks = []
+          for (const group of topGroups) {
+            const own = toolsOfGroup(group.id)
+            const rows = filtered.map.get(group.id) ?? []
+            const children = childrenOf(group.id).map((child) => ({
+              group: child,
+              own: toolsOfGroup(child.id),
+              rows: filtered.map.get(child.id) ?? [],
+            }))
+            const total = own.length + children.reduce((sum, child) => sum + child.own.length, 0)
+            if (data === null || total === 0) continue
+            blocks.push(h('section', { key: group.id, className: 'tm-block' },
+              h(GroupHead, {
+                title: group.name,
+                hint: `${own.filter((entry) => entry.enabled).length}/${own.length}`,
+                items: own,
+                level: 'top',
+                open: openOf(group.id),
+                onOpen: () => toggleCollapsed(group.id),
+                onAll: (next) => { void toggleGroup(group.id, own.map((entry) => entry.name), next) },
+                busy: busyGroup === group.id,
+              }),
+              openOf(group.id)
+                ? h('div', { className: 'six-groupBody tm-body' },
+                  rows.length > 0 ? renderRows(rows) : null,
+                  children.map((child) => h('div', { key: child.group.id, className: 'tm-subblock' },
+                    h(GroupHead, {
+                      title: child.group.name,
+                      hint: `${child.own.filter((entry) => entry.enabled).length}/${child.own.length}`,
+                      items: child.own,
+                      level: 'sub',
+                      open: openOf(child.group.id),
+                      onOpen: () => toggleCollapsed(child.group.id),
+                      onAll: (next) => { void toggleGroup(child.group.id, child.own.map((entry) => entry.name), next) },
+                      busy: busyGroup === child.group.id,
+                    }),
+                    openOf(child.group.id) ? renderRows(child.rows) : null)))
+                : null))
+          }
+          const loose = toolsOfGroup('unclassified')
+          if (data !== null && loose.length > 0) {
+            blocks.push(h('section', { key: 'unclassified', className: 'tm-block' },
+              h(GroupHead, {
+                title: '未分类',
+                hint: `${loose.filter((entry) => entry.enabled).length}/${loose.length}`,
+                items: loose,
+                level: 'top',
+                open: openOf('unclassified'),
+                onOpen: () => toggleCollapsed('unclassified'),
+                onAll: (next) => { void toggleGroup('unclassified', loose.map((entry) => entry.name), next) },
+                busy: busyGroup === 'unclassified',
+              }),
+              openOf('unclassified')
+                ? h('div', { className: 'six-groupBody tm-body' }, renderRows(filtered.map.get('unclassified') ?? []))
+                : null))
+          }
+          return blocks
+        })()),
 
         data !== null && filtered.total === 0 && (data.tools ?? []).length > 0
           ? h('p', { className: 'tm-loading' }, t('empty'))
@@ -1824,6 +2224,29 @@ window.__ModuleLoader__.load({
 .tm-more { margin-left: 8px; border: 0; background: transparent; color: var(--dsw-alias-brand-primary); font: inherit; font-size: 11.5px; padding: 0; cursor: pointer; }
 .tm-more:hover { text-decoration: underline; }
 .tm-detail { margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--dsw-alias-bg-layer-2); font: inherit; font-size: 12px; line-height: 1.65; color: var(--dsw-alias-label-secondary); white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow: auto; }
+.tm-uses { color: var(--dsw-alias-label-primary); }
+.tm-returns { margin: 6px 0 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.tm-check { width: 15px; height: 15px; flex: none; accent-color: var(--dsw-alias-brand-primary); }
+.tm-row-picked { background: var(--dsw-alias-bg-layer-1); }
+.tm-batch { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; padding: 8px 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); font-size: 12px; flex-wrap: wrap; }
+.tm-batch-count { color: var(--dsw-alias-label-secondary); }
+.tm-batch-error { color: var(--dsw-alias-state-error-primary); font-size: 12px; }
+.tm-select { height: 26px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base); color: inherit; font: inherit; font-size: 12px; }
+.tm-mini { height: 26px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--dsw-alias-border-l2); background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+.tm-mini:disabled { opacity: .5; cursor: default; }
+.tm-mini-primary { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-bg-base); }
+.tm-subblock { border-top: 1px solid var(--dsw-alias-border-l1); padding-left: 18px; }
+.tm-cat-panel { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }
+.tm-cat-title { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+.tm-cat-hint { font-size: 11.5px; color: var(--dsw-alias-label-secondary); margin-bottom: 8px; }
+.tm-cat-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.tm-cat-drag { cursor: grab; color: var(--dsw-alias-label-secondary); user-select: none; }
+.tm-cat-name { flex: 1; min-width: 0; height: 26px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-base); color: inherit; font: inherit; font-size: 12px; }
+.tm-cat-del { height: 26px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--dsw-alias-border-l2); background: transparent; color: var(--dsw-alias-state-error-primary); font: inherit; font-size: 11.5px; cursor: pointer; }
+.tm-cat-add { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.tm-edit { margin-top: 6px; }
+.tm-edit-box { width: 100%; min-height: 120px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base); color: inherit; font: inherit; font-size: 12px; line-height: 1.6; resize: vertical; box-sizing: border-box; }
+.tm-edit-actions { display: flex; gap: 8px; margin-top: 6px; }
 `
       return { Page: ToolManager, zh, en };
     })();
@@ -1834,8 +2257,7 @@ window.__ModuleLoader__.load({
      * 输入框里的「三头六臂」按钮 + 只作用于当前会话的面板。
      *
      * 面板长得和左侧栏全局页一套（同样的开关、同样的分组），差别只有：
-     * 数据从 /six-arms/session/* 来，改的是这一条会话的策略；
-     * 另外多一条压缩阈值滑杆，按 K 设绝对值，到量就压一次。
+     * 数据从 /six-arms/session/* 来，改的是这一条会话的策略。
      */
 
     const SESSION_CSS = [
@@ -1861,11 +2283,6 @@ window.__ModuleLoader__.load({
       '.sa-tab{border:0;background:0 0;font:inherit;font-size:12px;line-height:18px;padding:4px 12px;border-radius:7px;color:var(--dsw-alias-label-secondary);cursor:pointer}',
       '.sa-tab[data-on="true"]{background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-weight:600;box-shadow:0 1px 2px rgba(15,23,42,.08)}',
       '.sa-body{overflow:auto;padding:12px 18px;display:flex;flex-direction:column;gap:12px;min-height:0;flex:1 1 auto}',
-      '.sa-threshold{margin:10px 18px 0;border:.5px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-layer-1);padding:10px 12px;display:flex;flex-direction:column;gap:8px;flex:none}',
-      '.sa-threshold-top{display:flex;align-items:center;gap:10px;font-size:12px}',
-      '.sa-threshold-value{margin-left:auto;font-variant-numeric:tabular-nums;font-weight:600}',
-      '.sa-range{width:100%;accent-color:var(--dsw-alias-brand-primary)}',
-      '.sa-range:disabled{opacity:.4}',
       '.sa-hint{margin:0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary)}',
       '.sa-block{border:.5px solid var(--dsw-alias-border-l1);border-radius:10px;overflow:hidden;background:var(--dsw-alias-bg-layer-1);flex:none}',
       '.sa-block-head{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--dsw-alias-bg-layer-2);font-size:12px;color:var(--dsw-alias-label-secondary)}',
@@ -1896,6 +2313,13 @@ window.__ModuleLoader__.load({
       '.sa-status{font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.sa-status[data-error="true"]{color:var(--dsw-alias-state-error-primary)}',
       '.sa-empty{padding:10px 12px;font-size:12px;color:var(--dsw-alias-label-secondary)}',
+      '.sa-toolbar{display:flex;align-items:center;gap:8px;padding:6px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);flex:none;flex-wrap:wrap}',
+      '.sa-seg{display:inline-flex;padding:1px;border-radius:7px;background:var(--dsw-alias-bg-layer-2)}',
+      '.sa-seg-btn{border:0;background:0 0;font:inherit;font-size:11px;line-height:16px;padding:2px 8px;border-radius:6px;color:var(--dsw-alias-label-secondary);cursor:pointer}',
+      '.sa-seg-btn[data-on="true"]{background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-weight:600}',
+      '.sa-tag-uses{color:var(--dsw-alias-label-primary)}',
+      '.sa-tag-zero{color:var(--dsw-alias-state-warn-primary)}',
+      '.sa-subblock{padding-left:12px;border-left:2px solid var(--dsw-alias-border-l1);margin-left:8px}',
     ].join('');
 
     /** 输入框容器会裁切 fixed 元素，面板挂到 document.body。 */
@@ -1999,9 +2423,7 @@ window.__ModuleLoader__.load({
           data: {
             ...previous,
             policy: payload.policy ?? previous.policy,
-            bounds: payload.bounds ?? previous.bounds,
             live: payload.live ?? previous.live,
-            pressure: payload.pressure ?? previous.pressure,
           },
         });
         return;
@@ -2061,15 +2483,18 @@ window.__ModuleLoader__.load({
       }, h('span', { className: 'sa-knob' }));
     }
 
-    function SessionRow({ name, note, description, detail, tags, enabled, busy, onToggle }) {
+    function SessionRow({ name, note, description, detail, uses, tags, enabled, busy, onToggle }) {
       const list = Array.isArray(tags) ? tags.filter((tag) => typeof tag === 'string' && tag !== '') : [];
       const [open, setOpen] = React.useState(false);
       const full = typeof detail === 'string' ? detail.trim() : '';
+      const count = typeof uses === 'number' ? uses : null;
       return h('div', { className: 'sa-row' + (enabled ? '' : ' sa-row-off') },
         h('div', { className: 'sa-row-main' },
           h('div', { className: 'sa-row-title' },
             h('code', { className: 'sa-name' }, name),
             note === undefined || note === '' ? null : h('span', { className: 'sa-tag' }, note),
+            count === 0 ? h('span', { className: 'sa-tag sa-tag-zero', title: '装了但还没被调用过' }, '未用') : null,
+            count !== null && count > 0 ? h('span', { className: 'sa-tag sa-tag-uses' }, `${count} 次`) : null,
             list.map((tag) => h('span', { key: tag, className: 'sa-tag' }, tag))),
           description === undefined || description === '' ? null : h('p', { className: 'sa-desc' }, description),
           full === '' ? null : h('div', { className: 'sa-more-line' },
@@ -2154,50 +2579,6 @@ window.__ModuleLoader__.load({
         })));
     }
 
-    function SessionThreshold({ sessionId, policy, bounds, busy }) {
-      const fallbackK = Math.min(
-        bounds.maxK,
-        Math.max(bounds.minK, Math.round((bounds.windowK ?? bounds.maxK) * 0.6)),
-      );
-      const savedK = policy.thresholdTokens === null ? null : Math.round(policy.thresholdTokens / 1024);
-      const [draft, setDraft] = React.useState(null);
-      const timer = React.useRef(null);
-      React.useEffect(() => () => {
-        if (timer.current !== null) clearTimeout(timer.current);
-      }, []);
-      const shown = draft === null ? (savedK ?? fallbackK) : draft;
-
-      // 拖动时先本地跟随，停手 320ms 再落盘，避免一路拖出几十次写入。
-      const onChange = (event) => {
-        const next = Number(event.target.value);
-        setDraft(next);
-        if (timer.current !== null) clearTimeout(timer.current);
-        timer.current = setTimeout(() => {
-          timer.current = null;
-          setDraft(null);
-          if (sessionId !== '') sessionSave({ thresholdTokens: next * 1024 });
-        }, 320);
-      };
-
-      return h('div', { className: 'sa-threshold' },
-        h('div', { className: 'sa-threshold-top' },
-          h('span', null, '压缩阈值'),
-          h('span', { className: 'sa-threshold-value' }, savedK === null ? `未设 · ${shown}K` : `${shown}K`)),
-        h('input', {
-          type: 'range',
-          className: 'sa-range',
-          min: bounds.minK,
-          max: bounds.maxK,
-          step: bounds.stepK,
-          value: shown,
-          // 保存中也不锁死：拖到一半请求没回来时，继续拖不该被吃掉。
-          onChange,
-        }),
-        h('p', { className: 'sa-hint' }, bounds.windowK === null
-          ? `每轮结束后检查，上下文到 ${shown}K 就压缩一次。当前读不到窗口，滑杆上限先按 ${bounds.maxK}K 算。`
-          : `每轮结束后检查，上下文到 ${shown}K 就压缩一次。窗口 ${bounds.windowK}K，上限 ${bounds.maxK}K（${bounds.capPercent}%）与内置自动压缩同一档，到点谁先触发都会压一次。`));
-    }
-
     function SessionMcpList({ data, busy, query }) {
       const servers = ((data.catalog ?? {}).mcp ?? [])
         .map((server) => ({ ...server, name: server.server }))
@@ -2258,46 +2639,105 @@ window.__ModuleLoader__.load({
     }
 
     function SessionToolList({ data, busy, query }) {
+      const [mode, setMode] = React.useState('session');
+      const [sort, setSort] = React.useState('name');
+      const usesOf = (tool) => {
+        const usage = tool.usage ?? {};
+        const value = mode === 'session' ? usage.session : mode === 'workspace' ? usage.workspace : usage.all;
+        return typeof value === 'number' ? value : 0;
+      };
       const tools = ((data.catalog ?? {}).tools ?? [])
-        .filter((tool) => matchesQuery(query, tool.name, tool.label, tool.description, tool.server));
-      if (tools.length === 0) return h('div', { className: 'sa-empty' }, '没有可控制的工具。');
-      const byCategory = new Map();
+        .filter((tool) => matchesQuery(query, tool.name, tool.label, tool.description, tool.server))
+        .sort((left, right) => (sort === 'uses' ? usesOf(right) - usesOf(left) : 0) || left.name.localeCompare(right.name));
+      const controls = h('div', { key: 'controls', className: 'sa-toolbar' },
+        h('div', { className: 'sa-seg', role: 'tablist', 'aria-label': '统计口径' },
+          [['session', '本会话'], ['workspace', '本工作区'], ['all', '全部']].map(([id, label]) => h('button', {
+            key: id,
+            type: 'button',
+            role: 'tab',
+            className: 'sa-seg-btn',
+            'data-on': mode === id ? 'true' : 'false',
+            'aria-selected': mode === id ? 'true' : 'false',
+            onClick: () => setMode(id),
+          }, label))),
+        h('div', { className: 'sa-seg', role: 'tablist', 'aria-label': '排序' },
+          [['name', '按名称'], ['uses', '按次数']].map(([id, label]) => h('button', {
+            key: id,
+            type: 'button',
+            role: 'tab',
+            className: 'sa-seg-btn',
+            'data-on': sort === id ? 'true' : 'false',
+            'aria-selected': sort === id ? 'true' : 'false',
+            onClick: () => setSort(id),
+          }, label))));
+      if (tools.length === 0) return [controls, h('div', { key: 'empty', className: 'sa-empty' }, '没有可控制的工具。')];
+      const categories = data.catalog?.categories;
+      const groups = Array.isArray(categories?.groups)
+        ? categories.groups
+        : TOOL_CATEGORIES.map((category) => ({ id: category.id, name: category.label }));
+      const groupOf = (tool) => tool.group ?? toolCategoryOf(tool);
+      const byGroup = new Map();
       for (const tool of tools) {
-        const category = toolCategoryOf(tool);
-        const list = byCategory.get(category) ?? [];
+        const key = groupOf(tool);
+        const list = byGroup.get(key) ?? [];
         list.push(tool);
-        byCategory.set(category, list);
+        byGroup.set(key, list);
       }
-      const groupBlock = (groupKey, label, rows) => h('div', { key: groupKey, className: 'sa-block' },
-        h(SessionGroupHead, {
-          groupKey,
-          label,
-          rows,
-          busy,
-          onToggleGroup: (enable) => sessionSave(groupNext(data.policy, 'Tools', rows, enable)),
-        }),
-        foldedGroups.has(groupKey)
-          ? null
-          : h('div', { className: 'sa-rows' }, rows.map((tool) => h(SessionRow, {
-            key: tool.name,
-            name: tool.name,
-            description: tool.label || tool.description || '',
-            detail: tool.detail ?? tool.description ?? '',
-            tags: tool.forced
-              ? ['仅本会话']
-              : tool.globalHidden ? ['全局已关'] : (tool.serverHidden ? ['服务器已关'] : []),
-            enabled: tool.enabled,
-            busy,
-            onToggle: () => sessionSave(rowNext(data.policy, 'Tools', tool)),
-          }))));
-      return TOOL_CATEGORIES.map((category) => {
-        const rows = byCategory.get(category.id) ?? [];
-        if (rows.length === 0) return null;
-        return groupBlock(`tools:${category.id}`, category.label, rows);
+      const tops = groups.filter((group) => group.parent === undefined);
+      const childrenOf = (id) => groups.filter((group) => group.parent === id);
+      const rowOf = (tool) => h(SessionRow, {
+        key: tool.name,
+        name: tool.name,
+        description: tool.label || tool.description || '',
+        detail: tool.detail ?? tool.description ?? '',
+        uses: usesOf(tool),
+        tags: tool.forced
+          ? ['仅本会话']
+          : tool.globalHidden ? ['全局已关'] : (tool.serverHidden ? ['服务器已关'] : []),
+        enabled: tool.enabled,
+        busy,
+        onToggle: () => sessionSave(rowNext(data.policy, 'Tools', tool)),
       });
+      const blockOf = (group, rows, depth) => {
+        if (rows.length === 0) return null;
+        const groupKey = `tools:${group.id}`;
+        return h('div', { key: groupKey, className: 'sa-block' + (depth > 0 ? ' sa-subblock' : '') },
+          h(SessionGroupHead, {
+            groupKey,
+            label: group.name,
+            rows,
+            busy,
+            onToggleGroup: (enable) => sessionSave(groupNext(data.policy, 'Tools', rows, enable)),
+          }),
+          foldedGroups.has(groupKey)
+            ? null
+            : h('div', { className: 'sa-rows' }, rows.map(rowOf)));
+      };
+      const loose = byGroup.get('unclassified') ?? [];
+      return [controls, ...tops.map((group) => {
+        const own = byGroup.get(group.id) ?? [];
+        const childBlocks = childrenOf(group.id)
+          .map((child) => blockOf(child, byGroup.get(child.id) ?? [], 1))
+          .filter((block) => block !== null);
+        if (own.length === 0 && childBlocks.length === 0) return null;
+        const groupKey = `tools:${group.id}`;
+        return h('div', { key: group.id, className: 'sa-block' },
+          h(SessionGroupHead, {
+            groupKey,
+            label: group.name,
+            rows: own,
+            busy,
+            onToggleGroup: (enable) => sessionSave(groupNext(data.policy, 'Tools', own, enable)),
+          }),
+          foldedGroups.has(groupKey)
+            ? null
+            : h('div', null,
+              own.length > 0 ? h('div', { className: 'sa-rows' }, own.map(rowOf)) : null,
+              childBlocks.length > 0 ? childBlocks : null));
+      }), loose.length > 0 ? blockOf({ id: 'unclassified', name: '未分类' }, loose, 0) : null];
     }
 
-    function SessionPanel(props) {
+    function SessionPanel() {
       const snapshot = useSessionStore();
       const [tab, setTab] = React.useState('mcp');
       const [query, setQuery] = React.useState('');
@@ -2328,8 +2768,7 @@ window.__ModuleLoader__.load({
 
       if (!snapshot.open) return null;
 
-      const policy = (data && data.policy) ?? { thresholdTokens: null, offTools: [], offMcp: [], offSkills: [] };
-      const bounds = (data && data.bounds) ?? { minK: 8, maxK: 256, stepK: 1, windowK: null, capPercent: 78 };
+      const policy = (data && data.policy) ?? { offTools: [], offMcp: [], offSkills: [] };
 
       return h('div', {
         className: 'sa-backdrop',
@@ -2382,12 +2821,6 @@ window.__ModuleLoader__.load({
             onChange: (event) => setQuery(event.target.value),
           }))
         : null,
-      h(SessionThreshold, {
-        sessionId: props.sessionId,
-        policy,
-        bounds,
-        busy: snapshot.busy,
-      }),
       h('div', { className: 'sa-tabs', role: 'tablist' }, SESSION_TABS.map((entry) => h('button', {
         key: entry.id,
         type: 'button',
@@ -2532,6 +2965,14 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { className: 'six-tabs', role: 'tablist' },
+            h('span', {
+              className: 'six-tabInd',
+              'aria-hidden': 'true',
+              style: {
+                width: `calc((100% - 8px) / ${TABS.length})`,
+                transform: `translateX(${Math.max(0, TABS.findIndex((item) => item.id === tab)) * 100}%)`,
+              },
+            }),
             TABS.map((entry) =>
               h(
                 'button',

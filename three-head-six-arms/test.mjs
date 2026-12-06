@@ -4,23 +4,22 @@
  * 用一个假的 Cordis 上下文把三块拼起来，验证合并后的核心约定：
  *   1. 会话级关掉的工具 / MCP / 技能只在那个会话装影子，全局不受影响；
  *   2. 全局重新打开一个工具，不会把会话级的影子一起拆掉；
- *   3. 阈值按绝对 token 记，到量才压缩，并把上限夹在窗口的 78%；
- *   4. 旧的 context-guard 开关能搬过来，比例阈值在量到窗口后换算成 K。
+ *   3. 会话策略落盘，会话之间互不影响；
+ *   4. 旧的 context-guard 开关能搬过来。
  *
  * 全程把 HOME 指到临时目录，不碰真实的 ~/.dsh。
  */
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { zstdCompressSync } from 'node:zlib'
 
 const home = await mkdtemp(join(tmpdir(), 'six-arms-test-'))
 process.env.USERPROFILE = home
 process.env.HOME = home
 delete process.env.DSH_HOME
-
-const WINDOW = 128 * 1024
 
 /* ─────────────────────────── 假宿主 ─────────────────────────── */
 
@@ -28,17 +27,16 @@ const handlers = new Map()
 const routes = new Map()
 const scopedTools = []
 const scopedSkills = []
-const compactCalls = []
-let pressureTokens = 0
 /** 全局「从会话拿掉」的名单（MCP 页签那份）。 */
 const hiddenMcpTools = []
 /** 配置里已停用的服务器名（停用后工具应立即从列表消失）。 */
 const disabledServers = []
 
 const globalToolDefs = new Map([
-  ['alpha', { name: 'alpha', description: 'Alpha tool' }],
+  ['alpha', { name: 'alpha', description: 'Alpha tool', output: { schema: { type: 'string', description: 'Echoed value' } } }],
   ['beta', { name: 'beta', description: 'Beta tool' }],
   ['mcp__demo__ping', { name: 'mcp__demo__ping', description: 'Ping on demo server' }],
+  ['mcp__demo__bm_search', { name: 'mcp__demo__bm_search', description: 'Search notes' }],
 ])
 const skillDefs = new Map([
   ['demo-skill', { name: 'demo-skill', description: 'Demo skill', content: '# demo', source: 'bundled' }],
@@ -77,7 +75,7 @@ const agentCtx = {
   },
 }
 
-const agent = { id: 's1', session: { id: 's1' }, ctx: agentCtx }
+const agent = { id: 's1', session: { id: 's1', header: { cwd: 'C:/demo-workspace' } }, ctx: agentCtx }
 
 /**
  * 第二个会话：模拟「另一个预设」——它多挂了一个 delta 工具。
@@ -86,7 +84,7 @@ const agent = { id: 's1', session: { id: 's1' }, ctx: agentCtx }
 const otherScopedTools = []
 const otherAgent = {
   id: 's2',
-  session: { id: 's2' },
+  session: { id: 's2', header: { cwd: 'C:/demo-workspace' } },
   ctx: {
     get: () => undefined,
     tools: {
@@ -108,14 +106,6 @@ const services = {
   agents: {
     list: () => [agent, otherAgent],
     get: (id) => (id === 's1' ? agent : id === 's2' ? otherAgent : undefined),
-  },
-  tokenMeter: {
-    contextPressure: () => ({ pressureTokens, contextWindow: WINDOW }),
-  },
-  compaction: {
-    async compactNow() {
-      compactCalls.push(pressureTokens)
-    },
   },
   workingDirectory: { defaultDirectory: () => undefined },
   skills: skillService,
@@ -186,17 +176,15 @@ async function call(route, { method = 'GET', query = {}, body } = {}) {
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
-/** 压缩路径里有一次写盘，等够一次真实 I/O 再断言。 */
-const settle = () => new Promise((resolve) => setTimeout(resolve, 60))
 const shadowOf = (name) => scopedTools.find((entry) => entry.name === name)
 
 /* ─────────────────────────── 装配 ─────────────────────────── */
 
-// 旧插件的数据：开关 + 一个 60% 的比例阈值。
+// 旧插件的数据：一个会话级开关，确认能搬过来。
 await mkdir(join(home, '.dsh', 'context-guard'), { recursive: true })
 await writeFile(join(home, '.dsh', 'context-guard', 'state.json'), JSON.stringify({
   version: 1,
-  sessions: { s1: { threshold: 0.6, offTools: [], offMcp: [], offSkills: [] } },
+  sessions: { s1: { offTools: ['alpha'], offMcp: [], offSkills: [] } },
 }), 'utf8')
 
 // 面板只认私有集目录：放一个真实技能进去，目录扫描才看得到。
@@ -206,6 +194,15 @@ await writeFile(
   '---\nname: demo-skill\ndescription: Demo skill\n---\n# demo\n',
   'utf8',
 )
+
+// 历史用量：一条多帧 zstd 的会话日志，里面两次工具调用。
+const sessionLog = join(home, '.dsh', 'sessions', 'ws-demo', 'session-fake', 'session.v4.jsonl.zstd')
+await mkdir(dirname(sessionLog), { recursive: true })
+const logFrames = [
+  `${JSON.stringify({ type: 'session', version: 4, id: 'session-fake', cwd: 'C:/demo-workspace' })}\n`,
+  `${JSON.stringify({ type: 'tool/call', seq: 1, data: { name: 'alpha' } })}\n${JSON.stringify({ type: 'tool/call', seq: 2, data: { name: 'beta' } })}\n`,
+].map((text) => zstdCompressSync(Buffer.from(text, 'utf8')))
+await writeFile(sessionLog, Buffer.concat(logFrames))
 
 const { createSessionPolicy } = await import('./lib/session.js')
 const { applyTools } = await import('./lib/tools.js')
@@ -223,6 +220,7 @@ const tools = await applyTools(ctx, {
   sessionOnTools: (value) => session.onToolNames(value),
   sessionOnMcp: (value) => session.onMcpServers(value),
 })
+await tools.historyScan
 const skills = applySkills(ctx, {
   sessionOffSkills: (value) => session.offSkillNames(value),
   sessionOnSkills: (value) => session.onSkillNames(value),
@@ -242,25 +240,14 @@ await tick()
 emit('agent/created', { agent })
 await tick()
 
-/* ─────────────────────────── 0. 没打开过面板，旧阈值也要生效 ─────────────────────────── */
-
-pressureTokens = Math.round(0.6 * WINDOW) + 1024
-emit('agent/status', { agent, status: 'idle' })
-await settle()
-assert.deepEqual(compactCalls, [pressureTokens], '旧比例阈值在压缩路径上也要先换算再生效')
-compactCalls.length = 0
-pressureTokens = 0
-
 /* ─────────────────────────── 1. 旧数据搬迁 ─────────────────────────── */
 
 const first = await call('/six-arms/session/state', { query: { session: 's1' } })
 assert.equal(first.status, 200)
 assert.equal(first.body.ok, true)
 assert.equal(first.body.live, true)
-assert.equal(first.body.bounds.windowK, 128, '窗口按 token/1024 显示')
-assert.equal(first.body.bounds.maxK, Math.floor(128 * 0.8), '上限与内置一致（窗口 80%）')
-assert.equal(first.body.policy.thresholdTokens, Math.round(0.6 * WINDOW), '旧比例阈值换算成绝对量')
-assert.equal(first.body.catalog.tools.length, 3)
+assert.deepEqual(first.body.policy.offTools, ['alpha'], '旧插件的会话开关要搬过来')
+assert.equal(first.body.catalog.tools.length, 4)
 assert.equal(first.body.catalog.mcp.length, 1, 'MCP 工具按服务器归组')
 
 // 三分类：MCP 按前缀，官方按名单，其余算插件。
@@ -287,30 +274,6 @@ assert.ok(
   otherSession.body.catalog.tools.some((tool) => tool.name === 'delta'),
   's2 自己的面板能看到它',
 )
-
-/* ─────────────────────────── 2. 阈值写入与夹取 ─────────────────────────── */
-
-const written = await call('/six-arms/session/policy', {
-  method: 'POST',
-  body: { session: 's1', patch: { thresholdTokens: 40 * 1024 } },
-})
-assert.equal(written.status, 200)
-assert.equal(written.body.policy.thresholdTokens, 40 * 1024)
-
-const clamped = await call('/six-arms/session/policy', {
-  method: 'POST',
-  body: { session: 's1', patch: { thresholdTokens: 999 * 1024 } },
-})
-assert.equal(clamped.body.policy.thresholdTokens, Math.floor(128 * 0.8) * 1024, '超过上限要夹回来')
-
-// 只改阈值时，宿主不该把整个目录再算一遍（拖滑杆卡顿的根源）。
-const light = await call('/six-arms/session/policy', {
-  method: 'POST',
-  body: { session: 's1', patch: { thresholdTokens: 30 * 1024 } },
-})
-assert.equal(light.body.catalog, undefined, '只改阈值不回目录')
-assert.equal(light.body.policy.thresholdTokens, 30 * 1024)
-assert.equal(typeof light.body.bounds.maxK, 'number', '轻量响应也要带窗口信息')
 
 /* ─────────────────────────── 3. 会话级工具影子 ─────────────────────────── */
 
@@ -350,7 +313,7 @@ assert.equal(pingView.enabled, false, '服务器关掉后工具默认不可见')
 
 // 先把会话自己的服务器关闭清掉，只看全局那一层。
 await call('/six-arms/session/policy', { method: 'POST', body: { session: 's1', patch: { offMcp: [] } } })
-hiddenMcpTools.push('mcp__demo__ping')
+hiddenMcpTools.push('mcp__demo__ping', 'mcp__demo__bm_search')
 const hiddenView = await call('/six-arms/session/state', { query: { session: 's1' } })
 const demoServer = hiddenView.body.catalog.mcp.find((entry) => entry.server === 'demo')
 assert.equal(demoServer.globalHidden, true, '全局拿掉的服务器要标成全局已关')
@@ -444,32 +407,93 @@ await call('/six-arms/session/policy', { method: 'POST', body: { session: 's1', 
 await call('/six-arms/skills/toggle', { method: 'POST', body: { name: 'demo-skill', enabled: true } })
 await tick()
 
-/* ─────────────────────────── 7. 到阈值才压缩 ─────────────────────────── */
-
-// 前面测夹取时把阈值抬到了上限，这里按 40K 重新设一次。
-await call('/six-arms/session/policy', {
-  method: 'POST',
-  body: { session: 's1', patch: { thresholdTokens: 40 * 1024 } },
-})
-await tick()
-
-pressureTokens = 10 * 1024
-emit('agent/status', { agent, status: 'idle' })
-await settle()
-assert.equal(compactCalls.length, 0, '没到阈值不压缩')
-
-pressureTokens = 40 * 1024
-emit('agent/status', { agent, status: 'idle' })
-await settle()
-assert.deepEqual(compactCalls, [40 * 1024], '到阈值压一次')
-
-pressureTokens = 0
-
 /* ─────────────────────────── 8. 会话之间互不影响 ─────────────────────────── */
 
 const other = await call('/six-arms/session/state', { query: { session: 's2' } })
 assert.equal(other.body.policy.offTools.length, 0)
-assert.equal(other.body.policy.thresholdTokens, null)
+
+/* ─────────────────────────── 8.5 自定义分类 ─────────────────────────── */
+
+const created = await call('/six-arms/tools/categories', { method: 'POST', body: { action: 'create', name: '开发' } })
+assert.equal(created.body.ok, true, '要能新建分类')
+const dev = created.body.groups.find((group) => group.name === '开发')
+assert.ok(dev !== undefined, '新分类要出现在列表里')
+const childCreated = await call('/six-arms/tools/categories', {
+  method: 'POST',
+  body: { action: 'create', name: '文件', parent: dev.id },
+})
+assert.ok(childCreated.body.groups.some((group) => group.name === '文件' && group.parent === dev.id), '支持一层子分类')
+const duplicate = await call('/six-arms/tools/categories', { method: 'POST', body: { action: 'create', name: '开发' } })
+assert.equal(duplicate.status, 400, '重名分类要被拦住')
+const assigned = await call('/six-arms/tools/categories', {
+  method: 'POST',
+  body: { action: 'assign', names: ['alpha'], group: dev.id },
+})
+assert.equal(assigned.body.assign.alpha, dev.id, '批量归位要能改到自定义分类')
+const groupedCatalog = await call('/six-arms/tools')
+assert.equal(groupedCatalog.body.tools.find((tool) => tool.name === 'alpha').group, dev.id)
+const sessionCategories = await call('/six-arms/session/state', { query: { session: 's1' } })
+assert.ok(
+  sessionCategories.body.catalog.categories.groups.some((group) => group.id === dev.id),
+  '会话面板要拿到同一份分类表',
+)
+const removedCategory = await call('/six-arms/tools/categories', { method: 'POST', body: { action: 'delete', id: dev.id } })
+assert.equal(removedCategory.body.assign.alpha, 'unclassified', '删掉分类，里面的工具落到未分类')
+assert.equal(
+  removedCategory.body.groups.some((group) => group.id === dev.id || group.parent === dev.id),
+  false,
+  '子分类要跟着父分类一起删掉',
+)
+const afterDeleteCatalog = await call('/six-arms/tools')
+assert.equal(afterDeleteCatalog.body.tools.find((tool) => tool.name === 'alpha').group, 'unclassified')
+
+/* ─────────────────────────── 8.6 详细说明与自己的备注 ─────────────────────────── */
+
+const mcpTool = afterDeleteCatalog.body.tools.find((tool) => tool.name === 'mcp__demo__bm_search')
+assert.ok(mcpTool.detail.includes('笔记库'), 'MCP 工具按裸名查到中文说明')
+assert.equal(mcpTool.label, '在笔记库里搜索', '一句话用途同样按裸名查')
+
+await call('/six-arms/tools/note', { method: 'POST', body: { name: 'alpha', text: '我自己的说明' } })
+const noted = await call('/six-arms/tools')
+const notedAlpha = noted.body.tools.find((tool) => tool.name === 'alpha')
+assert.equal(notedAlpha.detail, '我自己的说明', '自己的备注优先于词典')
+assert.equal(notedAlpha.note, true, '要能标出这是我的备注')
+await call('/six-arms/tools/note', { method: 'POST', body: { name: 'alpha', text: '' } })
+const resetNote = await call('/six-arms/tools')
+assert.equal(resetNote.body.tools.find((tool) => tool.name === 'alpha').detail, 'Alpha tool', '清空备注回退到原描述')
+
+/* ─────────────────────────── 9. 调用用量与口径 ─────────────────────────── */
+
+emit('tools/result', { name: 'alpha', agent, callId: 'c1' })
+emit('tools/result', { name: 'alpha', agent, callId: 'c2' })
+emit('tools/result', { name: 'alpha', agent: otherAgent, callId: 'c3' })
+// 嵌套分派的子调用不算一次独立调用。
+emit('tools/result', { name: 'alpha', agent, callId: 'c4', parent: 'root-token' })
+
+const globalUsage = await call('/six-arms/tools')
+const alphaGlobal = globalUsage.body.tools.find((tool) => tool.name === 'alpha')
+assert.equal(alphaGlobal.usage.all, 4, '历史调用要并进总数（3 次实时 + 1 次历史）')
+assert.equal(globalUsage.body.tools.find((tool) => tool.name === 'beta').usage.all, 1, '历史里 beta 调过一次')
+assert.equal(alphaGlobal.usage.session, undefined, '全局视图不带会话口径')
+assert.equal(alphaGlobal.returns, 'Echoed value', '返回说明来自输出 schema')
+
+const sessionUsage = await call('/six-arms/session/state', { query: { session: 's1' } })
+const alphaSession = sessionUsage.body.catalog.tools.find((tool) => tool.name === 'alpha')
+assert.equal(alphaSession.usage.all, 4, '会话视图的总数同样含历史')
+assert.equal(alphaSession.usage.session, 2, '本会话口径只算这个会话')
+assert.equal(alphaSession.usage.workspace, 3, '本工作区口径按 cwd 汇总')
+
+// 缓存落盘：用例结束后手动刷一次，确认重启能恢复。
+tools.stats.flush()
+const statsPath = join(home, '.dsh', 'tool-manager', 'tool-stats.json')
+assert.ok(existsSync(statsPath), '用量要落盘')
+const statsJson = JSON.parse(await readFile(statsPath, 'utf8'))
+assert.equal(statsJson.tools.alpha.all, 3, '缓存文件里要有总数')
+assert.equal(statsJson.tools.alpha.sessions.s1, 2, '缓存文件里要有会话明细')
+assert.ok(
+  Object.keys(statsJson.history?.files ?? {}).some((path) => path.endsWith('session.v4.jsonl.zstd')),
+  '历史扫描结果要落盘',
+)
 
 /* ─────────────────────────── 收尾 ─────────────────────────── */
 

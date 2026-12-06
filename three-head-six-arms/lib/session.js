@@ -1,17 +1,12 @@
 /**
  * 三头六臂 · 会话策略 —— Host half。
  *
- * 一个会话一份策略：关掉的工具 / MCP 服务器 / 技能，加上一个「压缩阈值」。
+ * 一个会话一份策略：关掉的工具 / MCP 服务器 / 技能。
  * 与左侧栏全局页共用同一套语义——关掉的东西不进这一层会话的上下文，
  * 但影子仍按名字保留，明确点名时照样能调。
  *
- * 阈值用绝对量（token 数，面板按 K 显示），不再用百分比：
- * 每轮结束后量一次上下文占用，达到阈值就压一次。上限压在窗口的 78%，
- * 免得高于内置的 80% 自动压缩、永远轮不到自己。
- *
  * 状态存在 ~/.dsh/three-head-six-arms/sessions.json；
- * 首次启动时会把旧插件 ~/.dsh/context-guard/state.json 里的开关搬过来
- * （旧阈值是比例，等第一次量到窗口时换算成绝对量）。
+ * 首次启动时会把旧插件 ~/.dsh/context-guard/state.json 里的开关搬过来。
  *
  * 接口：
  *   GET  /six-arms/session/state?session=<id>
@@ -34,14 +29,6 @@ const ROUTE_STATE = '/six-arms/session/state'
 const ROUTE_POLICY = '/six-arms/session/policy'
 const ROUTE_TIMING = '/six-arms/timing'
 
-/** 滑杆下限（K）。再小基本等于每轮都压。 */
-const MIN_K = 8
-/** 量不到窗口时的滑杆上限（K）。真机上一旦知道窗口就按窗口算。 */
-const FALLBACK_MAX_K = 1024
-/** 上限占窗口的比例：和内置自动压缩同一档（80%），到点谁先触发都会压一次。 */
-const CAP_RATIO = 0.8
-const BYTES_PER_K = 1024
-
 /* ─────────────────────────── 基础工具 ─────────────────────────── */
 
 function uniqueStrings(value) {
@@ -60,15 +47,11 @@ function uniqueStrings(value) {
 
 function emptySession() {
   // off* = 这个会话关掉的；on* = 全局关掉了、但这个会话要强行打开的。
-  return { thresholdTokens: null, offTools: [], offMcp: [], offSkills: [], onTools: [], onMcp: [], onSkills: [] }
+  return { offTools: [], offMcp: [], offSkills: [], onTools: [], onMcp: [], onSkills: [] }
 }
 
 function normalizeSession(raw) {
-  const thresholdRaw = raw?.thresholdTokens
   return {
-    thresholdTokens: typeof thresholdRaw === 'number' && Number.isFinite(thresholdRaw) && thresholdRaw > 0
-      ? Math.round(thresholdRaw)
-      : null,
     offTools: uniqueStrings(raw?.offTools),
     offMcp: uniqueStrings(raw?.offMcp),
     offSkills: uniqueStrings(raw?.offSkills),
@@ -79,8 +62,7 @@ function normalizeSession(raw) {
 }
 
 function isEmptyPolicy(policy) {
-  return policy.thresholdTokens === null
-    && policy.offTools.length === 0
+  return policy.offTools.length === 0
     && policy.offMcp.length === 0
     && policy.offSkills.length === 0
     && policy.onTools.length === 0
@@ -105,31 +87,6 @@ function mcpServerOf(name) {
   return rest.slice(0, at)
 }
 
-function boundsOf(window) {
-  const windowK = typeof window === 'number' && Number.isFinite(window) && window > 0
-    ? Math.max(1, Math.round(window / BYTES_PER_K))
-    : null
-  const maxK = windowK === null
-    ? FALLBACK_MAX_K
-    : Math.max(MIN_K, Math.floor(windowK * CAP_RATIO))
-  return {
-    minK: MIN_K,
-    maxK,
-    stepK: 1,
-    windowK,
-    capPercent: Math.round(CAP_RATIO * 100),
-  }
-}
-
-/** 把用户给的值夹进滑杆范围；非数字返回 null。 */
-function clampTokens(value, bounds) {
-  const tokens = Number(value)
-  if (!Number.isFinite(tokens) || tokens <= 0) return null
-  const min = bounds.minK * BYTES_PER_K
-  const max = bounds.maxK * BYTES_PER_K
-  return Math.round(Math.min(max, Math.max(min, tokens)))
-}
-
 /* ─────────────────────────── 状态读写 ─────────────────────────── */
 
 async function readJsonFile(path) {
@@ -147,12 +104,6 @@ async function readJsonFile(path) {
 export function createSessionPolicy(ctx) {
   /** 磁盘权威副本在内存里的镜像。 */
   let state = { version: 1, sessions: {} }
-  /**
-   * 旧插件留下的比例阈值：只有换算成绝对量才用得上，
-   * 而换算需要窗口，所以先搁在这里，等某次量到窗口再落盘。
-   * @type {Record<string, number>}
-   */
-  const legacyRatios = {}
   /** 由 index.js 装配进来的三块能力。 */
   let attached = null
 
@@ -174,15 +125,13 @@ export function createSessionPolicy(ctx) {
     await migrateLegacy()
   }
 
-  /** 旧上下文控制插件的数据：开关照搬，比例阈值留待换算。 */
+  /** 旧上下文控制插件的数据：开关照搬。 */
   async function migrateLegacy() {
     const legacy = await readJsonFile(LEGACY_PATH)
     const sessions = {}
     if (legacy !== null && typeof legacy === 'object' && legacy.sessions !== null && typeof legacy.sessions === 'object') {
       for (const [sessionId, value] of Object.entries(legacy.sessions)) {
         const normalized = normalizeSession({ offTools: value?.offTools, offMcp: value?.offMcp, offSkills: value?.offSkills })
-        const ratio = Number(value?.threshold)
-        if (Number.isFinite(ratio) && ratio > 0 && ratio < 1) legacyRatios[sessionId] = ratio
         if (!isEmptyPolicy(normalized)) sessions[sessionId] = normalized
       }
     }
@@ -207,7 +156,7 @@ export function createSessionPolicy(ctx) {
     return policyOf(sessionId)[field]
   }
 
-  /** 活着的会话对象（面板要读窗口、要判断在线与否）。 */
+  /** 活着的会话对象（面板要判断在线与否）。 */
   const agentOf = (sessionId) => {
     const agents = serviceOf(ctx, 'agents')
     if (agents === undefined || typeof agents.get !== 'function') return undefined
@@ -215,54 +164,6 @@ export function createSessionPolicy(ctx) {
       return agents.get(sessionId)
     } catch {
       return undefined
-    }
-  }
-
-  function windowOf(agent) {
-    const tokenMeter = serviceOf(ctx, 'tokenMeter')
-    if (tokenMeter === undefined || agent === undefined || agent === null) return undefined
-    const session = agent.session
-    if (session === undefined || session === null) return undefined
-    try {
-      const measured = tokenMeter.contextPressure(session)
-      const window = Number(measured?.contextWindow)
-      return Number.isFinite(window) && window > 0 ? window : undefined
-    } catch {
-      return undefined
-    }
-  }
-
-  function pressureTokensOf(agent) {
-    const tokenMeter = serviceOf(ctx, 'tokenMeter')
-    if (tokenMeter === undefined || agent === undefined || agent === null) return undefined
-    const session = agent.session
-    if (session === undefined || session === null) return undefined
-    try {
-      const measured = tokenMeter.contextPressure(session)
-      const tokens = Number(measured?.pressureTokens)
-      return Number.isFinite(tokens) && tokens >= 0 ? tokens : undefined
-    } catch {
-      return undefined
-    }
-  }
-
-  /**
-   * 旧比例阈值换算成绝对量：必须有窗口才知道 60% 是多少 K。
-   * 换算完立刻落盘，之后就是普通值。
-   */
-  async function flushLegacyRatio(sessionId, bounds) {
-    const ratio = legacyRatios[sessionId]
-    if (ratio === undefined || bounds.windowK === null) return
-    delete legacyRatios[sessionId]
-    const policy = policyOf(sessionId)
-    if (policy.thresholdTokens !== null) return
-    const tokens = clampTokens(ratio * bounds.windowK * BYTES_PER_K, bounds)
-    if (tokens === null) return
-    state.sessions[sessionId] = { ...policy, thresholdTokens: tokens }
-    try {
-      await saveState()
-    } catch (error) {
-      console.warn('[三头六臂·会话] 写回换算后的阈值失败：', errorMessage(error))
     }
   }
 
@@ -293,6 +194,10 @@ export function createSessionPolicy(ctx) {
       label: entry.label ?? '',
       description: entry.description ?? '',
       detail: entry.detail ?? entry.description ?? '',
+      ...entry.usage === undefined ? {} : { usage: entry.usage },
+      ...entry.params === undefined ? {} : { params: entry.params },
+      ...entry.group === undefined ? {} : { group: entry.group },
+      ...entry.returns === undefined ? {} : { returns: entry.returns },
       globalHidden,
       serverHidden,
       forced,
@@ -325,32 +230,24 @@ export function createSessionPolicy(ctx) {
       .sort((left, right) => left.server.localeCompare(right.server))
   }
 
-  /** 面板基础数据：策略、窗口、进度。目录很贵，单独按需取。 */
-  async function basePayloadOf(sessionId) {
+  /** 面板基础数据：策略与在线状态。目录很贵，单独按需取。 */
+  function basePayloadOf(sessionId) {
     const agent = agentOf(sessionId)
-    const window = windowOf(agent)
-    const bounds = boundsOf(window)
-    await flushLegacyRatio(sessionId, bounds)
-    // 刚才可能刚把旧的比例阈值换算落盘，重新读一遍才是最新的。
-    const policy = policyOf(sessionId)
     return {
       ok: true,
       session: sessionId,
       live: agent !== undefined,
-      policy,
-      bounds,
-      pressure: pressureTokensOf(agent) ?? null,
+      policy: policyOf(sessionId),
     }
   }
 
   /**
    * @param {string} sessionId
    * @param {{ withCatalog?: boolean }} [options]
-   *   只为改阈值时带 withCatalog: false——返回体里不要目录，
-   *   宿主就不用为了拖一下滑杆重建整个工具/技能目录。
+   *   传 withCatalog: false 只回策略与在线状态，不重建工具/技能目录。
    */
   async function payloadOf(sessionId, options = {}) {
-    const base = await basePayloadOf(sessionId)
+    const base = basePayloadOf(sessionId)
     if (options.withCatalog === false) return base
 
     const policy = base.policy
@@ -365,11 +262,13 @@ export function createSessionPolicy(ctx) {
     const hiddenGlobal = globalHiddenTools()
 
     let toolEntries = []
+    let categoriesView
     if (attached !== null && typeof attached.tools?.catalog === 'function') {
       try {
         // 传 agent：只列这个会话真正能看到的工具，别把别的预设的工具混进来。
         const globalCatalog = await attached.tools.catalog(base.live ? agentOf(sessionId) : undefined)
         toolEntries = Array.isArray(globalCatalog?.tools) ? globalCatalog.tools : []
+        categoriesView = globalCatalog?.categories
       } catch (error) {
         console.warn('[三头六臂·会话] 工具目录读取失败：', errorMessage(error))
       }
@@ -405,6 +304,7 @@ export function createSessionPolicy(ctx) {
         mcp: mcpView(toolEntries, sets, hiddenGlobal),
         tools,
         skills,
+        ...categoriesView === undefined ? {} : { categories: categoriesView },
       },
     }
   }
@@ -416,11 +316,8 @@ export function createSessionPolicy(ctx) {
 
   async function applyPatch(sessionId, patch) {
     const current = policyOf(sessionId)
-    const window = windowOf(agentOf(sessionId))
-    const bounds = boundsOf(window)
     const listChanged = LIST_FIELDS.some((field) => patch[field] !== undefined)
     const next = normalizeSession({
-      thresholdTokens: patch.thresholdTokens === undefined ? current.thresholdTokens : patch.thresholdTokens,
       offTools: patch.offTools === undefined ? current.offTools : patch.offTools,
       offMcp: patch.offMcp === undefined ? current.offMcp : patch.offMcp,
       offSkills: patch.offSkills === undefined ? current.offSkills : patch.offSkills,
@@ -428,14 +325,11 @@ export function createSessionPolicy(ctx) {
       onMcp: patch.onMcp === undefined ? current.onMcp : patch.onMcp,
       onSkills: patch.onSkills === undefined ? current.onSkills : patch.onSkills,
     })
-    if (patch.thresholdTokens !== undefined) {
-      next.thresholdTokens = next.thresholdTokens === null ? null : clampTokens(next.thresholdTokens, bounds)
-    }
     if (isEmptyPolicy(next)) delete state.sessions[sessionId]
     else state.sessions[sessionId] = next
     await saveState()
 
-    // 只改阈值时不用动影子：影子是按名单算的，重装纯属白费力气。
+    // 名单没变就不用动影子：影子是按名单算的，重装纯属白费力气。
     if (listChanged) {
       // 新关掉的技能要先读到真身正文，才能装同名的影子。
       const addedSkills = next.offSkills.filter((name) => !current.offSkills.includes(name))
@@ -453,56 +347,12 @@ export function createSessionPolicy(ctx) {
     return next
   }
 
-  /* ───────────────────────── 压缩 ───────────────────────── */
-
-  /**
-   * 会话回到空闲时按阈值压缩。
-   *
-   * 宿主并不广播 `turn/end`（那是会话日志的事件类型，不是 Cordis 事件），
-   * 真正能挂的是 `agent/status`：一轮结束、Agent 变成 idle 时发。
-   * compactNow 要求「idle 且没有排队的唤醒工作」，所以在 idle 这一刻调才对；
-   * 忙的时候调会被包成 busy 错误，直接吞掉，等下一次 idle。
-   */
-  async function compactIfNeeded(agent, sessionId) {
-    const tokenMeter = serviceOf(ctx, 'tokenMeter')
-    const compaction = serviceOf(ctx, 'compaction')
-    if (tokenMeter === undefined || compaction === undefined || typeof compaction.compactNow !== 'function') return
-    // 旧插件的比例阈值可能还没换算（用户没打开过会话面板），这里顺手补上。
-    if (legacyRatios[sessionId] !== undefined) {
-      await flushLegacyRatio(sessionId, boundsOf(windowOf(agent)))
-    }
-    const policy = policyOf(sessionId)
-    if (policy.thresholdTokens === null) return
-    const tokens = pressureTokensOf(agent)
-    if (tokens === undefined || tokens < policy.thresholdTokens) return
-    try {
-      await compaction.compactNow(agent, new AbortController().signal)
-      console.log(`[三头六臂·会话] 已按阈值压缩 ${sessionId}：${tokens} / ${policy.thresholdTokens}`)
-    } catch (error) {
-      console.warn('[三头六臂·会话] 阈值压缩失败：', errorMessage(error))
-    }
-  }
-
   const ready = loadState()
 
   /* ───────────────────────── 装配与路由 ───────────────────────── */
 
   function attach(config) {
     attached = config
-
-    ctx.effect(() => ctx.on('agent/status', (payload) => {
-      const agent = payload !== null && typeof payload === 'object' && payload.agent !== undefined ? payload.agent : payload
-      const status = payload !== null && typeof payload === 'object' ? payload.status : undefined
-      // 只认回归空闲：running / stopping 期间调 compactNow 会报 busy。
-      if (status !== undefined && status !== 'idle') return
-      const sessionId = sessionIdOf(agent)
-      if (sessionId === undefined) return
-      void ready
-        .then(() => compactIfNeeded(agent, sessionId))
-        .catch((error) => {
-          console.warn('[三头六臂·会话] 空闲检查失败：', errorMessage(error))
-        })
-    }), '三头六臂·会话: threshold compaction')
 
     ctx.inject(['webServer'], (scope) => {
       const webServer = serviceOf(scope, 'webServer')
@@ -585,7 +435,7 @@ export function createSessionPolicy(ctx) {
                 return
               }
               await applyPatch(sessionId, patch)
-              // 只改阈值时不回目录，省掉一次重建；前端把新策略合进旧数据就行。
+              // 轻量请求不回目录，省掉一次重建；前端把新策略合进旧数据就行。
               const wantsCatalog = LIST_FIELDS.some((field) => patch[field] !== undefined)
               sendJson(res, 200, await payloadOf(sessionId, { withCatalog: wantsCatalog }))
             })

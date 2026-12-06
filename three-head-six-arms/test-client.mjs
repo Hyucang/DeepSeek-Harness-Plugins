@@ -19,7 +19,7 @@ globalThis.window = {
       loaded = spec
     },
   },
-  localStorage: { getItem: () => null, setItem: () => {} },
+  localStorage: { getItem: (key) => (key === 'dsh.sixArms.tab' ? 'tools' : null), setItem: () => {} },
 }
 globalThis.document = {
   createElement: () => ({ dataset: {}, textContent: '', remove() {} }),
@@ -112,6 +112,8 @@ const ConsolePage = registered.get('main:three-head-six-arms')
 const pageHtml = render(React.createElement(ConsolePage))
 assert.ok(pageHtml.includes('三头六臂'), '整页标题还在')
 assert.ok(pageHtml.includes('MCP'), '整页页签还在')
+assert.ok(pageHtml.includes('按次数') && pageHtml.includes('按名称'), '工具页排序文案要翻成中文')
+assert.ok(!pageHtml.includes('sortUses') && !pageHtml.includes('sortName'), '不能把字典键名漏到界面上')
 
 // 会话入口：按钮上写着三头六臂，且不再显示百分比。
 const SessionChip = registered.get('conversation.input.right:three-head-six-arms-session')
@@ -130,9 +132,7 @@ const payload = {
   ok: true,
   session: 's1',
   live: true,
-  policy: { thresholdTokens: 40 * 1024, offTools: [], offMcp: [], offSkills: [] },
-  bounds: { minK: 8, maxK: 762, stepK: 1, windowK: 977, capPercent: 78 },
-  pressure: null,
+  policy: { offTools: [], offMcp: [], offSkills: [] },
   catalog: {
     mcp: [{ server: 'demo', title: 'Demo 服务器', count: 1, enabled: true, globalHidden: false, forced: false }],
     tools: [
@@ -171,8 +171,7 @@ const openedHtml = render(opened)
 const openedClasses = classNamesOf(opened)
 assert.ok(openedClasses.some((name) => name.includes('sa-card')), '面板要挂出来')
 assert.ok(openedHtml.includes('三头六臂'), '面板标题')
-assert.ok(openedHtml.includes('40K'), '阈值按 K 显示')
-assert.ok(openedHtml.includes('977K'), '提示里带上窗口大小')
+assert.ok(!openedHtml.includes('压缩阈值'), '不再显示压缩阈值滑杆')
 assert.ok(openedHtml.includes('demo'), 'MCP 服务器行')
 assert.ok(openedClasses.filter((name) => name.includes('sa-switch')).length >= 2, '分组头要有总开关')
 assert.ok(openedClasses.some((name) => name.includes('sa-fold')), '分组头要有折叠三角')

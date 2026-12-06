@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Three Heads Six Arms",
-    "description": "Two entries, one set of switches: the sidebar for the whole profile, the composer for the current session — MCP servers, skills, tools, plus an absolute compaction threshold in K. Anything switched off leaves the context but stays callable by name.",
+    "description": "Two entries, one set of switches: the sidebar for the whole profile, the composer for the current session — MCP servers, skills, tools. Anything switched off leaves the context but stays callable by name; the tool page also shows call counts, the parameter table, and return notes.",
     "detail": "docs/DETAIL.md"
   }
 }
