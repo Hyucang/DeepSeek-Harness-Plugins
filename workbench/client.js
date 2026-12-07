@@ -491,7 +491,7 @@ window.__ModuleLoader__.load({
 
     const DISK_URL = '/workbench/disk.js';
     /** 盘脚本的版本号：每次改盘都改这里，浏览器就不会拿旧缓存。 */
-    const DISK_REV = '2026-11-27a17';
+    const DISK_REV = '2026-12-03a01';
     let diskApiPromise = null;
 
     /** Load the plain browser script once; it registers `window.DshDisk`. */
@@ -609,6 +609,7 @@ window.__ModuleLoader__.load({
           try {
             handleRef.current = api.mountDisk(host, {
               sessions: opts.rows,
+              searchRows: opts.searchRows,
               tools: opts.tools,
               labels: opts.labels,
               workspaces: opts.workspaces,
@@ -664,7 +665,7 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         const handle = handleRef.current;
         if (!handle || typeof handle.update !== 'function') return;
-        const payload = { sessions: props.rows, tools: props.tools, labels: props.labels };
+        const payload = { sessions: props.rows, searchRows: props.searchRows, tools: props.tools, labels: props.labels };
         const raf = typeof requestAnimationFrame === 'function'
           ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
         const cancel = typeof cancelAnimationFrame === 'function'
@@ -683,7 +684,7 @@ window.__ModuleLoader__.load({
           }
         });
         return () => cancel(frame);
-      }, [props.rows, props.tools, props.labels]);
+      }, [props.rows, props.searchRows, props.tools, props.labels]);
 
       return h('div', { className: 'dsh-wb-disk' },
         h('div', { className: 'dsh-wb-disk-host', ref: hostRef }),
@@ -779,11 +780,18 @@ window.__ModuleLoader__.load({
       /* 两个只对「新建会话」生效的选择：预设（标准/创造…）与权限档位。
          派给已有会话时后端一律不读，所以这里不必管目标是不是旧的。 */
       const [options, setOptions] = useState({ presets: [], permissions: [], models: [], why: [] });
-      const [preset, setPreset] = useState('');
-      const [permission, setPermission] = useState('');
+      /* 上一回选的三样（模式 / 权限 / 模型）存着：派发框是常用入口，
+         每次重开都从「跟随默认」开始，等于每回都要再点一遍。 */
+      const [savedPicks] = useState(() => {
+        try { return JSON.parse(window.localStorage.getItem('dsh-wb-dispatch-picks-v1') || 'null'); }
+        catch { return null; }
+      });
+      const keepPick = (key) => (savedPicks && typeof savedPicks[key] === 'string' ? savedPicks[key] : '');
+      const [preset, setPreset] = useState(keepPick('preset'));
+      const [permission, setPermission] = useState(keepPick('permission'));
       /* 模型用「在 options.models 里的下标」记：选项 value 是字符串，下标最不容易出歧义 */
       const [modelIndex, setModelIndex] = useState('');
-      const [effort, setEffort] = useState('');
+      const [effort, setEffort] = useState(keepPick('effort'));
       const [zoom, setZoom] = useState('');
       /* 自绘下拉：kind 表示哪一枚开着，pos 是它贴在屏幕上的位置。
          原生 select 的弹出层归系统画，深浅色、圆角、高亮都改不动 —— 干脆自己画。 */
@@ -801,13 +809,20 @@ window.__ModuleLoader__.load({
           .then((response) => (response.ok ? response.json() : null))
           .then((body) => {
             if (!alive || !body || body.ok !== true) return;
+            const models = Array.isArray(body.models) ? body.models : [];
             setOptions({
               presets: Array.isArray(body.presets) ? body.presets : [],
               permissions: Array.isArray(body.permissions) ? body.permissions : [],
-              models: Array.isArray(body.models) ? body.models : [],
+              models,
               /* 空表时宿主给的原因码，挂在下拉的悬停提示上，便于当场看清是哪一步没拿到 */
               why: Array.isArray(body.why) ? body.why : [],
             });
+            /* 上次选的模型按 provider+model 找回来：下标会随列表变，名字不会 */
+            const last = savedPicks && savedPicks.model;
+            if (last && typeof last.provider === 'string' && typeof last.model === 'string') {
+              const at = models.findIndex((one) => one && one.provider === last.provider && one.model === last.model);
+              if (at >= 0) setModelIndex(String(at));
+            }
           })
           .catch(() => {
             /* 拿不到就只留「默认」——派发本身不受影响 */
@@ -819,6 +834,20 @@ window.__ModuleLoader__.load({
         if (areaRef.current && typeof areaRef.current.focus === 'function') areaRef.current.focus();
         fitArea();
       }, []);
+      /* 选了就记住：下次打开派发框还原上一次的三个胶囊 */
+      useEffect(() => {
+        const picked = modelIndex === '' ? null : (options.models[Number(modelIndex)] || null);
+        try {
+          window.localStorage.setItem('dsh-wb-dispatch-picks-v1', JSON.stringify({
+            preset,
+            permission,
+            model: picked ? { provider: picked.provider, model: picked.model } : null,
+            effort,
+          }));
+        } catch {
+          /* 存不了就算了，不影响派发 */
+        }
+      }, [preset, permission, modelIndex, effort, options.models]);
       /* onClose 走 ref：依赖写成 [props] 会让这个监听每次渲染都拆挂一遍 */
       const closeRef = useRef(props.onClose);
       closeRef.current = props.onClose;
@@ -1939,6 +1968,12 @@ window.__ModuleLoader__.load({
         return mapped.slice(0, 64).map(({ id, status, task, meta, unread, sx, pin, ws, at }) => ({ id, status, task, meta, unread, sx, pin, ws, at }));
       }, [visibleRows, activity, rankOf, degraded, t, isDoneUnread, workspaceBySession, pinnedIds, slowTick]);
 
+      /* 搜会话要「全部」：盘上只摆得下 64 席，搜索不能跟着截断。 */
+      const searchRows = useMemo(
+        () => visibleRows.map((row) => ({ id: String(row.id), title: displayTitle(row) })),
+        [visibleRows],
+      );
+
       /** 面板入口：先全部挂到朱雀七宿（调度台走太极，不占宿位）。 */
       const panelList = useMemo(
         () => (typeof props.listPanels === 'function' ? props.listPanels() : []),
@@ -2209,6 +2244,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'dsh-wb-body' },
           h(DiskBoard, {
             rows: diskSessions,
+            searchRows,
             tools,
             labels,
             workspaces: workspaces.map((ws) => ({ name: ws.name, quadrant: quadOverrideOf(ws) || ws.quadrant })),
@@ -3097,6 +3133,8 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
           const raw = window.localStorage.getItem('dsh-wb-settings-v1');
           if (!raw) return IDLE_FALLBACK;
           const saved = JSON.parse(raw);
+          /* 设置盘里关掉「自动回盘」：不再自己切回去 */
+          if (saved && saved.autoReturn === false) return Infinity;
           const sec = saved && Number(saved.switchSec);
           if (Number.isFinite(sec) && sec >= 3 && sec <= 600) return sec * 1000;
         } catch (error) {}

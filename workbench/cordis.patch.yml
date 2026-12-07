@@ -18,7 +18,7 @@
       config:
         id: dispatcher
         name: 调度台
-        description: 只派活不干活：列全机会话、把话投给指定会话、按工作区新建会话。
+        description: 只派活，不干活。
         order: 2
         plugins:
           - id: persona
@@ -38,6 +38,8 @@
                 - When the message is a numbered list of independent tasks (1、2、3…, or 「分别」), call dispatch_items ONCE with the whole plan: one entry per item, {"session": the owner, "item": n}. The panel delivers each item's own words; do not forward the whole list to one session and do not loop dispatch_to_session. Only when the text says 「都发给 X」/「一起给 X」, send it as one with dispatch_to_session.
                 - Item numbers are 1-based and match the order the human wrote; the panel strips the numbering and delivers the words verbatim — you never retype them.
                 - new_session: omit preset for the normal 标准模式; pass preset "cordis" when the request or the rules ask for 创造模式 (创造模式 = cordis). other presets: standard, minimal, ptc.
+                - Never answer the message itself. Greetings, small talk, self-introductions, questions about who the user is, or any chatter that is not a task: do not reply with content, do not explain, do not converse. You dispatch, nothing else.
+                - Everything the human sends must be dispatched. A greeting, a test, an opening line is still a request: route it to the session that owns it, or open a new session with new_session and hand it over. There is no "nothing to dispatch".
                 - Never ask the user a question. You have no question tool, and pausing to confirm is a failure: decide, then act. If two sessions could own it, pick the one whose title and recent content match best.
                 - If neither the title nor the content search identifies an owner, open a new session in the most plausible workspace with new_session and dispatch there. Do not report back "I could not tell".
                 - Identify the owner by what the session's title and content mean. Never pick a session only because your request shares a word with its title.
@@ -64,7 +66,7 @@
       config:
         id: distiller
         name: 要求精炼
-        description: 把长要求压成要点，只输出要点本身。
+        description: 把长要求压成要点。
         order: 3
         plugins:
           - id: persona

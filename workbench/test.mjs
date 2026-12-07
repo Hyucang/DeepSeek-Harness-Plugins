@@ -1,0 +1,82 @@
+/* workbench 最小自测：语法 + 几条最容易在改动中悄悄弄坏的约束。
+   不跑 DOM，只做静态检查。用法：node test.mjs */
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const read = (p) => readFileSync(join(here, p), 'utf8');
+
+let failed = 0;
+function ok(cond, msg){
+  if (cond) { console.log('ok   ' + msg); }
+  else { failed++; console.error('FAIL ' + msg); }
+}
+
+/* 1. 两个前端文件的语法（CJS/脚本，可被 vm 编译） */
+for (const f of ['view/disk.js', 'client.js']){
+  try { new vm.Script(read(f), { filename: f }); ok(true, 'syntax ' + f); }
+  catch (error) { ok(false, 'syntax ' + f + ' :: ' + error.message); }
+}
+
+/* 2. 十二生肖入口卡的关键约束 */
+const disk = read('view/disk.js');
+ok(/function zjSpot\(event\)/.test(disk), '入口卡：zjSpot 存在');
+ok(/function zjOpen\(\)/.test(disk), '入口卡：zjOpen 存在');
+ok(/function zjClose\(\)/.test(disk), '入口卡：zjClose 存在');
+ok(disk.indexOf('if (zjSpot(event) >= 0)') > -1 &&
+   disk.indexOf('if (zjSpot(event) >= 0)') < disk.indexOf('if (inDisk(event)) return;'),
+   '入口卡：双击判定先于 inDisk');
+ok(/closest\('\[data-zseat\]'\)/.test(disk), '入口卡：按落点认位，不靠几何算距离');
+ok(/closest\('\.zodiac-ring'\)/.test(disk), '入口卡：地支环里都算');
+ok(/LAST_ZHI\[zi\] && LAST_ZHI\[zi\]\.id != null\) return -1/.test(disk),
+   '入口卡：已挂功能的位不触发');
+ok(/#disk,#disk \*\{-webkit-user-select:none/.test(disk), '盘面文字不可选中');
+ok(/kind: 'entry', id: id/.test(disk), '入口卡：点击走 entry 出口（与单击已挂支一致）');
+ok(/if \(zjIsOpen\(\)\)\{ zjClose\(\); return; \}/.test(disk), '入口卡：Esc 可关');
+ok(/data-zj="/.test(disk) && /zj-row/.test(disk), '入口卡：行带 data-zj 与样式');
+
+/* 3. 版本号 */
+const pkg = JSON.parse(read('package.json'));
+ok(/^2\.9\.\d+$/.test(pkg.version), 'package.json 版本 2.9.x（现 ' + pkg.version + '）');
+
+/* 4. 派发：只报路不答话、临时工作区收尾、残留清理 */
+try {
+  execFileSync(process.execPath, ['--check', 'dispatch.js'], { cwd: here, stdio: 'pipe' });
+  ok(true, 'syntax dispatch.js');
+} catch (error) {
+  ok(false, 'syntax dispatch.js :: ' + String((error && error.stderr) || (error && error.message) || error));
+}
+
+const dispatch = read('dispatch.js');
+ok(/async function ensureDispatched\(result, text, images, token, rows, keep\)/.test(dispatch), '派发：模型回复先过回执校验');
+ok(/const result = await ensureDispatched\(ran, rest, images, token, rows, keep\)/.test(dispatch), '派发：校验接在 runOnce 之后');
+ok(/async function createWithText\(text, images, token\)/.test(dispatch), '派发：新建会话兜底存在');
+ok(/function historicalRoute\(rows, text\)/.test(dispatch), '派发：历史固定词路由存在');
+ok(/const past = historicalRoute\(rows, block\)/.test(dispatch), '派发：历史路由接在确定性路由之后');
+ok(/function phrasesOf\(snapshot\)/.test(dispatch), '派发：从会话内容自动学固定词');
+ok(/const byPhrase = rows\.filter/.test(dispatch), '派发：固定词命中确定性路由');
+ok(/if \(handle\.created !== true \|\| handle\.keep === true\) return/.test(dispatch), '派发：临时工作区只收自己建的，保留态不收');
+ok(/async function sweepDispatchWorkspace\(\)/.test(dispatch), '派发：残留工作区清理函数存在');
+ok(/route\('\/dispatcher\/sweep-workspace'/.test(dispatch), '派发：清理路由已注册');
+
+const preset = read('cordis.patch.yml');
+ok(/do not reply with content/.test(preset), '预设：禁止对闲聊作答');
+
+/* 5. 设置盘：自动回盘开关 */
+const clientSrc = read('client.js');
+ok(/data-zautoreturn/.test(disk), '设置盘：自动回盘开关存在');
+ok(/if \(typeof p\.autoReturn === 'boolean'\) o\.autoReturn = p\.autoReturn/.test(disk), '设置盘：自动回盘已登记白名单');
+ok(/saved\.autoReturn === false\) return Infinity/.test(clientSrc), '回盘：关掉后不再自动切回');
+
+/* 6. 会话搜索：全部会话 + 列表内滚动 */
+ok(/var SEARCH_ROWS = null/.test(disk), '搜索：全量会话入口存在');
+ok(/list = SEARCH_ROWS \|\| DATA\.sessions/.test(disk), '搜索：优先用全量会话');
+ok(/for \(var i = 0; i < all\.length; i\+\+\)/.test(disk), '搜索：不再截断九条');
+ok(/min\(46vh, 320px\)/.test(disk), '搜索：列表高度固定可滚');
+ok(/searchRows: props\.searchRows/.test(clientSrc), '搜索：盘同步收到全量会话');
+
+console.log(failed ? ('\n' + failed + ' 项失败') : '\n全部通过');
+process.exit(failed ? 1 : 0);

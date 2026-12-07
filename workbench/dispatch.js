@@ -390,7 +390,7 @@ export function applyDispatch(ctx, options = {}) {
     return rows
   }
 
-  async function composePrompt(text, manifest, delivered, rows) {
+  async function composePrompt(text, manifest, delivered, rows, hint) {
     const rules = (await ensureCompactRules()).trim()
     const lines = [
       '【派发规矩】',
@@ -407,6 +407,7 @@ export function applyDispatch(ctx, options = {}) {
       for (const row of shown) {
         const bits = [row.workspace + '/' + (row.title || '(无标题)'), row.running ? '在跑' : '停着']
         if (row.recent) bits.push('最近：' + row.recent)
+        if (Array.isArray(row.phrases) && row.phrases.length > 0) bits.push('常说：' + row.phrases.join('、'))
         if (Array.isArray(row.triggers) && row.triggers.length > 0) bits.push('触发词：' + row.triggers.join('、'))
         lines.push('- ' + bits.join(' · '))
       }
@@ -437,6 +438,9 @@ export function applyDispatch(ctx, options = {}) {
        整段抠出来的（见 tools.js readOwnRequest）——后面再跟任何参考段落，
        那些段落就会被当成原话一起发到对方会话里（【在册会话】整段漏出去，就是这个原因）。
        所以：所有给模型看的材料都在前，请求永远是最后一块。 */
+    if (typeof hint === 'string' && hint !== '') {
+      lines.push('', '【执行要求】', hint)
+    }
     lines.push('', '【本次请求】', text)
     return lines.join('\n')
   }
@@ -482,30 +486,91 @@ export function applyDispatch(ctx, options = {}) {
     }
   }
 
-  async function closeDispatchWorkspace() {
+  async function closeDispatchWorkspace(options = {}) {
     workspaceUsers = Math.max(0, workspaceUsers - 1)
+    if (options.keep === true && workspaceHandle) workspaceHandle.keep = true
     if (workspaceUsers > 0) return
     const handle = workspaceHandle
     workspaceHandle = null
     if (handle === null || handle === undefined || !handle.id) return
-    /* 只收「这一趟自己刚建出来的」那个工作区。
-       以前这里还顺手删「名下没有会话的工作区」—— 可「调度台」这个路径
-       用户自己也可能登记过，只要它那一刻恰好没有在册会话，就会被连根删掉：
-       底下的会话丢掉归属变成孤儿，侧栏里看着就是「会话被删了」。
-       宁可偶尔留一个空壳（人能自己删），也不动不是自己建的东西。 */
-    if (handle.created !== true) return
+    /* 只收「这一趟自己刚建出来的」那个工作区；用户自己登记的「调度台」不动。
+       keep 打开的那一轮会话是特意留的，工作区也跟着留。 */
+    if (handle.created !== true || handle.keep === true) return
     const registry = service('workspaceRegistry')
     if (registry === undefined || typeof registry.delete !== 'function') return
-    /* 临时会话还没收干净时先留着：一个工作区没了、会话还在，就是孤儿。 */
-    if (typeof registry.list === 'function') {
-      const found = (registry.list() || []).find((item) => item && item.id === handle.id)
-      if (found !== undefined && (found.sessionIds || []).length > 0) return
+    /* 以前「名下有会话就跳过删除」—— 一次没退休干净的临时会话就能把
+       「调度台」工作区永久钉在侧栏里。临时工作区里的会话全是本插件建的：
+       这里先把它们归档、清目录，再把工作区摘掉，不留空壳。 */
+    const ids = []
+    try {
+      const found = (typeof registry.list === 'function' ? registry.list() : []).find((item) => item && item.id === handle.id)
+      for (const sid of (found && Array.isArray(found.sessionIds) ? found.sessionIds : [])) ids.push(String(sid || ''))
+    } catch {
+      /* 读不到就只删工作区 */
+    }
+    for (const sid of ids) {
+      if (sid === '') continue
+      try { await registry.archiveSession(sid, { stopActivity: true }) } catch { /* 已经收掉就算了 */ }
+      sweepSession(sid)
     }
     try {
       await registry.delete(handle.id)
     } catch (error) {
       console.warn('[workbench] 临时工作区摘不掉：', error && error.message ? error.message : error)
     }
+  }
+
+  /**
+   * 把「调度台」这个临时工作区整个收掉：名下会话归档、目录删掉、工作区摘掉。
+   * 只认配置里的那个路径 —— 别的路径一个都不碰。
+   */
+  async function sweepDispatchWorkspace() {
+    const out = { ok: true, removed: [], archived: [], kept: [], error: '' }
+    const registry = service('workspaceRegistry')
+    if (registry === undefined) {
+      out.ok = false
+      out.error = 'workspaceRegistry 不可用'
+      return out
+    }
+    const target = workspacePath.replace(/[\\/]+$/, '').toLowerCase()
+    const samePath = (item) => String((item && item.path) || '').replace(/[\\/]+$/, '').toLowerCase() === target
+    let workspace = null
+    try {
+      if (typeof registry.resolveByPath === 'function') workspace = await registry.resolveByPath(workspacePath)
+    } catch {
+      workspace = null
+    }
+    if (!workspace || !workspace.id) {
+      try {
+        workspace = (typeof registry.list === 'function' ? registry.list() : []).find(samePath) || null
+      } catch {
+        workspace = null
+      }
+    }
+    if (!workspace || !workspace.id) {
+      out.note = '没有这个工作区'
+      return out
+    }
+    const ids = Array.isArray(workspace.sessionIds) ? workspace.sessionIds.slice() : []
+    for (const sid of ids) {
+      const one = String(sid || '')
+      if (one === '') continue
+      try {
+        await registry.archiveSession(one, { stopActivity: true })
+        out.archived.push(one)
+      } catch {
+        out.kept.push(one)
+      }
+      sweepSession(one)
+    }
+    try {
+      await registry.delete(workspace.id)
+      out.removed.push(workspace.id)
+    } catch (error) {
+      out.ok = false
+      out.error = String(error && error.message ? error.message : error)
+    }
+    return out
   }
 
   // 说明：宿主侧的 session/event 订阅在这些临时会话上收不到事件（实测），
@@ -632,7 +697,8 @@ export function applyDispatch(ctx, options = {}) {
         }, 40)
       } else {
         // 引用计数减一：并行派发互不影响，最后一条结束才摘工作区。
-        await closeDispatchWorkspace()
+        // 只有「留会话」那一轮才把工作区标成保留；建会话失败（sessionId 为空）照删。
+        await closeDispatchWorkspace({ keep: keep === true })
       }
     }
   }
@@ -701,7 +767,7 @@ export function applyDispatch(ctx, options = {}) {
   }
 
   /**
-   * 给最近活动的几条补一句「最近在说什么」。
+   * 给最近活动的几条补一句「最近在说什么」，顺手记下它们「常说的短句」。
    * 派活时模型只能看见标题，等于只看见门牌号、看不见屋里有没有人；
    * 补上这一句，它才判断得出该落在哪条上。
    * 只补最近活动的几条、每条最多等 400ms —— 台账是派发的前置，不能被它拖住。
@@ -722,6 +788,8 @@ export function applyDispatch(ctx, options = {}) {
         ])
         const line = lastLineOf(snapshot)
         if (line !== '') out.set(row.sessionId, line)
+        /* 同一个会话里被反复说的短句，就是它的固定词 —— 不必人工往别名表里填。 */
+        row.phrases = phrasesOf(snapshot)
       } catch {
         /* 单条读不到就算了，摘要只是锦上添花 */
       }
@@ -729,13 +797,52 @@ export function applyDispatch(ctx, options = {}) {
     return out
   }
 
+  /** 会话里用户反复说的短句：这就是它的固定触发词，AI 自己看，不用人填表。 */
+  const PHRASE_STOP = new Set([
+    '好的', '继续', '收到', '谢谢', '可以', '开始', '嗯嗯', '是的', '明白', '对', '不用', '没事',
+    '再来', '好的谢谢', '辛苦了', '你继续', '继续吧', '好的好的', '算了', '可以了', '没问题',
+  ])
+  function phrasesOf(snapshot) {
+    const events = (snapshot && snapshot.events) || []
+    const counts = new Map()
+    let seen = 0
+    for (let i = events.length - 1; i >= 0 && seen < 40; i--) {
+      const event = events[i]
+      if (!event || event.type !== 'user/message') continue
+      const blocks = Array.isArray(event.data && event.data.content) ? event.data.content : []
+      const text = blocks
+        .filter((block) => block && block.type === 'text' && typeof block.text === 'string')
+        .map((block) => block.text)
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+      if (text === '') continue
+      seen += 1
+      const whole = text.slice(0, 16)
+      if (whole.length >= 2 && !PHRASE_STOP.has(whole)) counts.set(whole, (counts.get(whole) || 0) + 1)
+      for (const word of text.split(/[\s，。、！？,.!?；;：:（）()【】\[\]「」"'`~]+/)) {
+        const one = word.trim()
+        if (one.length < 2 || one.length > 12 || one === whole || PHRASE_STOP.has(one)) continue
+        counts.set(one, (counts.get(one) || 0) + 1)
+      }
+    }
+    return [...counts.entries()]
+      .filter(([, n]) => n >= 2)
+      .sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)
+      .slice(0, 8)
+      .map(([word]) => word)
+  }
+
   /** 只在真要交给模型前补一次：把这几位「最近一句」填进去。 */
   async function fillRecent(rows, limit) {
     try {
-      const recent = await recentLines(rows, limit)
-      for (const row of rows) {
+      const todo = rows.filter((row) => row._recentDone !== true)
+      if (todo.length === 0) return rows
+      const recent = await recentLines(todo, limit)
+      for (const row of todo) {
         const line = recent.get(row.sessionId)
         if (line !== undefined) row.recent = line
+        row._recentDone = true
       }
     } catch {
       /* 拿不到就没有这一栏 */
@@ -860,6 +967,11 @@ export function applyDispatch(ctx, options = {}) {
       if (uniq.length === 1) return { row: uniq[0].row, kind: 'trigger' }
       return { row: uniq[0].row, kind: 'trigger', candidates: uniq.map((one) => one.row) }
     }
+    /* 各会话里用户反复说的短句：命中就派 —— 固定词不必人工登记。 */
+    const byPhrase = rows.filter((row) => Array.isArray(row.phrases) && row.phrases.length > 0
+      && row.phrases.some((word) => body.includes(word)))
+    if (byPhrase.length === 1) return { row: byPhrase[0], kind: 'phrase' }
+    if (byPhrase.length > 1) return { row: byPhrase[0], kind: 'phrase', candidates: byPhrase }
     /* 「工作区/标题」整串出现：同名的那几条一起算，别拿第一条充数 */
     const labelHits = rows.filter((row) => {
       const label = String(row.title || '').trim()
@@ -880,6 +992,36 @@ export function applyDispatch(ctx, options = {}) {
       const tie = byTitle.filter((row) => row.title.length === first.title.length && row.sessionId !== first.sessionId)
       if (tie.length === 0) return { row: first, kind: 'title' }
       return { row: first, kind: 'title', candidates: [first].concat(tie) }
+    }
+    return null
+  }
+
+  /**
+   * 历史派发里学到的固定词：同一句话以前「已派给」过哪条会话，就还派给那条。
+   * 只认短句（≤12 字）与「已派给」回执 —— 「已在…新建」不算归属；
+   * 没有精确同句的历史，就当没学过，照旧交给模型。
+   */
+  function historicalRoute(rows, text) {
+    const said = String(text || '').trim()
+    if (said === '' || said.length > 12) return null
+    const log = readLog()
+    for (let i = log.length - 1; i >= 0; i--) {
+      const one = log[i]
+      if (!one || one.role !== 'assistant') continue
+      const sid = typeof one.sessionId === 'string' ? one.sessionId : ''
+      if (sid === '' || !/^已派给/.test(String(one.text || ''))) continue
+      /* 回执前面紧挨着的那句 user 话，就是它派出去的那一句 */
+      let saidAt = -1
+      for (let j = i - 1; j >= 0; j--) {
+        const prev = log[j]
+        if (!prev) continue
+        if (prev.role === 'assistant') break
+        if (prev.role === 'user') { saidAt = j; break }
+      }
+      if (saidAt < 0) continue
+      if (String(log[saidAt].text || '').trim() !== said) continue
+      const row = rows.find((item) => item.sessionId === sid) || null
+      if (row !== null) return { row, kind: 'history' }
     }
     return null
   }
@@ -1005,6 +1147,119 @@ export function applyDispatch(ctx, options = {}) {
     return lines.join('\n')
   }
 
+  /* 派发框里说的每一句都得有去处。调度员唯一合法的回话形态是「报了去哪」；
+     其余（寒暄、闲聊、问句、空）都不算派发 —— 再要一次，要不到 Host 才兜底。
+     派发框只做派发，不存在「没有可派的目标」。 */
+  const DISPATCH_REPLY = /^(已派给|已在|应派给|该新建)/
+  async function ensureDispatched(result, text, images, token, rows, keep) {
+    const settle = (reply) => {
+      const one = String(reply || '').trim()
+      const first = one.split(/\r?\n/)[0].trim()
+      return DISPATCH_REPLY.test(first) ? first : ''
+    }
+    const first = settle(result && result.reply)
+    if (first !== '') return { ...(result || {}), reply: first }
+    /* 模型没派：不是「没有可派的目标」，是它偷懒了。再要一次，把「必须派」说死；
+       落点仍由它按【派发规矩】决定 —— 对得上已有会话就派，对不上才新建。 */
+    try {
+      const hint = '上一轮你没有派发。派发框里的每一句话都必须派出去，包括寒暄、测试、开场语。'
+        + '按【派发规矩】判断落点：对得上已有会话就用 dispatch_to_session，对不上就用 new_session 新建并投递原话。'
+        + '不要回答内容，不要解释，不要追问，只报派发结果。'
+      const retry = beginAttachments(images)
+      let again = null
+      try {
+        again = await runOnce(
+          await composePrompt(text, retry.manifest, [], rows, hint),
+          preset, images, keep === true, retry.token,
+        )
+      } finally {
+        endAttachments(retry.token)
+      }
+      const second = settle(again && again.reply)
+      if (second !== '') return { ...(again || {}), reply: second }
+    } catch (error) {
+      console.warn('[workbench] 第二轮派发失败：', error && error.message ? error.message : error)
+    }
+    /* 两轮都不派：最后保底，Host 自己新建一条把原话投进去。 */
+    try {
+      const made = await createWithText(text, images, token)
+      return { sessionId: made.sessionId, reply: '已在 ' + made.workspace + ' 新建会话：' + made.topic, kept: false, routeKind: 'fallback-new' }
+    } catch (error) {
+      console.error('[workbench] 兜底新建失败：', error)
+      return { sessionId: (result && result.sessionId) || '', reply: '派发失败：' + String(error && error.message ? error.message : error), kept: false }
+    }
+  }
+
+  /** 兜底新建：把原话投进一条新会话。落点选最近有活动的工作区（调度台临时工作区除外）。 */
+  async function createWithText(text, images, token) {
+    const controller = service('sessionController')
+    const registry = service('workspaceRegistry')
+    if (controller === undefined) throw new Error('会话服务不可用')
+    if (registry === undefined || typeof registry.create !== 'function') throw new Error('工作区服务不可用')
+    let list = []
+    try { list = (typeof registry.list === 'function' && registry.list()) || [] } catch { list = [] }
+    const own = workspacePath.replace(/[\\/]+$/, '').toLowerCase()
+    const usable = list
+      .filter((one) => one && String(one.path || '').replace(/[\\/]+$/, '').toLowerCase() !== own)
+      .sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0))
+    const target = usable[0]
+    if (target === undefined) throw new Error('没有可用的工作区')
+    const round = (typeof globalThis !== 'undefined' && globalThis.__dpRound) || null
+    const presetId = round && typeof round.preset === 'string' && round.preset.trim() !== '' ? round.preset.trim() : ''
+    const created = await controller.create(presetId === ''
+      ? { workspaceId: target.id }
+      : { workspaceId: target.id, agentPreset: presetId })
+    const sessionId = String((created && (created.sessionId || created.id)) || '')
+    if (sessionId === '') throw new Error('没能建起会话')
+    await applyRoundPicks(sessionId)
+    bindSession(sessionId, token)
+    await controller.prompt({
+      requestId: randomUUID(),
+      sessionId,
+      mode: 'queue',
+      content: [{ type: 'text', text: String(text || '').trim() }].concat(Array.isArray(images) ? images : []),
+      clientTimeZone: 'Asia/Shanghai',
+    }, new AbortController().signal)
+    return {
+      sessionId,
+      workspace: String(target.title || target.name || target.path || ''),
+      topic: String(text || '').trim().slice(0, 24) || '新会话',
+    }
+  }
+
+  /** 面板上选的三样，只落在新建的这条会话上。 */
+  async function applyRoundPicks(sessionId) {
+    const round = (typeof globalThis !== 'undefined' && globalThis.__dpRound) || null
+    if (round === null) return
+    try {
+      const wanted = round.model && typeof round.model === 'object' ? round.model : null
+      if (wanted && typeof wanted.provider === 'string' && wanted.provider !== '' && typeof wanted.model === 'string' && wanted.model !== '') {
+        const agents = service('agents')
+        const agent = agents && typeof agents.get === 'function' ? agents.get(sessionId) : undefined
+        const selector = agent && agent.model && typeof agent.model.select === 'function' ? agent.model : null
+        if (selector !== null) {
+          const choice = { provider: wanted.provider, model: wanted.model }
+          if (typeof wanted.effort === 'string' && wanted.effort !== '') choice.reasoningEffort = wanted.effort
+          await selector.select(choice)
+        }
+      }
+    } catch (error) {
+      console.warn('[workbench] 兜底新建：模型没选上', error && error.message ? error.message : error)
+    }
+    try {
+      const wanted = round.permission && typeof round.permission === 'string' ? round.permission.trim() : ''
+      if (wanted !== '') {
+        const permissions = service('permissionPresets')
+        const agents = service('agents')
+        const agent = agents && typeof agents.get === 'function' ? agents.get(sessionId) : undefined
+        const session = agent && agent.session
+        if (permissions && typeof permissions.set === 'function' && session) await permissions.set(session, wanted)
+      }
+    } catch (error) {
+      console.warn('[workbench] 兜底新建：权限没设上', error && error.message ? error.message : error)
+    }
+  }
+
   async function runDispatch(text, images, keep, more) {
     const parts = Array.isArray(images) ? images : []
     const controller = service('sessionController')
@@ -1033,6 +1288,10 @@ export function applyDispatch(ctx, options = {}) {
       }
     }
 
+    /* 短句常常就是固定词：先把各会话「常说」的词捞出来，再看能不能直接派。 */
+    if (canSend && String(text || '').trim().length <= 12 && rows.length > 0) {
+      try { await fillRecent(rows, 30) } catch { /* 拿不到就照旧交给模型 */ }
+    }
     /* 带图的不走确定性路由：图只有模型那条路能带过去。 */
     if (parts.length === 0 && canSend) {
       const items = splitNumbered(text)
@@ -1054,6 +1313,10 @@ export function applyDispatch(ctx, options = {}) {
         if (inviting || rows.length === 0) { plan.push({ text: block, kind: 'model' }); continue }
         const hit = routeDeterministic(rows, block)
         if (hit === null || !hit.row || String(hit.row.sessionId || '') === '') {
+          /* 固定词的历史：同一句短话以前派给过哪条，就还派给那条 ——
+             别因为它没写进别名表就新建一条。 */
+          const past = historicalRoute(rows, block)
+          if (past !== null) { plan.push({ text: block, kind: 'row', row: past.row }); continue }
           plan.push({ text: block, kind: 'model' }); continue
         }
         if (Array.isArray(hit.candidates) && hit.candidates.length > 1) {
@@ -1123,7 +1386,9 @@ export function applyDispatch(ctx, options = {}) {
 
     const { token, manifest } = beginAttachments(images)
     try {
-      const result = await runOnce(await composePrompt(rest, manifest, delivered, rows), preset, images, keep, token)
+      const ran = await runOnce(await composePrompt(rest, manifest, delivered, rows), preset, images, keep, token)
+      /* 模型只回了话、没真派：兜底新建一条把原话投进去 —— 派发框永远有去处。 */
+      const result = await ensureDispatched(ran, rest, images, token, rows, keep)
       /* 前半段已经投妥/投失败的，也得写进回执 —— 不然用户只看到模型那一半。 */
       if (delivered.length > 0 || failures.length > 0) {
         const head = receiptOf(delivered, failures)
@@ -1155,6 +1420,20 @@ export function applyDispatch(ctx, options = {}) {
 
   const disposers = []
   try { disposers.push(offDeliver) } catch { /* 没有就算了 */ }
+
+  /* 历史上残留的「调度台」临时工作区：启动后收一次。
+     它本来就是派发的中转站，跑完不该留在侧栏 —— 只认配置里的路径。 */
+  const sweepTimer = setTimeout(() => {
+    sweepDispatchWorkspace()
+      .then((out) => {
+        if (out && out.ok === true && Array.isArray(out.removed) && out.removed.length > 0) {
+          console.log('[workbench] 已收掉残留的临时工作区：', out.removed.join(','))
+        }
+      })
+      .catch(() => {})
+  }, 8000)
+  disposers.push(() => clearTimeout(sweepTimer))
+
 
   function route(path, handler, label) {
     try {
@@ -1205,6 +1484,15 @@ export function applyDispatch(ctx, options = {}) {
       imageTotalMax: IMAGE_TOTAL_MAX,
     })
   }, 'state route')
+
+  // 一次性清理：把「调度台」这个临时工作区连名下残留会话一起收掉（只认这个路径）。
+  route('/dispatcher/sweep-workspace', async (req, res) => {
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { ok: false, error: 'method-not-allowed' })
+      return
+    }
+    sendJson(res, 200, await sweepDispatchWorkspace())
+  }, 'sweep workspace route')
 
   // 规矩原文保存（旧面板那条路，留着给别的地方用）。
   route('/dispatcher/rules', async (req, res) => {
