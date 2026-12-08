@@ -78,5 +78,13 @@ ok(/for \(var i = 0; i < all\.length; i\+\+\)/.test(disk), '搜索：不再截�
 ok(/min\(46vh, 320px\)/.test(disk), '搜索：列表高度固定可滚');
 ok(/searchRows: props\.searchRows/.test(clientSrc), '搜索：盘同步收到全量会话');
 
+/* 7. 经卦位上位的记忆：只增补，被顶者不闪回 */
+ok(/saveSeatMem\(mergeMem\(seatMem\(\), fresh, aliveNow\)\)/.test(disk), '上位：座位记忆只增补不覆盖');
+ok(/if \(blocked\(x\)\) return;\s*\n\s*var home = mem/.test(disk), '上位：被顶者不许闪回原位');
+
+/* 8. 状态栏黑点：不数已归档 */
+ok(/const archivedIds = useMemo/.test(clientSrc), '状态栏：归档名单已接入');
+ok(/if \(archivedIds\.has\(String\(row\.id\)\)\) continue;/.test(clientSrc), '状态栏：已归档不计入会话数');
+
 console.log(failed ? ('\n' + failed + ' 项失败') : '\n全部通过');
 process.exit(failed ? 1 : 0);

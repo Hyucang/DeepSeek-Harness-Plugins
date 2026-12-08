@@ -352,6 +352,16 @@ window.__ModuleLoader__.load({
       const byId = typeof useSessions === 'function' ? useSessions((state) => state.byId) : EMPTY_ROWS;
       const statuses = typeof useSessionStatus === 'function' ? useSessionStatus((snapshot) => snapshot) : undefined;
 
+      /* 归档的会话仍留在会话列表里（归档只往 archivedSessionIds 记一笔，
+         不动列表），所以这里必须自己剔掉 —— 与侧栏「隐藏已归档」同口径。
+         不剔的话侧栏只剩两条，状态栏却报三十，数字对不上。 */
+      const useWorkspaces = props.useWorkspaces;
+      const workspaceState = typeof useWorkspaces === 'function' ? useWorkspaces((snapshot) => snapshot) : null;
+      const archivedIds = useMemo(() => {
+        const raw = workspaceState && workspaceState.archivedSessionIds;
+        return new Set((Array.isArray(raw) ? raw : []).map(String));
+      }, [workspaceState]);
+
       const dispatcherId = useDispatcherId();
       let total = 0;
       let live = 0;
@@ -359,9 +369,10 @@ window.__ModuleLoader__.load({
       for (const id of ids) {
         const row = byId[id];
         if (!row || row.origin === 'subagent') continue;
-        /* 与盘同一口径：空白会话、调度台那条都不算 */
+        /* 与盘同一口径：空白会话、调度台那条、已归档的都不算 */
         if (row.blank === true) continue;
         if (dispatcherId !== '' && row.id === dispatcherId) continue;
+        if (archivedIds.has(String(row.id))) continue;
         total += 1;
         const status = statusOf(statuses, id);
         if (status && status.pendingInteraction) waiting += 1;

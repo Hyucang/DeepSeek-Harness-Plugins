@@ -1965,19 +1965,22 @@ var CX = 520, CY = 420;
 
     var cands = out.filter(function(x){ return ringRank(x) !== ""; });
 
-    /* ① 原位：记忆里那一卦还空着，就回原位 */
-    cands.forEach(function(x){
-      var home = mem[String(x.id)];
-      if (home && UPORDER.indexOf(home) >= 0 && !OWN[home]) seatIt(x, home);
-    });
-
-    /* ② 空位：随便坐一个，不挑卦。
-       先记一条「被挤下去、时间还没刷新」的规矩 —— 这种人空位也不算它的。 */
+    /* 被挤下经卦位的名单：时间没刷新之前，原位和空位都不算它的。 */
     var evicted = evictedMem();
     function blocked(x){
       var id = String(x.id);
       return evicted[id] !== undefined && evicted[id] === doneAtOf(x);
     }
+
+    /* ① 原位：记忆里那一卦还空着，就回原位。
+       被顶下去、时间还没刷新的不算 —— 记忆留着不等于可以立刻闪回来。 */
+    cands.forEach(function(x){
+      if (blocked(x)) return;
+      var home = mem[String(x.id)];
+      if (home && UPORDER.indexOf(home) >= 0 && !OWN[home]) seatIt(x, home);
+    });
+
+    /* ② 空位：随便坐一个，不挑卦。 */
     cands.forEach(function(x){
       if (seated[String(x.id)] || blocked(x)) return;
       for (var i = 0; i < UPORDER.length; i++){
@@ -2017,15 +2020,16 @@ var CX = 520, CY = 420;
       var id = String(x.id);
       if (seated[id]) x.seat = seated[id];
     });
-    /* 记名只记这一轮真坐着的：被挤下去的就此除名 */
+    /* 只增补不覆盖：这一帧没坐上、但会话还在的，位置先留着，
+       等空出来它自己回去 —— 别让列表抖一下就把它挤出原位。 */
     if (list && list.length > 0){
-      saveSeatMem(fresh);
-      var aliveEv = {}, ei;
-      for (ei = 0; ei < list.length; ei++){
-        var eid = list[ei] && list[ei].id != null ? String(list[ei].id) : '';
-        if (eid !== '') aliveEv[eid] = 1;
+      var aliveNow = {}, ai;
+      for (ai = 0; ai < list.length; ai++){
+        var aid = list[ai] && list[ai].id != null ? String(list[ai].id) : '';
+        if (aid !== '') aliveNow[aid] = 1;
       }
-      for (var ek in evicted){ if (!aliveEv[ek]) delete evicted[ek]; }
+      saveSeatMem(mergeMem(seatMem(), fresh, aliveNow));
+      for (var ek in evicted){ if (!aliveNow[ek]) delete evicted[ek]; }
       saveEvicted(evicted);
     }
 
