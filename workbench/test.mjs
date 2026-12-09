@@ -86,5 +86,8 @@ ok(/if \(blocked\(x\)\) return;\s*\n\s*var home = mem/.test(disk), '上位：被
 ok(/const archivedIds = useMemo/.test(clientSrc), '状态栏：归档名单已接入');
 ok(/if \(archivedIds\.has\(String\(row\.id\)\)\) continue;/.test(clientSrc), '状态栏：已归档不计入会话数');
 
+/* 9. 右旁注入口：二十八宿悬停也变深 */
+ok(/\.gloss\.is-link:hover \.g-s\{ opacity: 1; color: color-mix/.test(disk), '旁注：二十八宿悬停同样变深');
+
 console.log(failed ? ('\n' + failed + ' 项失败') : '\n全部通过');
 process.exit(failed ? 1 : 0);
