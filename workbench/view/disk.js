@@ -3969,6 +3969,8 @@ var CX = 520, CY = 420;
 
   var api = {
     update: function(payload){
+      /* 卸载之后不再画：client 那边 rAF 排队的那一帧，可能赶在 destroy 之后才到 */
+      if (destroyed) return DATA.sessions.slice();
       payload = payload || {};
       /* 宿主那边一秒可能推好几次，内容常常一字不差。
          整张 SVG 重建不算便宜，没变就别画 —— 这也是「界面卡住」的一个来源。 */
@@ -5308,6 +5310,11 @@ var CX = 520, CY = 420;
     } catch (error) {}
     try { clearTimeout(probeTimer); } catch (error) {}
     try { if (refineTimer) clearInterval(refineTimer); } catch (error) {}
+    /* 派发扫描也是一支 interval（scanTimer）：演到一半切走面板，不在这里收掉，
+       它就会一直转下去 —— 每 SCAN_CYCLE 一次、对着已清空的 shadow 操作，
+       而且每进一次面板多一支。这是「越用越慢」的来源之一。 */
+    try { if (scanTimer) { clearInterval(scanTimer); scanTimer = 0; } } catch (error) {}
+    try { SCAN_LOCK = 0; SCAN_SETTLING = 0; SCAN_ROUND_AT = 0; } catch (error) {}
     try { if (spotTimer) clearTimeout(spotTimer); } catch (error) {}
     try { SPOT_TOKEN += 1; SPOT_Q = []; SPOT_SEEN = {}; } catch (error) {}
     try { WORK_WANT = false; workRelease(); } catch (error) {}
