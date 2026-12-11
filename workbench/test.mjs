@@ -80,7 +80,12 @@ ok(/searchRows: props\.searchRows/.test(clientSrc), '搜索：盘同步收到全
 
 /* 7. 经卦位上位的记忆：只增补，被顶者不闪回 */
 ok(/saveSeatMem\(mergeMem\(seatMem\(\), fresh, aliveNow\)\)/.test(disk), '上位：座位记忆只增补不覆盖');
-ok(/if \(blocked\(x\)\) return;\s*\n\s*var home = mem/.test(disk), '上位：被顶者不许闪回原位');
+ok(/if \(blocked\(x\)\) return;\s*\n\s*var home = mem\[String\(x\.id\)\];/.test(disk), '上位：原位用持久记忆，固定到被顶');
+ok(/out\.forEach\(function\(x\)\{\s*\n\s*if \(blocked\(x\)\) return;/.test(disk), '上位：静者也占位，不让人抢');
+ok(/var UP_RING = \["离", "坤", "兑", "乾", "坎", "艮", "震", "巽"\]/.test(disk), '上位：坐位与顶位按盘面顺时针');
+ok(/delete mem\[victimId\]/.test(disk), '上位：被顶下位时删掉原位置记录');
+ok(/function kickRing\(id\)/.test(disk), '设置盘：踢下八卦位入口存在');
+ok(/data-zkick=/.test(disk), '设置盘：踢位按钮挂在经卦区');
 
 /* 8. 状态栏黑点：不数已归档 */
 ok(/const archivedIds = useMemo/.test(clientSrc), '状态栏：归档名单已接入');
