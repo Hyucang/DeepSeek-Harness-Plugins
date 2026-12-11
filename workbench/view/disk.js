@@ -3970,7 +3970,7 @@ var CX = 520, CY = 420;
   var api = {
     update: function(payload){
       /* 卸载之后不再画：client 那边 rAF 排队的那一帧，可能赶在 destroy 之后才到 */
-      if (destroyed) return DATA.sessions.slice();
+      if (destroyed) return DATA.sessions;
       payload = payload || {};
       /* 宿主那边一秒可能推好几次，内容常常一字不差。
          整张 SVG 重建不算便宜，没变就别画 —— 这也是「界面卡住」的一个来源。 */
@@ -3986,7 +3986,7 @@ var CX = 520, CY = 420;
           payload.workspaces || null,
         ]);
       } catch (error) { sig = 'x' + Date.now() + Math.random(); }
-      if (sig === LAST_UPDATE_SIG && !FLY_DIRTY) return DATA.sessions.slice();
+      if (sig === LAST_UPDATE_SIG && !FLY_DIRTY) return DATA.sessions;
       LAST_UPDATE_SIG = sig;
       /* 第一份真数据到了：这张盘可以露了（冷启动时它一直是藏着的） */
       if (payload.sessions && payload.sessions.length) { try { clearFirstWait(); } catch (error) {} }
