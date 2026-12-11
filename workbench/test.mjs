@@ -87,7 +87,7 @@ ok(/delete mem\[victimId\]/.test(disk), '上位：被顶下位时删掉原位置
 ok(/function kickRing\(id\)/.test(disk), '设置盘：踢下八卦位入口存在');
 ok(/data-zkick=/.test(disk), '设置盘：踢位按钮挂在经卦区');
 ok(/clearInterval\(scanTimer\)/.test(disk), '卸载：扫描定时器已清理');
-ok(/if \(destroyed\) return DATA\.sessions\.slice\(\);/.test(disk), '卸载：不再重画');
+ok(/if \(destroyed\) return DATA\.sessions;/.test(disk), '卸载：不再重画');
 
 /* 8. 状态栏黑点：不数已归档 */
 ok(/const archivedIds = useMemo/.test(clientSrc), '状态栏：归档名单已接入');
