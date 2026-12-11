@@ -1463,7 +1463,28 @@ var CX = 520, CY = 420;
   var htmlNow = s.join("");
   var sameAsLast = (htmlNow === LAST_HTML);
   LAST_HTML = htmlNow;
+  /* 换 DOM 之前，先把每一圈「现在实际转到哪」读走。
+     悬停暂停只停画面、不停相位账本；按账本拨，重画后就会往前窜。
+     按元素自己的动画时间拨，暂停中的圈就留在原地，其余照常。 */
+  var MOTION_SEL = ".ring-out, .ring28, .ring64, .ring64 text, .zodiac-ring, .zodiac-ring .zhi";
+  var MOTION_TIMES = null;
   if (!sameAsLast){
+    try {
+      var olds = diskEl.querySelectorAll(MOTION_SEL);
+      if (olds.length){
+        var times = [];
+        for (var oi = 0; oi < olds.length; oi++){
+          var as = olds[oi].getAnimations ? olds[oi].getAnimations() : [];
+          var pick = null;
+          for (var ai = 0; ai < as.length; ai++){
+            if (as[ai] && as[ai].animationName){ pick = as[ai]; break; }
+          }
+          var ct = pick ? pick.currentTime : null;
+          times.push(typeof ct === "number" && isFinite(ct) && ct >= 0 ? ct : -1);
+        }
+        MOTION_TIMES = times;
+      }
+    } catch (error) { MOTION_TIMES = null; }
     q("disk").innerHTML = htmlNow;
     /* 盘一重画，太极那个元素就换了新的，叠在上面的那层 WAAPI 也跟着没。
        活儿还没完就接回去 —— 负延迟让它从原来的相位接着走，不从头。 */
@@ -1532,11 +1553,15 @@ var CX = 520, CY = 420;
       /* 地支那一圈也在转，也得按同一本账拨相位 ——
          漏了它，会话一结束、盘一重建，那十二个字就跳回初始位，
          而外三环还停在原处：看着就是「一停就归位」。 */
-      var rings = diskEl.querySelectorAll(
-        ".ring-out, .ring28, .ring64, .ring64 text, .zodiac-ring, .zodiac-ring .zhi");
+      var rings = diskEl.querySelectorAll(MOTION_SEL);
       var off = Math.round(phase) + "ms";
       for (var ri = 0; ri < rings.length; ri++) {
-        if (rings[ri].style) rings[ri].style.setProperty("animation-delay", "-" + off);
+        if (!rings[ri].style) continue;
+        /* 有实测时间就用实测：暂停中的圈停在原地，不会往前窜。
+           读不到（首次画、或设置盘里动画被关掉）再退回账本。 */
+        var keep = (MOTION_TIMES && MOTION_TIMES.length === rings.length && MOTION_TIMES[ri] >= 0)
+          ? Math.round(MOTION_TIMES[ri]) + "ms" : off;
+        rings[ri].style.setProperty("animation-delay", "-" + keep);
       }
     }
   } catch (err) { /* 力有不逮就算了，别把盘弄停 */ }
