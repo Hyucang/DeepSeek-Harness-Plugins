@@ -289,13 +289,6 @@ var CX = 520, CY = 420;
            "L" + f(r2 * c) + " " + f(r2 * sn) +
            "A" + r2 + " " + r2 + " 0 0 0 " + f(r2 * c) + " " + f(-r2 * sn) + "Z";
   }
-  function arcRel(r, a1, a2){
-    var x1 = r * Math.cos(a1 * D2R), y1 = r * Math.sin(a1 * D2R);
-    var x2 = r * Math.cos(a2 * D2R), y2 = r * Math.sin(a2 * D2R);
-    return "M" + f(x1) + " " + f(y1) +
-           "A" + r + " " + r + " 0 0 1 " + f(x2) + " " + f(y2);
-  }
-
   /* 1=阳 0=阴，自初爻（内）至上爻（外） */
   var YAO = {
     "乾":[1,1,1], "兑":[1,1,0], "离":[1,0,1], "震":[1,0,0],
@@ -1580,14 +1573,6 @@ var CX = 520, CY = 420;
   }
 
   /* 一宿一器：宿主给了就用宿主的，没给就用内建的示例名录 */
-  function toolOf(i){
-    if (DATA.tools){
-      var t = DATA.tools[i];
-      if (t && t.name) return (t.kind ? t.kind + " · " : "") + t.name;
-      return '';
-    }
-    return XKIND[i % 3] + " · " + XTOOL[i];
-  }
 
   /* 定席之序：四正先、四隅后 —— 运行的会话若能分居八向，
      盘上的流光才不会挤在一侧。 */
@@ -4468,31 +4453,6 @@ var CX = 520, CY = 420;
     function mix(v){ return Math.round(Math.max(0, Math.min(255, v + (255 - v) * kk))); }
     return 'rgb(' + mix(r) + ',' + mix(g) + ',' + mix(b) + ')';
   }
-  /* 只搬爻线：卦名与点击热区不要（字有字体、热区是透明的，都不该被复制） */
-  function cloneBars(host, color, bold){
-    var g = document.createElementNS(NSVG, 'g');
-    if (!host) return g;
-    var rate = (typeof bold === 'number' && bold > 0) ? bold : 1;
-    var src = host.querySelectorAll('line');
-    for (var i = 0; i < src.length; i++){
-      var ln = src[i];
-      try { if (ln.closest && ln.closest('.seat-echo, .gua-echo')) continue; } catch (error) {}
-      var c = ln.cloneNode(false);
-      c.removeAttribute('class');
-      c.setAttribute('fill', 'none');
-      c.setAttribute('stroke', color);
-      c.setAttribute('stroke-linecap', 'butt');
-      try {
-        var w = parseFloat(getComputedStyle(ln).strokeWidth) || 6;
-        c.setAttribute('stroke-width', String(Math.round(w * rate * 10) / 10));
-      } catch (error) {}
-      g.appendChild(c);
-    }
-    /* 缩放绕自己那块地方的中心：fill-box 用的就是这组爻的包围盒 */
-    g.style.transformBox = 'fill-box';
-    g.style.transformOrigin = 'center';
-    return g;
-  }
   /* 元素在盘系里的位置：不能读 seat-hit 的 cx/cy —— 重卦盘与经卦轴各自带着
      旋转，本地坐标与最终落点差着那一下角度。取屏幕包围盒，再按 viewBox 的
      比例折回来，才落在眼睛看到的地方。 */
@@ -4703,15 +4663,6 @@ var CX = 520, CY = 420;
   function cellOf(id){
     if (!diskEl) return null;
     try { return diskEl.querySelector('.g64[data-session="' + id + '"]'); } catch (error) { return null; }
-  }
-  function guaOf(id){
-    if (!diskEl) return null;
-    var gs = diskEl.querySelectorAll('.gua');
-    for (var i = 0; i < gs.length; i++){
-      var ids = String(gs[i].getAttribute('data-ids') || '').split(',');
-      for (var j = 0; j < ids.length; j++){ if (ids[j] === String(id)) return gs[i]; }
-    }
-    return null;
   }
   /* 一格的色：与 build 里那套一模一样（同一份数据、同一条规矩） */
   function cellColorOf(rec){
