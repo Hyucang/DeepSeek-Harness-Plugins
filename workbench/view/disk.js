@@ -1480,7 +1480,19 @@ var CX = 520, CY = 420;
             if (as[ai] && as[ai].animationName){ pick = as[ai]; break; }
           }
           var ct = pick ? pick.currentTime : null;
-          times.push(typeof ct === "number" && isFinite(ct) && ct >= 0 ? ct : -1);
+          if (typeof ct !== "number" || !isFinite(ct) || ct < 0){ times.push(-1); continue; }
+          /* currentTime 只是「元素建出来之后过了多久」，不含我们拨的负延迟；
+             真正转到哪 = currentTime − delay（delay 是负数，所以是加）。
+             少算这一项，每重画一次就把之前的相位丢掉 → 回到初始位。 */
+          var dms = 0;
+          try {
+            var dstr = olds[oi].style.animationDelay || "";
+            if (dstr){
+              dms = parseFloat(dstr) || 0;
+              if (!/ms$/i.test(dstr)) dms *= 1000;
+            }
+          } catch (error) { dms = 0; }
+          times.push(ct - dms);
         }
         MOTION_TIMES = times;
       }
