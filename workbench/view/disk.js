@@ -2153,10 +2153,54 @@ var CX = 520, CY = 420;
       ? target.closest('[data-session],[data-cell],[data-entry],[data-zseat],[data-trigram],[data-taiji],[data-workspace],[data-scale],[data-slot],[data-zhi]') : null;
     return payloadOf(el);
   }
+  /* 设置盘里点歪了也认落点：地支字/圆点小、六十四卦格更小，
+     点进缝隙只会落到整圈热区（弹出的浮层没带位置，清单是只读的，
+     看着就是「点了功能没反应」）。按落点反算最近的那一支/那一格。 */
+  function fallSpot(event){
+    try {
+      if (!diskEl || !diskEl.getScreenCTM || typeof diskEl.createSVGPoint !== 'function') return null;
+      var ctm = diskEl.getScreenCTM();
+      if (!ctm) return null;
+      var pt = diskEl.createSVGPoint();
+      pt.x = event.clientX; pt.y = event.clientY;
+      var loc = pt.matrixTransform(ctm.inverse());
+      var dx = loc.x - CX, dy = loc.y - CY;
+      var r = Math.sqrt(dx * dx + dy * dy);
+      var ang = Math.atan2(dy, dx) * 180 / Math.PI;
+      /* 地支：R_ZHI 那一圈，位置角 = 90 + 序号*30 */
+      if (Math.abs(r - R_ZHI) <= 26){
+        var zi = Math.round((ang - 90) / 30) % 12;
+        if (zi < 0) zi += 12;
+        return { kind: 'zhi', id: String(zi), name: ZHI_CH[zi] || '', ids: [] };
+      }
+      /* 六十四卦：R64 那一圈，每格角 = -90 + qk*45 - 22.5 + (qj+0.5)*5.625 */
+      if (r >= R64[0] - 8 && r <= R64[5] + 8){
+        var best = null, bestGap = 1e9;
+        for (var qk = 0; qk < 8; qk++){
+          var cen = -90 + qk * 45;
+          for (var qj = 0; qj < 8; qj++){
+            var ca = cen - 22.5 + (qj + 0.5) * 5.625;
+            var d = Math.abs(((ang - ca + 540) % 360) - 180);
+            if (d < bestGap){ bestGap = d; best = { up: SEATS[qk].g, low: ORDER8[qj] }; }
+          }
+        }
+        if (best){
+          var sk = best.up + best.low;
+          return { kind: 'cell', id: sk, name: sk, ids: [] };
+        }
+      }
+    } catch (error) {}
+    return null;
+  }
   function at(event){ return { x: event.clientX, y: event.clientY }; }
   var hoverKey = '';
   diskEl.addEventListener('click', function(event){
     var p = hitOf(event.target);
+    /* 设置盘里点整圈热区或缝隙：按落点认最近的支/格，弹出来的浮层才带位置 */
+    if (opts.settingsMode && (!p || (p.kind === 'zhi' && p.id === 'zhi'))){
+      var near = fallSpot(event);
+      if (near) p = near;
+    }
     /* 上弦这一下由盘自己出，不等宿主：点太极两半，先转，再开框。
        两枚鱼眼（规矩、记录）不转 —— 那只是打开一张纸，不是派活。 */
     if (p && p.kind === 'taiji' && !opts.settingsMode
