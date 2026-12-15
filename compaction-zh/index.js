@@ -19,10 +19,10 @@
  * 失败一律回退官方 `summarize`（可用 fallbackToOfficial 关掉）。
  */
 
-import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import z from '@deepseek-ai/schemastery'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -73,6 +73,13 @@ const PATCH_FLAG = '__compactionZhPatch'
  * 服务的 describe 结果里读顶层条目那份值。
  */
 const SHARED_NS = 'compaction-zh'
+
+/** 会话级压缩设置：只追加的会话日志事件 / 折叠它的投影。 */
+const SESSION_EVENT_TYPE = 'plugin:compaction-zh/session'
+const SESSION_PROJECTION_KEY = 'compaction-zh-session'
+/** 官方默认值（compaction-basic 的 config.ts），界面显示「默认」时用。 */
+const OFFICIAL_THRESHOLD_RATIO = 0.8
+const OFFICIAL_RETAIN_RATIO = 0.16
 
 /**
  * 插件配置。全部 volatile —— 设置界面里改完立即生效，写入落在 profile 的 patch 层。
@@ -396,6 +403,199 @@ function pickTemplate(cfg, fromPreset) {
 }
 
 /**
+ * 会话级覆盖：只有三样东西，null 表示这一项没设（用上一级）。
+ * @returns {{templateId: string|null, thresholdRatio: number|null, retainRatio: number|null}} 全空状态。
+ */
+function defaultSessionState() {
+  return { templateId: null, thresholdRatio: null, retainRatio: null }
+}
+
+/**
+ * 折叠一条会话日志事件成会话级覆盖。
+ * 只认本插件的事件；字段缺省 = 保持，null / 空串 = 清掉。
+ * @param {object} state - 之前的状态。
+ * @param {object} event - 会话日志事件。
+ * @returns {object} 新状态（没变时原样返回）。
+ */
+export function applySessionEvent(state, event) {
+  const base = state !== null && typeof state === 'object' ? state : defaultSessionState()
+  if (event === null || typeof event !== 'object' || event.type !== SESSION_EVENT_TYPE) return base
+  const data = event.data !== null && typeof event.data === 'object' ? event.data : {}
+  const next = { ...defaultSessionState(), ...base }
+  let changed = false
+  for (const key of ['templateId', 'thresholdRatio', 'retainRatio']) {
+    if (!Object.prototype.hasOwnProperty.call(data, key)) continue
+    const value = data[key]
+    if (value === null || value === undefined || value === '') {
+      if (next[key] !== null) { next[key] = null; changed = true }
+    } else if (next[key] !== value) {
+      next[key] = value
+      changed = true
+    }
+  }
+  return changed ? next : base
+}
+
+/**
+ * 注册到 sessionProjections 的投影定义：重启恢复、fork 继承都靠折叠它。
+ * @returns {object} 投影定义。
+ */
+export function sessionProjectionDefinition() {
+  return {
+    key: SESSION_PROJECTION_KEY,
+    stateVersion: 1,
+    stateSchema: {
+      parse(value) {
+        if (value === null || typeof value !== 'object') throw new Error('invalid compaction-zh session state')
+        return {
+          templateId: typeof value.templateId === 'string' && value.templateId.length > 0 ? value.templateId : null,
+          thresholdRatio: typeof value.thresholdRatio === 'number' ? value.thresholdRatio : null,
+          retainRatio: typeof value.retainRatio === 'number' ? value.retainRatio : null,
+        }
+      },
+    },
+    init: () => defaultSessionState(),
+    apply: (state, event) => applySessionEvent(state, event),
+  }
+}
+
+/** 整个进程只注册一次投影；多个实例共用同一个 handle。 */
+let sessionProjectionHandle
+let sessionProjectionPromise
+
+/**
+ * 确保会话投影已注册（失败只记一行日志，会话覆盖会退化成不可用，不影响压缩）。
+ * @param {object} ctx - 插件上下文。
+ * @returns {Promise<object|undefined>} 投影 handle。
+ */
+function ensureSessionProjection(ctx) {
+  if (sessionProjectionHandle !== undefined) return Promise.resolve(sessionProjectionHandle)
+  if (sessionProjectionPromise !== undefined) return sessionProjectionPromise
+  sessionProjectionPromise = new Promise((resolve) => {
+    let finished = false
+    const finish = (value) => { if (!finished) { finished = true; resolve(value) } }
+    const fail = (error) => {
+      const message = error instanceof Error ? error.message : String(error)
+      record({ time: new Date().toISOString(), mode: 'session-projection-failed', reason: message })
+      sessionProjectionPromise = undefined
+      finish(undefined)
+    }
+    try {
+      // 必须经 inject 声明依赖再取服务：直接 ctx.get 在隔离的预设上下文里拿不到。
+      ctx.inject(['sessionProjections'], (scope) => {
+        try {
+          const projections = typeof scope.get === 'function' ? scope.get('sessionProjections') : undefined
+          if (projections === undefined || projections === null || typeof projections.register !== 'function') {
+            finish(undefined)
+            return
+          }
+          Promise.resolve(projections.register(sessionProjectionDefinition())).then((handle) => {
+            sessionProjectionHandle = handle
+            finish(handle)
+          }).catch(fail)
+        } catch (error) {
+          fail(error)
+        }
+      })
+    } catch (error) {
+      fail(error)
+    }
+  })
+  return sessionProjectionPromise
+}
+
+/** 测试用：注入一个假投影 handle（stateOf(session)）；传 undefined 清掉。 */
+export function __setSessionProjectionForTest(handle) {
+  sessionProjectionHandle = handle
+  sessionProjectionPromise = handle === undefined ? undefined : Promise.resolve(handle)
+}
+
+/**
+ * 读某个会话的覆盖值。读不到投影时当作「全没设」。
+ * @param {object} session - 会话对象。
+ * @returns {{templateId: string|null, thresholdRatio: number|null, retainRatio: number|null}} 覆盖值。
+ */
+function sessionStateOf(session) {
+  const empty = defaultSessionState()
+  if (session === null || session === undefined) return empty
+  const handle = sessionProjectionHandle
+  if (handle === undefined || handle === null || typeof handle.stateOf !== 'function') return empty
+  try {
+    const state = handle.stateOf(session)
+    if (state === null || typeof state !== 'object') return empty
+    return {
+      templateId: typeof state.templateId === 'string' && state.templateId.length > 0 ? state.templateId : null,
+      thresholdRatio: typeof state.thresholdRatio === 'number' && Number.isFinite(state.thresholdRatio) ? state.thresholdRatio : null,
+      retainRatio: typeof state.retainRatio === 'number' && Number.isFinite(state.retainRatio) ? state.retainRatio : null,
+    }
+  } catch {
+    return empty
+  }
+}
+
+/**
+ * 算出这个会话的触发线 / 保留线，并给出要临时套在引擎上的配置副本。
+ *
+ * 两条线不合法一律忽略（回落到引擎当前配置 / 官方默认），绝不抛错；
+ * 会话设了保留线而引擎原来用 retainTokens 时，副本改成 retainRatio 并删掉 retainTokens（两者互斥）。
+ *
+ * @param {object} baseConfig - 引擎当前配置。
+ * @param {{thresholdRatio: number|null, retainRatio: number|null}} state - 会话覆盖值。
+ * @returns {{next: object|null, warnings: string[], thresholdRatio: number, retainRatio: number}} 结果。
+ */
+function pressureOverride(baseConfig, state) {
+  const base = baseConfig !== null && typeof baseConfig === 'object' ? baseConfig : {}
+  const warnings = []
+  const baseThreshold = typeof base.thresholdRatio === 'number' && base.thresholdRatio > 0 && base.thresholdRatio <= 1
+    ? base.thresholdRatio
+    : OFFICIAL_THRESHOLD_RATIO
+  const baseRetain = typeof base.retainRatio === 'number' && base.retainRatio > 0 && base.retainRatio < 1
+    ? base.retainRatio
+    : OFFICIAL_RETAIN_RATIO
+
+  let threshold = baseThreshold
+  let sessionThreshold = false
+  if (state?.thresholdRatio !== null && state?.thresholdRatio !== undefined) {
+    const value = state.thresholdRatio
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 1) {
+      threshold = value
+      sessionThreshold = true
+    } else {
+      warnings.push(`会话的触发线 ${String(value)} 不合法（要 0 < 值 <= 1），已忽略`)
+    }
+  }
+
+  let retain = baseRetain
+  let sessionRetain = false
+  if (state?.retainRatio !== null && state?.retainRatio !== undefined) {
+    const value = state.retainRatio
+    if (!(typeof value === 'number' && Number.isFinite(value) && value > 0 && value < 1)) {
+      warnings.push(`会话的保留线 ${String(value)} 不合法（要 0 < 值 < 1），已忽略`)
+    } else if (value >= threshold) {
+      warnings.push(`会话的保留线 ${value} 不小于触发线 ${threshold}，已忽略`)
+    } else {
+      retain = value
+      sessionRetain = true
+    }
+  }
+
+  // 会话只调低了触发线，而现有的保留线反而比它高：放弃触发线覆盖。
+  if (sessionThreshold && !sessionRetain && retain >= threshold) {
+    warnings.push(`会话的触发线 ${threshold} 不大于现有保留线 ${retain}，已忽略`)
+    threshold = baseThreshold
+    sessionThreshold = false
+  }
+
+  let next = null
+  if (sessionThreshold) next = { ...base, thresholdRatio: threshold }
+  if (sessionRetain) {
+    next = { ...(next ?? base), retainRatio: retain }
+    delete next.retainTokens
+  }
+  return { next, warnings, thresholdRatio: threshold, retainRatio: retain }
+}
+
+/**
  * 收集一次压缩纪要：写一份 md，并更新 index.json 给界面读。
  * 任何失败都只是少一条纪要，绝不打断压缩。
  * @param {{session: string, model: string, text: string}} details - 这一条纪要的信息。
@@ -598,6 +798,361 @@ function syncToSettings(ctx, settings) {
   return timer
 }
 
+/* ───────────────────── 会话级设置的读写接口 ───────────────────── */
+
+let routesRegistered = false
+let appendPluginRecordImpl = null
+let appendModulePromise = null
+
+/**
+ * 取官方 appendPluginRecord：外部插件写会话日志要走它（事件带 ignorable 标记，
+ * 恢复时才被保留；裸追加未知事件类型会让会话下次启动拒绝恢复）。
+ * @returns {Promise<Function|null>} 函数，拿不到是 null。
+ */
+async function loadAppendPluginRecord() {
+  if (typeof appendPluginRecordImpl === 'function') return appendPluginRecordImpl
+  if (appendModulePromise !== null) return appendModulePromise
+  appendModulePromise = (async () => {
+    const candidates = []
+    const resources = typeof process.resourcesPath === 'string' ? process.resourcesPath : ''
+    if (resources !== '') {
+      candidates.push(pathToFileURL(join(resources, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-session', 'lib', 'index.js')).href)
+      candidates.push(pathToFileURL(join(resources, 'app.asar.unpacked', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-session', 'lib', 'index.js')).href)
+    }
+    candidates.push('@deepseek-ai/dsh-session')
+    for (const spec of candidates) {
+      try {
+        const mod = await import(spec)
+        if (mod !== null && mod !== undefined && typeof mod.appendPluginRecord === 'function') {
+          appendPluginRecordImpl = mod.appendPluginRecord
+          return appendPluginRecordImpl
+        }
+      } catch {
+        // 试下一个候选。
+      }
+    }
+    appendModulePromise = null
+    return null
+  })()
+  return appendModulePromise
+}
+
+/**
+ * 给浏览器半侧用的会话接口：读当前会话的覆盖值 / 写一条覆盖事件。
+ *
+ * 写操作走 GET + x-dsh-client 头（宿主 webServer 只收 GET/HEAD），跟人格库插件同一个做法。
+ * @param {object} ctx - 插件上下文。
+ */
+function registerSessionRoutes(ctx) {
+  if (routesRegistered) return
+  void loadAppendPluginRecord()
+  try {
+    // 必须经 inject 声明依赖再取服务（直接 ctx.get 拿不到 webServer，实测 routes-unavailable）。
+    ctx.inject(['webServer'], (scope) => {
+      const webServer = typeof scope.get === 'function' ? scope.get('webServer') : undefined
+      if (webServer === undefined || webServer === null || typeof webServer.register !== 'function') {
+        record({ time: new Date().toISOString(), mode: 'routes-unavailable', reason: 'webServer 不可用' })
+        return
+      }
+      registerRoutesWith(ctx, webServer)
+    })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    record({ time: new Date().toISOString(), mode: 'routes-failed', reason: message })
+  }
+}
+
+/** 正在分块接收的纪要编辑：time -> { total, parts }。 */
+const summarySaves = new Map()
+
+/** 读 index.json（拿的是最新一份）。 */
+function readSummaryIndex() {
+  try {
+    const index = JSON.parse(readFileSync(SUMMARY_INDEX, 'utf8'))
+    return Array.isArray(index) ? index : []
+  } catch {
+    return []
+  }
+}
+
+/**
+ * 按时间找到一条纪要的文件路径与正文（去掉头部的元信息）。
+ * @param {string} time - index 里那条纪要的 time。
+ * @returns {{error?: string, status?: number, entry?: object, file?: string, body?: string}} 结果。
+ */
+export function readSummaryBody(time) {
+  const index = readSummaryIndex()
+  const entry = index.find(item => item !== null && typeof item === 'object' && item.time === time)
+  if (entry === undefined) return { error: '找不到这条纪要', status: 404 }
+  const short = String(entry.session ?? '').replace(/[^A-Za-z0-9]/g, '').slice(-8) || 'session'
+  let file = join(SUMMARY_DIR, `${String(time).replace(/[:.]/g, '-')}-${short}.md`)
+  let content = ''
+  try { content = readFileSync(file, 'utf8') } catch {
+    // 文件名对不上时按时间戳前缀扫目录兜底。
+    try {
+      const prefix = `${String(time).replace(/[:.]/g, '-')}-`
+      const hit = readdirSync(SUMMARY_DIR).find(name => name.startsWith(prefix))
+      if (hit !== undefined) {
+        file = join(SUMMARY_DIR, hit)
+        content = readFileSync(file, 'utf8')
+      }
+    } catch { content = '' }
+  }
+  if (content === '') return { error: '找不到这条纪要的文件', status: 404 }
+  const marker = '\n---\n\n'
+  const at = content.indexOf(marker)
+  return { entry, file, body: at >= 0 ? content.slice(at + marker.length) : content }
+}
+
+/**
+ * 把改过的纪要正文写回 md 文件和 index.json。
+ * @param {string} time - 纪要的 time。
+ * @param {string} text - 新正文。
+ * @returns {{error?: string, status?: number}} 结果。
+ */
+export function writeSummaryBody(time, text) {
+  const found = readSummaryBody(time)
+  if (found.error !== undefined) return found
+  const entry = found.entry
+  const header = [
+    `# 压缩纪要 ${time}`,
+    '',
+    `- 会话：${entry.session ?? '未知'}`,
+    `- 模型：${entry.model ?? '未知'}`,
+    `- 摘要字数：${text.length}`,
+    '',
+    '---',
+    '',
+    '',
+  ].join('\n')
+  try {
+    writeFileSync(found.file, header + text, 'utf8')
+    const next = readSummaryIndex().map(item => (item !== null && typeof item === 'object' && item.time === time
+      ? { ...item, chars: text.length, text: text.slice(0, COLLECT_TEXT_MAX) }
+      : item))
+    writeFileSync(SUMMARY_INDEX, JSON.stringify(next), 'utf8')
+    return {}
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error), status: 500 }
+  }
+}
+
+/** 真正把会话接口挂上 webServer（webServer 已就绪时调用）。 */
+function registerRoutesWith(ctx, webServer) {
+  if (routesRegistered) return
+  const sendJson = (res, status, body) => {
+    const text = JSON.stringify(body)
+    res.writeHead(status, {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'content-length': Buffer.byteLength(text),
+    })
+    res.end(text)
+  }
+  const isLoopback = (host) => /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(String(host ?? '').trim())
+  const guard = (req, res, write = false) => {
+    if (!isLoopback(req.headers?.host)) { sendJson(res, 403, { ok: false, reason: 'forbidden-host' }); return false }
+    if (write && req.headers?.['x-dsh-client'] !== '1') { sendJson(res, 400, { ok: false, reason: 'missing-client-header' }); return false }
+    return true
+  }
+  const wrap = handler => async (req, res) => {
+    try { await handler(req, res) } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      record({ time: new Date().toISOString(), mode: 'session-route-failed', reason: message })
+      if (!res.headersSent) sendJson(res, 500, { ok: false, reason: message })
+    }
+  }
+  const paramsOf = (req) => { try { return new URL(req.url ?? '/', 'http://localhost').searchParams } catch { return new URLSearchParams() } }
+  const findSession = (id) => {
+    try {
+      const sessions = typeof ctx.get === 'function' ? ctx.get('sessions') : undefined
+      if (sessions === undefined || sessions === null || typeof sessions.get !== 'function') return undefined
+      const sid = String(id ?? '').trim()
+      if (sid.length === 0) return undefined
+      return sessions.get(sid) ?? sessions.get(sid.startsWith('session-') ? sid : `session-${sid}`)
+    } catch { return undefined }
+  }
+  const sharedInfo = () => {
+    const shared = sharedConfig(ctx) ?? {}
+    const templates = Array.isArray(shared.templates) ? shared.templates : []
+    const raw = typeof shared.activeTemplate === 'string' ? shared.activeTemplate.trim() : ''
+    const active = raw.length > 0 ? raw : (typeof templates[0]?.id === 'string' ? templates[0].id : '')
+    return { templates, active }
+  }
+  const describeSession = (session) => {
+    const { templates, active } = sharedInfo()
+    const rows = declaredInstances(ctx, templates, active)
+    let presetId = ''
+    try {
+      const presets = typeof ctx.get === 'function' ? ctx.get('agentPresets') : undefined
+      if (presets !== null && presets !== undefined && typeof presets.presetForSession === 'function') presetId = presets.presetForSession(session) ?? ''
+    } catch { presetId = '' }
+    const presetRow = rows.find(item => item.presetId === presetId)
+    const state = sessionStateOf(session)
+    let templateId = presetRow !== undefined ? presetRow.templateId : active
+    let templateSource = presetRow !== undefined && presetRow.source === 'preset' ? 'preset' : 'shared'
+    if (state.templateId !== null && templates.some(item => item.id === state.templateId)) {
+      templateId = state.templateId
+      templateSource = 'session'
+    }
+    const template = templates.find(item => item.id === templateId)
+    const pressure = pressureOverride({ thresholdRatio: OFFICIAL_THRESHOLD_RATIO, retainRatio: OFFICIAL_RETAIN_RATIO }, state)
+    return {
+      ok: true,
+      sessionFound: session !== undefined,
+      sessionId: session?.id === undefined ? null : String(session.id),
+      templates: templates.map(item => ({ id: item.id, name: item.name })),
+      session: state,
+      effective: {
+        templateId,
+        templateName: template === undefined ? templateId : template.name,
+        templateSource,
+        thresholdRatio: pressure.thresholdRatio,
+        retainRatio: pressure.retainRatio,
+      },
+      defaults: {
+        templateId: active,
+        templateName: templates.find(item => item.id === active)?.name ?? active,
+        thresholdRatio: OFFICIAL_THRESHOLD_RATIO,
+        retainRatio: OFFICIAL_RETAIN_RATIO,
+      },
+    }
+  }
+
+  const disposers = []
+  disposers.push(webServer.register({
+    kind: 'exact',
+    path: '/compaction-zh/session',
+    handler: wrap(async (req, res) => {
+      if (!guard(req, res)) return
+      const id = paramsOf(req).get('id') ?? ''
+      const session = findSession(id)
+      sendJson(res, 200, describeSession(session))
+    }),
+  }))
+  disposers.push(webServer.register({
+    kind: 'exact',
+    path: '/compaction-zh/session/set',
+    handler: wrap(async (req, res) => {
+      if (!guard(req, res, true)) return
+      const params = paramsOf(req)
+      const session = findSession(params.get('id') ?? '')
+      if (session === undefined) { sendJson(res, 404, { ok: false, reason: '会话不存在或尚未加载' }); return }
+      const before = sessionStateOf(session)
+      const data = {}
+      if (params.get('reset') === '1') {
+        data.templateId = null
+        data.thresholdRatio = null
+        data.retainRatio = null
+      } else {
+        if (params.has('templateId')) {
+          const raw = String(params.get('templateId') ?? '').trim()
+          if (raw === '') data.templateId = null
+          else {
+            const { templates } = sharedInfo()
+            if (!templates.some(item => item.id === raw)) { sendJson(res, 400, { ok: false, reason: `模板不存在：${raw}` }); return }
+            data.templateId = raw
+          }
+        }
+        if (params.has('thresholdRatio')) {
+          const raw = String(params.get('thresholdRatio') ?? '').trim()
+          if (raw === '') data.thresholdRatio = null
+          else {
+            const value = Number(raw)
+            if (!Number.isFinite(value) || value <= 0 || value > 1) { sendJson(res, 400, { ok: false, reason: '触发线要填 0 到 1 之间的小数（例如 0.8）' }); return }
+            data.thresholdRatio = value
+          }
+        }
+        if (params.has('retainRatio')) {
+          const raw = String(params.get('retainRatio') ?? '').trim()
+          if (raw === '') data.retainRatio = null
+          else {
+            const value = Number(raw)
+            if (!Number.isFinite(value) || value <= 0 || value >= 1) { sendJson(res, 400, { ok: false, reason: '保留线要填 0 到 1 之间的小数（例如 0.16）' }); return }
+            data.retainRatio = value
+          }
+        }
+      }
+      // 落盘前按「合并后的结果」校验一次：保留线必须小于触发线。
+      const after = applySessionEvent(before, { type: SESSION_EVENT_TYPE, data })
+      const threshold = after.thresholdRatio ?? OFFICIAL_THRESHOLD_RATIO
+      const retain = after.retainRatio ?? OFFICIAL_RETAIN_RATIO
+      if (after.retainRatio !== null && after.retainRatio >= threshold) {
+        sendJson(res, 400, { ok: false, reason: `保留线 ${after.retainRatio} 必须小于触发线 ${threshold}` })
+        return
+      }
+      if (after.retainRatio === null && after.thresholdRatio !== null && after.thresholdRatio <= retain) {
+        sendJson(res, 400, { ok: false, reason: `触发线 ${threshold} 必须大于保留线 ${retain}` })
+        return
+      }
+      let seq
+      const appendFn = await loadAppendPluginRecord()
+      if (typeof appendFn === 'function') seq = appendFn(session, SESSION_EVENT_TYPE, data)
+      else session.append(SESSION_EVENT_TYPE, data)
+      record({ time: new Date().toISOString(), mode: 'session-set', sessionId: String(session.id ?? ''), data, seq: seq ?? null })
+      sendJson(res, 200, { ok: true, session: after, effective: describeSession(session).effective })
+    }),
+  }))
+  // 收集页：读一条纪要的全文（index 里只存了前 4000 字，全文在 md 文件里）。
+  disposers.push(webServer.register({
+    kind: 'exact',
+    path: '/compaction-zh/summary',
+    handler: wrap(async (req, res) => {
+      if (!guard(req, res)) return
+      const time = paramsOf(req).get('time') ?? ''
+      const found = readSummaryBody(time)
+      if (found.error !== undefined) { sendJson(res, found.status ?? 404, { ok: false, reason: found.error }); return }
+      sendJson(res, 200, {
+        ok: true,
+        time,
+        session: found.entry.session ?? '',
+        model: found.entry.model ?? '',
+        text: found.body,
+      })
+    }),
+  }))
+  // 收集页：把改过的全文写回。GET 有长度限制，所以正文按 500 字一段分块发过来。
+  disposers.push(webServer.register({
+    kind: 'exact',
+    path: '/compaction-zh/summary/save',
+    handler: wrap(async (req, res) => {
+      if (!guard(req, res, true)) return
+      const params = paramsOf(req)
+      const time = params.get('time') ?? ''
+      const seq = Number(params.get('seq'))
+      const total = Number(params.get('total'))
+      const text = params.get('text') ?? ''
+      if (!Number.isInteger(seq) || !Number.isInteger(total) || total < 1 || seq < 0 || seq >= total) {
+        sendJson(res, 400, { ok: false, reason: '分块参数不合法' })
+        return
+      }
+      let bag = summarySaves.get(time)
+      if (bag === undefined || bag.total !== total || bag.parts.length !== seq) {
+        if (seq !== 0) { sendJson(res, 400, { ok: false, reason: '分块顺序不对，请重新保存' }); return }
+        bag = { total, parts: [] }
+        summarySaves.set(time, bag)
+      }
+      bag.parts.push(text)
+      if (bag.parts.length >= total) {
+        summarySaves.delete(time)
+        const joined = bag.parts.join('')
+        const written = writeSummaryBody(time, joined)
+        if (written.error !== undefined) { sendJson(res, written.status ?? 400, { ok: false, reason: written.error }); return }
+        record({ time: new Date().toISOString(), mode: 'summary-edited', summaryTime: time, chars: joined.length })
+        sendJson(res, 200, { ok: true, done: true, chars: joined.length })
+        return
+      }
+      sendJson(res, 200, { ok: true, done: false })
+    }),
+  }))
+  routesRegistered = true
+  const dispose = () => {
+    routesRegistered = false
+    for (const off of disposers) { try { off?.() } catch { /* 忽略 */ } }
+  }
+  try { ctx.effect(() => dispose, 'compaction-zh: session routes') } catch { /* 忽略 */ }
+}
+
 /**
  * 组装最终指令：模板正文 + 追加节。
  * @param {string} template - 模板正文。
@@ -758,9 +1313,10 @@ function record(entry) {
  * @param {object} input - 官方 replay 出来的 { messages, tools }。
  * @param {object} agent - 当前 agent。
  * @param {AbortSignal} [signal] - 取消信号，必须透传。
+ * @param {object} [resolved] - resolveCompression 的结果（来源、会话覆盖值、告警）。
  * @returns {Promise<object>} 官方 SummaryResult 形状。
  */
-async function summarizeWithTemplate(ctx, engine, cfg, input, agent, signal, llmOf) {
+async function summarizeWithTemplate(ctx, engine, cfg, input, agent, signal, llmOf, resolved) {
   if (signal?.aborted) throw new Error('摘要被取消')
 
   const target = resolveTarget(engine, agent)
@@ -807,6 +1363,7 @@ async function summarizeWithTemplate(ctx, engine, cfg, input, agent, signal, llm
   if (text.trim().length === 0) throw new Error('摘要没有产出任何文本')
 
   if (cfg.log) {
+    const pressure = pressureOverride(engine.config, resolved?.state ?? defaultSessionState())
     record({
       time: new Date().toISOString(),
       mode: 'template',
@@ -815,6 +1372,10 @@ async function summarizeWithTemplate(ctx, engine, cfg, input, agent, signal, llm
       promptChars: instruction.length,
       summaryChars: text.length,
       usage,
+      sessionId: sessionId === undefined ? null : String(sessionId),
+      templateSource: resolved?.source ?? null,
+      thresholdRatio: pressure.thresholdRatio,
+      retainRatio: pressure.retainRatio,
     })
   }
 
@@ -846,7 +1407,7 @@ async function summarizeWithTemplate(ctx, engine, cfg, input, agent, signal, llm
  * @param {() => typeof DEFAULTS} readConfig - 每次调用现读配置（volatile 会变）。
  * @returns {() => void} 还原函数。
  */
-function patch(ctx, engine, readConfig, llmOf) {
+function patch(ctx, engine, resolve, llmOf) {
   const previous = engine[PATCH_FLAG]
   if (previous !== undefined) previous.restore()
 
@@ -856,21 +1417,51 @@ function patch(ctx, engine, readConfig, llmOf) {
   }
 
   const patched = async function summarize(input, agent, signal) {
-    const cfg = readConfig()
+    const resolved = resolve(agent)
+    const cfg = resolved.cfg
     // 开关做成运行时判断：关掉或切成 en 时立刻回到官方行为，不用卸载补丁。
     if (!cfg.enabled || cfg.language !== 'zh') {
       return await origin.call(engine, input, agent, signal)
     }
+    for (const line of resolved.warnings) ctx.logger?.warn?.(`[compaction-zh] ${line}`)
     try {
-      return await summarizeWithTemplate(ctx, engine, cfg, input, agent, signal, llmOf)
+      return await summarizeWithTemplate(ctx, engine, cfg, input, agent, signal, llmOf, resolved)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       // 取消要原样透传，不能拿它去触发一次重试。
       if (signal?.aborted) throw error
       if (!cfg.fallbackToOfficial) throw error
       ctx.logger?.warn?.(`[compaction-zh] 自定义模板失败（${message}），回退官方模板`)
-      if (cfg.log) record({ time: new Date().toISOString(), mode: 'fallback', reason: message })
+      if (cfg.log) {
+        record({
+          time: new Date().toISOString(),
+          mode: 'fallback',
+          reason: message,
+          sessionId: agent?.session?.id === undefined ? null : String(agent.session.id),
+        })
+      }
       return await origin.call(engine, input, agent, signal)
+    }
+  }
+
+  // 会话级的触发线 / 保留线：官方两条检查（每步前、切模型前）都经过 compactPressure，
+  // 只包它这一层就够。引擎 config 是冻结对象不能原地改 —— 临时换上新副本，finally 还原。
+  const originPressure = engine.compactPressure
+  const hasPressure = typeof originPressure === 'function'
+  if (hasPressure) {
+    engine.compactPressure = async function compactPressure(agent, header, signal, requireBelowThreshold) {
+      const state = sessionStateOf(agent?.session)
+      const plan = pressureOverride(engine.config, state)
+      if (plan.next === null) {
+        return await originPressure.call(engine, agent, header, signal, requireBelowThreshold)
+      }
+      const base = engine.config
+      engine.config = plan.next
+      try {
+        return await originPressure.call(engine, agent, header, signal, requireBelowThreshold)
+      } finally {
+        engine.config = base
+      }
     }
   }
 
@@ -879,6 +1470,7 @@ function patch(ctx, engine, readConfig, llmOf) {
     // 无条件还原到最初拿到的官方方法：即使中间又被挂过一层（热重载），
     // dispose 的语义也是"回到官方"，而不是"回到上一次补丁"。
     engine.summarize = origin
+    if (hasPressure) engine.compactPressure = originPressure
     delete engine[PATCH_FLAG]
   }
   engine[PATCH_FLAG] = { restore }
@@ -965,6 +1557,41 @@ function start(ctx, config) {
     })
   }
 
+  // 会话级覆盖：投影负责把会话日志折成「这个会话选了哪条模板 / 两条线」。
+  void ensureSessionProjection(ctx)
+
+  /**
+   * 每次压缩现读配置：会话覆盖（模板）→ 预设 → 全局；两条线在 compactPressure 里另算。
+   * @param {object} agent - 当前 agent。
+   * @returns {{cfg: object, source: string, warnings: string[], state: object}} 结果。
+   */
+  const resolveCompression = (agent) => {
+    const cfg = readConfig()
+    const state = sessionStateOf(agent?.session)
+    const warnings = []
+    let source = fromPreset ? 'preset' : 'shared'
+    if (state.templateId !== null) {
+      const templates = Array.isArray(cfg.templates) ? cfg.templates : []
+      if (templates.some(item => item.id === state.templateId)) {
+        cfg.activeTemplate = state.templateId
+        source = 'session'
+      } else {
+        warnings.push(`会话指定的模板 ${state.templateId} 不存在，已回落到${fromPreset ? '预设' : '全局'}模板`)
+      }
+    }
+    return { cfg, source, warnings, state }
+  }
+
+  // 顶层实例提供会话级设置的读写接口（界面用）。
+  if (isSettingsHost) {
+    try {
+      void registerSessionRoutes(ctx)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      record({ time: new Date().toISOString(), mode: 'routes-failed', reason: message })
+    }
+  }
+
   // 让宿主用本插件自己的配置表单，而不是按 schema 自动生成页面。
   // 预设里的 settings 跟顶层不是同一套 namespace，这里失败只影响表单，不影响压缩；
   // 而且 effect 体是延后执行的，外层 try 抓不到里面的错，所以里面再兜一层。
@@ -1033,7 +1660,7 @@ function start(ctx, config) {
   ctx.inject(['compaction'], (scope) => {
     const engine = scope.get('compaction')
     try {
-      const restore = patch(ctx, engine, readConfig, llmOf)
+      const restore = patch(ctx, engine, resolveCompression, llmOf)
       scope.effect(() => () => { restore() }, 'compaction-zh: restore summarize')
       // 落一行 ready：只有真正拿到 compaction 引擎（也就是挂在预设组内）才会走到这里，
       // 顶层那份拿不到服务、不落这行。排查「预设里到底有没有接管」看它就够。

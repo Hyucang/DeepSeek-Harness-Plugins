@@ -24,14 +24,31 @@ window.__ModuleLoader__.load({
     const zh = {
       title: '压缩模板',
       description: '压缩时改用你选中的自定义模板；关掉就完全走官方英文模板。',
+      secBasic: '模板',
+      secAdvanced: '其他设置',
+      tabTemplates: '模板管理',
+      tabCollected: '收集',
+      tabSettings: '设置',
+      templatesHint: '双击编辑全文；右键可设为默认或删除。',
+      tplItemTitle: '双击编辑，右键设为默认或删除',
+      digestItemTitle: '双击查看全文并编辑',
+      collectedPageHint: '双击一条纪要可以查看全文并修改。',
+      defaultTag: '默认',
+      setDefault: '设为默认',
+      editTemplate: '编辑模板',
+      summaryDialogTitle: '压缩纪要',
+      summaryLoading: '正在读取全文…',
+      summarySaved: '已保存',
+      summaryRouteMissing: '接口还没加载上（HTTP 404），请重启一次 DSH 再试。',
+      cannotDeleteLast: '至少要留一个模板。',
       enabled: '启用自定义模板',
       enabledHint: '关掉后压缩照旧进行，只是指令换回官方的。',
       language: '语言',
       languageHint: '选「官方英文」等于不接管。',
       langZh: '中文模板',
       langEn: '官方英文',
-      template: '模板',
-      templateHint: '切换模板会立刻换成那份正文；要点「编辑」才能改，改完点「保存」。',
+      template: '默认模板',
+      templateHint: '这里选的是默认模板（没单独指定模板的预设和会话都用它）；改正文要点「编辑」，改完点「保存」。',
       usedBy: '使用这个模板的预设：',
       usedByNone: '目前没有预设单独指定它；没指定模板的预设都用它。',
       usedByUnknown: '还没取到各预设用哪个模板，几秒后会自动刷新。',
@@ -63,19 +80,49 @@ window.__ModuleLoader__.load({
       reset: '恢复默认',
       writeFailed: '宿主没有接受这次修改，值保持原样。',
       dirty: '有未保存的修改',
+      sessionChip: '压缩',
+      sessionChipTitle: '当前会话的压缩设置（模板 / 触发线 / 保留线）',
+      sessionTitle: '当前会话的压缩设置',
+      sessionTemplate: '模板',
+      sessionDefault: '默认',
+      sessionThreshold: '触发线',
+      sessionRetain: '保留线',
+      sessionEffective: '当前生效',
+      sessionRatioHint: '填 0 到 1 之间的小数，例如 0.8 / 0.16；留空 = 用默认。只影响当前会话，下次压缩生效。',
+      sessionSave: '保存',
+      sessionReset: '恢复默认',
+      sessionSaved: '已保存，下次压缩生效',
+      sessionResetDone: '已恢复默认，下次压缩生效',
     }
 
     const en = {
       title: 'Compaction template',
       description: 'Compaction writes with the selected custom template; turn it off to use the official English one.',
+      secBasic: 'Template',
+      secAdvanced: 'Other settings',
+      tabTemplates: 'Templates',
+      tabCollected: 'Collected',
+      tabSettings: 'Settings',
+      templatesHint: 'Double-click to edit the full text; right-click to set as default or delete.',
+      tplItemTitle: 'Double-click to edit; right-click to set default or delete',
+      digestItemTitle: 'Double-click to view and edit the full text',
+      collectedPageHint: 'Double-click a digest to view and edit its full text.',
+      defaultTag: 'Default',
+      setDefault: 'Set as default',
+      editTemplate: 'Edit template',
+      summaryDialogTitle: 'Compaction digest',
+      summaryLoading: 'Loading full text…',
+      summarySaved: 'Saved',
+      summaryRouteMissing: 'The host endpoint is not loaded yet (HTTP 404); restart DSH and try again.',
+      cannotDeleteLast: 'Keep at least one template.',
       enabled: 'Use a custom template',
       enabledHint: 'Off keeps compaction running with the official instruction.',
       language: 'Language',
       languageHint: '"Official English" means this plugin does not take over.',
       langZh: 'Chinese template',
       langEn: 'Official English',
-      template: 'Template',
-      templateHint: 'Switching loads that template text; press Edit to change it, then Save.',
+      template: 'Default template',
+      templateHint: 'This is the default template (presets and sessions without their own choice use it); press Edit to change its text, then Save.',
       usedBy: 'Presets using this template: ',
       usedByNone: 'No preset pins this template; presets without their own choice use it.',
       usedByUnknown: 'No preset report yet; it refreshes within seconds.',
@@ -107,6 +154,19 @@ window.__ModuleLoader__.load({
       reset: 'Reset to defaults',
       writeFailed: 'The host did not accept the change; values were left as they were.',
       dirty: 'Unsaved changes',
+      sessionChip: 'Compact',
+      sessionChipTitle: 'Compaction settings for this session (template / threshold / retain)',
+      sessionTitle: 'Compaction settings for this session',
+      sessionTemplate: 'Template',
+      sessionDefault: 'Default',
+      sessionThreshold: 'Threshold',
+      sessionRetain: 'Retain',
+      sessionEffective: 'Effective',
+      sessionRatioHint: 'Decimals between 0 and 1, e.g. 0.8 / 0.16; empty = default. Applies to this session only, from the next compaction.',
+      sessionSave: 'Save',
+      sessionReset: 'Reset to default',
+      sessionSaved: 'Saved; applies to the next compaction',
+      sessionResetDone: 'Reset to default; applies to the next compaction',
     }
 
     /** 表单字段与默认值，和宿主侧 Config 对齐。 */
@@ -244,9 +304,13 @@ window.__ModuleLoader__.load({
       const [draft, setDraft] = React.useState(null)
       const [busy, setBusy] = React.useState(false)
       const [note, setNote] = React.useState(null)
-      const [openDigest, setOpenDigest] = React.useState(-1)
-      const [editing, setEditing] = React.useState(false)
+      const [page, setPage] = React.useState('templates')
+      const [editingTemplate, setEditingTemplate] = React.useState(null)
+      const [templateMenu, setTemplateMenu] = React.useState(null)
+      const [summaryEdit, setSummaryEdit] = React.useState(null)
+      const [summaryBusy, setSummaryBusy] = React.useState(false)
       const dirtyRef = React.useRef(false)
+      const menuRef = React.useRef(null)
 
       const revision = snap.revision
       const status = snap.status
@@ -258,6 +322,22 @@ window.__ModuleLoader__.load({
         setDraft({ ...DEFAULTS, ...value })
         setNote(null)
       }, [revision, status])
+
+      // 模板右键菜单：点菜单外面或按 Esc 收起。
+      React.useEffect(() => {
+        if (templateMenu === null) return undefined
+        const closeIfOutside = (event) => {
+          const el = menuRef.current
+          if (el !== null && el !== undefined && !el.contains(event.target)) setTemplateMenu(null)
+        }
+        const onKey = (event) => { if (event.key === 'Escape') setTemplateMenu(null) }
+        document.addEventListener('pointerdown', closeIfOutside, true)
+        document.addEventListener('keydown', onKey, true)
+        return () => {
+          document.removeEventListener('pointerdown', closeIfOutside, true)
+          document.removeEventListener('keydown', onKey, true)
+        }
+      }, [templateMenu])
 
       if (status === 'unavailable') {
         return h('div', null,
@@ -271,15 +351,18 @@ window.__ModuleLoader__.load({
 
       const accepted = { ...DEFAULTS, ...(snap.value !== null && typeof snap.value === 'object' ? snap.value : {}) }
       const collected = Array.isArray(accepted.collected) ? accepted.collected : []
-      const changed = Object.keys(DEFAULTS).filter(key => JSON.stringify(draft[key]) !== JSON.stringify(accepted[key]))
+      // 设置页只提交这几个开关/字段；模板与默认模板在「模板管理」页单独提交。
+      const SETTING_KEYS = ['enabled', 'templateFile', 'collect', 'fallbackToOfficial', 'log', 'verbose']
+      const changed = SETTING_KEYS.filter(key => JSON.stringify(draft[key]) !== JSON.stringify(accepted[key]))
       const disabled = !snap.writable || busy
 
-      const templates = Array.isArray(draft.templates) ? draft.templates : []
-      const active = templates.find(item => item.id === draft.activeTemplate) ?? templates[0]
+      const acceptedTemplates = Array.isArray(accepted.templates) ? accepted.templates : []
+      const defaultId = acceptedTemplates.some(item => item.id === accepted.activeTemplate)
+        ? accepted.activeTemplate
+        : (acceptedTemplates[0]?.id ?? '')
 
-      // 「这个模板被哪个预设用」：宿主侧把各预设的登记表同步进 instances，这里按当前选中的模板过滤。
+      // 「这个默认模板被哪个预设用」：宿主侧把各预设的登记表同步进 instances。
       const presetRows = Array.isArray(accepted.instances) ? accepted.instances : []
-      const activeId = active === undefined ? '' : active.id
       /** 优先预设名，其次预设 id；实在没有才退回内部条目 id 的末段。 */
       const presetLabel = (item) => {
         const name = typeof item.presetName === 'string' ? item.presetName.trim() : ''
@@ -291,7 +374,7 @@ window.__ModuleLoader__.load({
         return tail.length > 0 ? `未知预设（${tail}）` : '未知预设'
       }
       const usedByNames = Array.from(new Set(presetRows
-        .filter(item => item !== null && typeof item === 'object' && item.templateId === activeId)
+        .filter(item => item !== null && typeof item === 'object' && item.templateId === defaultId)
         .map(presetLabel)
         .filter(name => typeof name === 'string' && name.length > 0)))
       const usedByHint = usedByNames.length > 0
@@ -299,7 +382,7 @@ window.__ModuleLoader__.load({
         : (presetRows.length === 0 ? t('usedByUnknown') : t('usedByNone'))
 
       /**
-       * 改一个字段（只改草稿，不动宿主）。
+       * 改一个设置项（只改草稿，不动宿主）。
        * @param {string} key - 字段名。
        * @param {unknown} next - 新值。
        */
@@ -309,71 +392,7 @@ window.__ModuleLoader__.load({
         setNote(null)
       }
 
-      /**
-       * 改当前模板的一个字段。
-       * @param {'name'|'text'} key - 模板字段。
-       * @param {string} next - 新值。
-       */
-      const editActive = (key, next) => {
-        if (active === undefined) return
-        edit('templates', templates.map(item => (item.id === active.id ? { ...item, [key]: next } : item)))
-      }
-
-      /** 新建一份空模板并切过去。 */
-      const createTemplate = () => {
-        const id = `t${Date.now().toString(36)}`
-        const next = [...templates, { id, name: `新模板 ${templates.length + 1}`, text: '' }]
-        dirtyRef.current = true
-        setDraft({ ...draft, templates: next, activeTemplate: id })
-        setNote(null)
-      }
-
-      /** 删掉当前模板（至少留一个）。 */
-      const removeTemplate = () => {
-        if (templates.length <= 1 || active === undefined) return
-        const next = templates.filter(item => item.id !== active.id)
-        dirtyRef.current = true
-        setDraft({ ...draft, templates: next, activeTemplate: next[0].id })
-        setNote(null)
-      }
-
-      /** 退出编辑态，把模板改动退回宿主已接受的值。 */
-      const cancelTemplate = () => {
-        const next = { ...draft, templates: accepted.templates ?? [], activeTemplate: accepted.activeTemplate ?? '' }
-        setEditing(false)
-        setDraft(next)
-        dirtyRef.current = Object.keys(DEFAULTS).some(key => JSON.stringify(next[key]) !== JSON.stringify(accepted[key]))
-        setNote(null)
-      }
-
-      /** 只提交模板相关的改动，然后退出编辑态。 */
-      const saveTemplate = () => {
-        const keys = ['templates', 'activeTemplate']
-          .filter(key => JSON.stringify(draft[key]) !== JSON.stringify(accepted[key]))
-        if (keys.length === 0) {
-          setEditing(false)
-          return
-        }
-        setBusy(true)
-        const ops = keys.map(key => ({ op: 'set', path: [key], value: draft[key] }))
-        Promise.resolve(form.mutate(ops)).then((ok) => {
-          setBusy(false)
-          if (ok) {
-            const rest = Object.keys(DEFAULTS)
-              .filter(key => !keys.includes(key) && JSON.stringify(draft[key]) !== JSON.stringify(accepted[key]))
-            dirtyRef.current = rest.length > 0
-            setEditing(false)
-            setNote(t('saved'))
-          } else {
-            setNote(t('writeFailed'))
-          }
-        }).catch(() => {
-          setBusy(false)
-          setNote(t('writeFailed'))
-        })
-      }
-
-      /** 提交全部改动。 */
+      /** 提交设置页的改动。 */
       const save = () => {
         if (changed.length === 0) return
         setBusy(true)
@@ -382,7 +401,6 @@ window.__ModuleLoader__.load({
         Promise.resolve(form.mutate(ops)).then((ok) => {
           setBusy(false)
           dirtyRef.current = false
-          setEditing(false)
           setNote(ok ? t('saved') : t('writeFailed'))
         }).catch(() => {
           setBusy(false)
@@ -390,150 +408,754 @@ window.__ModuleLoader__.load({
         })
       }
 
-      /** 把草稿恢复成默认值，仍需点保存才写回。 */
+      /** 把设置项的草稿恢复成默认值，仍需点保存才写回。 */
       const reset = () => {
         dirtyRef.current = false
-        setDraft({ ...DEFAULTS, templates: accepted.templates ?? [] })
+        setDraft({ ...DEFAULTS, templates: accepted.templates ?? [], activeTemplate: accepted.activeTemplate ?? '' })
         setNote(t('dirty'))
       }
 
-      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 16, padding: '4px 0' } },
-        h('div', { style: hintStyle }, t('description')),
+      /** 模板管理写宿主：成功/失败给一句提示。 */
+      const mutateTemplates = (ops, doneNote = t('saved'), onDone) => {
+        setBusy(true)
+        Promise.resolve(form.mutate(ops)).then((ok) => {
+          setBusy(false)
+          if (ok) { onDone?.(); setNote(doneNote) } else { setNote(t('writeFailed')) }
+        }).catch(() => {
+          setBusy(false)
+          setNote(t('writeFailed'))
+        })
+      }
 
-        h(Row, { hint: t('enabledHint') },
-          h(Check, {
-            checked: draft.enabled !== false,
-            disabled,
-            text: t('enabled'),
-            onChange: next => { edit('enabled', next) },
-          })),
+      /** 打开模板编辑框（双击或右键「编辑」）。 */
+      const openTemplateEditor = (item, isNew = false) => {
+        setTemplateMenu(null)
+        setEditingTemplate({
+          id: String(item.id ?? ''),
+          name: String(item.name ?? ''),
+          text: String(item.text ?? ''),
+          isNew,
+        })
+      }
 
-        h('div', { style: rowStyle },
-          h('div', { style: { ...fieldStyle, alignItems: 'center' } },
-            h('span', { style: labelStyle }, t('template')),
-            h('select', {
-              value: active === undefined ? '' : active.id,
-              disabled: disabled || editing,
-              style: { ...inputStyle, flex: '0 0 220px', cursor: disabled ? 'default' : 'pointer' },
-              onChange: event => { edit('activeTemplate', event.target.value) },
-            }, templates.map(item => h('option', { key: item.id, value: item.id }, item.name))),
-            editing
-              ? h('button', { type: 'button', style: smallButtonStyle, disabled, onClick: saveTemplate }, t('save'))
-              : h('button', { type: 'button', style: smallButtonStyle, disabled, onClick: () => { setEditing(true) } }, t('edit')),
-            editing
-              ? h('button', { type: 'button', style: smallButtonStyle, disabled, onClick: cancelTemplate }, t('cancel'))
-              : h('button', { type: 'button', style: smallButtonStyle, disabled, onClick: createTemplate }, t('newTemplate')),
-            h('button', {
-              type: 'button',
-              style: smallButtonStyle,
-              disabled: disabled || !editing || templates.length <= 1,
-              onClick: removeTemplate,
-            }, t('deleteTemplate'))),
-          h('div', { style: hintStyle }, t('templateHint')),
-          h('div', { style: hintStyle }, usedByHint)),
+      /** 新建模板：先开编辑框，保存时才写回。 */
+      const newTemplate = () => {
+        const id = `t${Date.now().toString(36)}`
+        setEditingTemplate({ id, name: `新模板 ${acceptedTemplates.length + 1}`, text: '', isNew: true })
+      }
 
-        h('div', { style: rowStyle },
-          h('div', { style: labelStyle }, t('textLabel')),
-          editing
-            ? h('textarea', {
-              style: textareaStyle,
-              value: active === undefined || typeof active.text !== 'string' ? '' : active.text,
-              disabled: disabled || active === undefined,
-              spellCheck: false,
-              onChange: event => { editActive('text', event.target.value) },
-            })
-            : h('pre', { style: previewStyle },
-              active === undefined || typeof active.text !== 'string' ? '' : active.text),
-          h('div', { style: hintStyle }, t('textHint'))),
+      /** 保存模板编辑框里的内容。 */
+      const saveTemplateDialog = () => {
+        if (editingTemplate === null || busy) return
+        const name = String(editingTemplate.name ?? '').trim() || '未命名模板'
+        const exists = acceptedTemplates.some(item => item.id === editingTemplate.id)
+        const next = exists
+          ? acceptedTemplates.map(item => (item.id === editingTemplate.id ? { ...item, name, text: String(editingTemplate.text ?? '') } : item))
+          : [...acceptedTemplates, { id: editingTemplate.id, name, text: String(editingTemplate.text ?? '') }]
+        mutateTemplates([{ op: 'set', path: ['templates'], value: next }], t('saved'), () => setEditingTemplate(null))
+      }
 
-        h(Row, { hint: t('templateFileHint') },
+      /** 右键菜单：设为默认。 */
+      const setDefaultTemplate = (id) => {
+        setTemplateMenu(null)
+        mutateTemplates([{ op: 'set', path: ['activeTemplate'], value: id }])
+      }
+
+      /** 右键菜单：删除模板（至少留一个）。 */
+      const deleteTemplate = (id) => {
+        setTemplateMenu(null)
+        if (acceptedTemplates.length <= 1) { setNote(t('cannotDeleteLast')); return }
+        const next = acceptedTemplates.filter(item => item.id !== id)
+        const ops = [{ op: 'set', path: ['templates'], value: next }]
+        if (defaultId === id) ops.push({ op: 'set', path: ['activeTemplate'], value: next[0].id })
+        mutateTemplates(ops)
+      }
+
+      /** 收集页：双击打开全文（从宿主读没截断的正文）。 */
+      const openSummary = (time) => {
+        setSummaryEdit({ time: String(time ?? ''), text: '', loading: true, error: '', saved: false })
+        sessionApi('/compaction-zh/summary', { time: String(time ?? '') }).then((res) => {
+          setSummaryEdit({ time: String(time ?? ''), text: String(res?.text ?? ''), loading: false, error: '', saved: false })
+        }).catch((error) => {
+          const message = error?.message !== undefined ? String(error.message) : String(error)
+          setSummaryEdit({
+            time: String(time ?? ''),
+            text: '',
+            loading: false,
+            error: message === 'HTTP 404' ? t('summaryRouteMissing') : message,
+            saved: false,
+          })
+        })
+      }
+
+      /** 收集页：把改过的全文分块写回宿主（GET 有长度限制，所以按 500 字一段）。 */
+      const saveSummary = () => {
+        if (summaryBusy || summaryEdit === null || summaryEdit.loading) return
+        const text = String(summaryEdit.text ?? '')
+        const chunkSize = 500
+        const total = Math.max(1, Math.ceil(text.length / chunkSize))
+        const parts = []
+        for (let index = 0; index < total; index += 1) parts.push(text.slice(index * chunkSize, (index + 1) * chunkSize))
+        setSummaryBusy(true)
+        setSummaryEdit(prev => (prev === null ? prev : { ...prev, error: '' }))
+        let chain = Promise.resolve()
+        for (let index = 0; index < parts.length; index += 1) {
+          chain = chain.then(() => sessionApi('/compaction-zh/summary/save', {
+            time: summaryEdit.time,
+            seq: index,
+            total,
+            text: parts[index],
+          }, true))
+        }
+        chain.then(() => {
+          setSummaryBusy(false)
+          setSummaryEdit(prev => (prev === null ? prev : { ...prev, saved: true }))
+        }).catch((error) => {
+          setSummaryBusy(false)
+          setSummaryEdit(prev => (prev === null ? prev : {
+            ...prev,
+            error: error?.message !== undefined ? String(error.message) : String(error),
+          }))
+        })
+      }
+
+      /** 一行开关（标题 + 说明）。 */
+      const checkRow = (textKey, checked, onChange, hintKey) => h('div', { className: 'czh-checkRow' },
+        h('label', { className: 'czh-check' },
           h('input', {
-            type: 'text',
-            style: inputStyle,
-            value: typeof draft.templateFile === 'string' ? draft.templateFile : '',
+            type: 'checkbox',
+            checked,
             disabled,
-            placeholder: 'templates/compact-zh.md',
-            onChange: event => { edit('templateFile', event.target.value) },
-          })),
+            onChange: event => { onChange(event.target.checked) },
+          }),
+          h('span', null, t(textKey))),
+        h('div', { className: 'czh-checkHint' }, t(hintKey)))
 
-        h(Row, { hint: t('collectHint') },
-          h(Check, {
-            checked: draft.collect !== false,
-            disabled,
-            text: t('collect'),
-            onChange: next => { edit('collect', next) },
-          })),
+      const tabButton = (key, text) => h('button', {
+        key,
+        type: 'button',
+        className: 'czh-tab',
+        'data-active': page === key ? 'true' : 'false',
+        onClick: () => { setPage(key); setNote(null) },
+      }, text)
 
-        h(Row, { hint: t('fallbackHint') },
-          h(Check, {
-            checked: draft.fallbackToOfficial !== false,
-            disabled,
-            text: t('fallback'),
-            onChange: next => { edit('fallbackToOfficial', next) },
-          })),
+      /* ── 模板管理页 ── */
+      const templatesPage = h('div', { className: 'czh-section' },
+        h('div', { className: 'czh-actionsBar' },
+          h('button', { type: 'button', className: 'czh-btn', 'data-emph': 'true', disabled, onClick: newTemplate }, t('newTemplate')),
+          h('span', { className: 'czh-note' }, t('templatesHint'))),
+        h('div', { className: 'czh-card' },
+          acceptedTemplates.length === 0
+            ? h('div', { className: 'czh-note' }, t('recentEmpty'))
+            : acceptedTemplates.map(item => h('div', {
+              key: item.id,
+              className: 'czh-tplItem',
+              'data-default': item.id === defaultId ? 'true' : 'false',
+              title: t('tplItemTitle'),
+              onDoubleClick: () => openTemplateEditor(item),
+              onContextMenu: event => {
+                event.preventDefault()
+                setTemplateMenu({ id: item.id, x: event.clientX, y: event.clientY })
+              },
+            },
+            h('div', { className: 'czh-tplMain' },
+              h('div', { className: 'czh-tplName' },
+                item.name,
+                item.id === defaultId ? h('span', { className: 'czh-tag' }, t('defaultTag')) : null),
+              h('div', { className: 'czh-note' }, `${String(item.text ?? '').length} ${t('chars')}`)),
+            item.id === defaultId ? h('div', { className: 'czh-tplUsed' }, usedByHint) : null))),
+        templateMenu === null ? null : h('div', {
+          ref: menuRef,
+          className: 'czh-contextMenu',
+          role: 'menu',
+          style: {
+            left: Math.max(8, Math.min(templateMenu.x, (typeof window === 'undefined' ? 800 : window.innerWidth) - 160)),
+            top: Math.max(8, Math.min(templateMenu.y, (typeof window === 'undefined' ? 600 : window.innerHeight) - 130)),
+          },
+        },
+        h('button', {
+          type: 'button',
+          role: 'menuitem',
+          className: 'czh-menuItem',
+          disabled: busy || templateMenu.id === defaultId,
+          onClick: () => setDefaultTemplate(templateMenu.id),
+        }, t('setDefault')),
+        h('button', {
+          type: 'button',
+          role: 'menuitem',
+          className: 'czh-menuItem',
+          disabled: busy,
+          onClick: () => {
+            const hit = acceptedTemplates.find(item => item.id === templateMenu.id)
+            if (hit !== undefined) openTemplateEditor(hit)
+          },
+        }, t('edit')),
+        h('button', {
+          type: 'button',
+          role: 'menuitem',
+          className: 'czh-menuItem',
+          disabled: busy || acceptedTemplates.length <= 1,
+          onClick: () => deleteTemplate(templateMenu.id),
+        }, t('deleteTemplate'))))
 
-        h(Row, { hint: t('logHint') },
-          h(Check, {
-            checked: draft.log !== false,
-            disabled,
-            text: t('log'),
-            onChange: next => { edit('log', next) },
-          })),
+      /* ── 收集页 ── */
+      const collectedPage = h('div', { className: 'czh-section' },
+        h('div', { className: 'czh-note' }, t('collectedPageHint')),
+        h('div', { className: 'czh-card' },
+          collected.length === 0
+            ? h('div', { className: 'czh-note' }, t('recentEmpty'))
+            : collected.map((item, index) => h('div', {
+              key: `${item.time}-${String(index)}`,
+              className: 'czh-digest',
+              title: t('digestItemTitle'),
+              onDoubleClick: () => openSummary(item.time),
+            },
+            h('div', { className: 'czh-digestHead' },
+              h('span', { className: 'czh-digestMeta' },
+                `${formatTime(item.time)} · ${String(item.session ?? '').slice(-8) || '会话'}`),
+              h('span', { className: 'czh-note' }, `${String(item.chars ?? 0)} ${t('chars')}`))))))
 
-        h(Row, { hint: t('verboseHint') },
-          h(Check, {
-            checked: draft.verbose !== false,
-            disabled,
-            text: t('verbose'),
-            onChange: next => { edit('verbose', next) },
-          })),
-
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: 10 } },
+      /* ── 设置页 ── */
+      const settingsPage = h('div', { className: 'czh-section' },
+        h('div', { className: 'czh-card' },
+          checkRow('enabled', draft.enabled !== false, next => edit('enabled', next), 'enabledHint'),
+          h('div', { className: 'czh-divider' }),
+          h('div', { className: 'czh-field' },
+            h('div', { className: 'czh-fieldHead' }, h('span', { className: 'czh-label' }, t('templateFile'))),
+            h('input', {
+              type: 'text',
+              className: 'czh-input',
+              value: typeof draft.templateFile === 'string' ? draft.templateFile : '',
+              disabled,
+              placeholder: 'templates/compact-zh.md',
+              onChange: event => { edit('templateFile', event.target.value) },
+            }),
+            h('div', { className: 'czh-note' }, t('templateFileHint'))),
+          h('div', { className: 'czh-divider' }),
+          checkRow('collect', draft.collect !== false, next => edit('collect', next), 'collectHint'),
+          checkRow('fallback', draft.fallbackToOfficial !== false, next => edit('fallbackToOfficial', next), 'fallbackHint'),
+          checkRow('log', draft.log !== false, next => edit('log', next), 'logHint'),
+          checkRow('verbose', draft.verbose !== false, next => edit('verbose', next), 'verboseHint')),
+        h('div', { className: 'czh-actionsBar' },
           h('button', {
             type: 'button',
-            style: buttonStyle,
+            className: 'czh-btn',
+            'data-emph': 'true',
             disabled: disabled || changed.length === 0,
             onClick: save,
           }, busy ? t('saving') : t('save')),
-          h('button', { type: 'button', style: buttonStyle, disabled, onClick: reset }, t('reset')),
-          h('span', { style: hintStyle },
-            note !== null ? note : (changed.length > 0 ? t('dirty') : ''))),
+          h('button', { type: 'button', className: 'czh-btn', disabled, onClick: reset }, t('reset')),
+          h('span', { className: 'czh-note' },
+            note !== null ? note : (changed.length > 0 ? t('dirty') : ''))))
 
-        h('div', { style: { borderTop: '1px solid rgba(128,128,128,.25)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 8 } },
-          h('div', { style: labelStyle }, t('recent')),
-          collected.length === 0
-            ? h('div', { style: hintStyle }, t('recentEmpty'))
-            : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
-              collected.map((item, index) => {
-                const head = h('div', {
-                  key: 'head',
-                  style: { ...fieldStyle, cursor: 'pointer' },
-                  onClick: () => { setOpenDigest(openDigest === index ? -1 : index) },
-                },
-                h('span', { style: { ...labelStyle, flex: '1 1 auto' } },
-                  `${formatTime(item.time)} · ${String(item.session ?? '').slice(-8) || '会话'}`),
-                h('span', { style: hintStyle }, `${String(item.chars ?? 0)} ${t('chars')}`))
-                const body = openDigest === index
-                  ? h('pre', {
-                    key: 'body',
-                    style: {
-                      whiteSpace: 'pre-wrap',
-                      wordBreak: 'break-word',
-                      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-                      fontSize: 12,
-                      lineHeight: '18px',
-                      margin: '8px 0 0',
-                      maxHeight: 320,
-                      overflow: 'auto',
-                    },
-                  }, String(item.text ?? ''))
-                  : null
-                return h('div', {
-                  key: `${item.time}-${String(index)}`,
-                  style: { border: '1px solid rgba(128,128,128,.28)', borderRadius: 8, padding: '8px 10px' },
-                }, head, body)
-              }))))
+      /* ── 模板全文编辑框（双击打开的弹窗） ── */
+      const templateDialog = editingTemplate === null ? null : h('div', {
+        className: 'czh-overlay',
+        onClick: event => { if (event.target === event.currentTarget && !busy) setEditingTemplate(null) },
+      },
+      h('div', { className: 'czh-dialog', role: 'dialog', 'aria-label': t('editTemplate') },
+        h('div', { className: 'czh-dialogHead' },
+          h('span', null, editingTemplate.isNew ? t('newTemplate') : t('editTemplate')),
+          h('button', {
+            type: 'button',
+            className: 'czh-dialogClose',
+            'aria-label': t('cancel'),
+            disabled: busy,
+            onClick: () => setEditingTemplate(null),
+          }, '×')),
+        h('div', { className: 'czh-dialogNameRow' },
+          h('span', { className: 'czh-label' }, t('nameLabel')),
+          h('input', {
+            className: 'czh-input',
+            value: editingTemplate.name,
+            onChange: event => setEditingTemplate({ ...editingTemplate, name: event.target.value }),
+          })),
+        h('textarea', {
+          className: 'czh-text',
+          value: editingTemplate.text,
+          spellCheck: false,
+          placeholder: t('textLabel'),
+          onChange: event => setEditingTemplate({ ...editingTemplate, text: event.target.value }),
+        }),
+        h('div', { className: 'czh-dialogActions' },
+          h('button', { type: 'button', className: 'czh-btn', disabled: busy, onClick: () => setEditingTemplate(null) }, t('cancel')),
+          h('button', { type: 'button', className: 'czh-btn', 'data-emph': 'true', disabled: busy, onClick: saveTemplateDialog }, busy ? t('saving') : t('save')))))
+
+      /* ── 收集全文编辑框（双击打开的弹窗） ── */
+      const summaryDialog = summaryEdit === null ? null : h('div', {
+        className: 'czh-overlay',
+        onClick: event => { if (event.target === event.currentTarget && !summaryBusy) setSummaryEdit(null) },
+      },
+      h('div', { className: 'czh-dialog', role: 'dialog', 'aria-label': t('summaryDialogTitle') },
+        h('div', { className: 'czh-dialogHead' },
+          h('span', null, `${t('summaryDialogTitle')} · ${formatTime(summaryEdit.time)}`),
+          h('button', {
+            type: 'button',
+            className: 'czh-dialogClose',
+            'aria-label': t('cancel'),
+            disabled: summaryBusy,
+            onClick: () => setSummaryEdit(null),
+          }, '×')),
+        summaryEdit.loading
+          ? h('div', { className: 'czh-note' }, t('summaryLoading'))
+          : h('textarea', {
+            className: 'czh-text',
+            value: summaryEdit.text,
+            spellCheck: false,
+            onChange: event => setSummaryEdit({ ...summaryEdit, text: event.target.value, saved: false }),
+          }),
+        summaryEdit.error === '' ? null : h('div', { className: 'czh-note', 'data-error': 'true' }, summaryEdit.error),
+        summaryEdit.saved ? h('div', { className: 'czh-note' }, t('summarySaved')) : null,
+        h('div', { className: 'czh-dialogActions' },
+          h('button', { type: 'button', className: 'czh-btn', disabled: summaryBusy, onClick: () => setSummaryEdit(null) }, t('cancel')),
+          h('button', {
+            type: 'button',
+            className: 'czh-btn',
+            'data-emph': 'true',
+            disabled: summaryBusy || summaryEdit.loading,
+            onClick: saveSummary,
+          }, summaryBusy ? t('saving') : t('save')))))
+
+      return h('div', { className: 'czh-page' },
+        h('div', { className: 'czh-pageHead' },
+          h('h1', { className: 'czh-title' }, t('title')),
+          h('div', { className: 'czh-sub' }, t('description'))),
+        h('div', { className: 'czh-tabs', role: 'tablist' },
+          tabButton('templates', t('tabTemplates')),
+          tabButton('collected', t('tabCollected')),
+          tabButton('settings', t('tabSettings'))),
+        page === 'templates' ? templatesPage : page === 'collected' ? collectedPage : settingsPage,
+        templateDialog,
+        summaryDialog)
     }
+
+    /* ───────────────────── 会话级压缩设置（输入框右侧） ───────────────────── */
+
+    const SESSION_API = '/compaction-zh/session'
+    const SESSION_SET_API = '/compaction-zh/session/set'
+
+    /** 会话压缩浮层的样式（类名前缀 czh-；所有颜色只用 DSH 主题 token）。 */
+    const SESSION_STYLE_TEXT = [
+      '.czh-chipWrap{position:relative;display:inline-flex;align-items:center}',
+      '.czh-chip{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 4px 0 8px;border:0;border-radius:var(--dsw-radius-sm);' +
+        'background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;cursor:pointer;' +
+        'white-space:nowrap;transition:background .12s ease,color .12s ease}',
+      '.czh-chip:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
+      '.czh-chip:focus-visible{outline:none;box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary))}',
+      '.czh-chip[data-open="true"]{color:var(--dsw-alias-label-primary)}',
+      '.czh-chipArrow{display:inline-flex;transition:transform .15s ease}',
+      '.czh-chip[data-open="true"] .czh-chipArrow{transform:rotate(180deg)}',
+      '.czh-menu{position:fixed;z-index:60;width:260px;box-sizing:border-box;padding:4px;border:0;border-radius:var(--dsw-radius-lg);' +
+        'background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);' +
+        '-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-prominent);' +
+        'color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}',
+      '.czh-head{padding:6px 8px 4px;font-size:11px;font-weight:500;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
+      '.czh-row{display:flex;align-items:center;gap:8px;min-height:34px;padding:6px 8px;box-sizing:border-box}',
+      '.czh-label{flex:none;width:44px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary)}',
+      '.czh-control{flex:1;min-width:0;box-sizing:border-box;height:28px;padding:0 8px;border:1px solid var(--dsw-alias-border-l1);' +
+        'border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);' +
+        'font:inherit;font-size:13px;line-height:20px;outline:none}',
+      '.czh-control:focus{box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary))}',
+      '.czh-hint{padding:0 8px 4px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
+      '.czh-note{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
+      '.czh-actions{display:flex;justify-content:flex-end;gap:4px;padding:4px 8px}',
+      '.czh-btn{display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 8px;border:0;' +
+        'border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;' +
+        'font-size:13px;line-height:20px;cursor:pointer;white-space:nowrap}',
+      '.czh-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
+      '.czh-btn:focus-visible{outline:none;box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary))}',
+      '.czh-btn[data-emph="true"]{color:var(--dsw-alias-brand-primary);font-weight:600}',
+      '.czh-btn:disabled{opacity:.45;cursor:default;background:transparent}',
+
+      // 侧边栏主面板的样式
+      '.czh-page{display:flex;flex-direction:column;gap:16px}',
+      '.czh-pageHead{display:flex;flex-direction:column;gap:4px}',
+      '.czh-title{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01em;color:var(--dsw-alias-label-primary)}',
+      '.czh-sub{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
+      '.czh-section{display:flex;flex-direction:column;gap:6px}',
+      '.czh-sectionHead{font-size:13px;line-height:20px;font-weight:600;color:var(--dsw-alias-label-primary);padding:0 2px}',
+      '.czh-card{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--dsw-alias-border-l1);' +
+        'border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1)}',
+      '.czh-field{display:flex;flex-direction:column;gap:4px}',
+      '.czh-fieldHead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}',
+      '.czh-fieldHead .czh-label{width:auto}',
+      '.czh-select,.czh-input{box-sizing:border-box;height:28px;padding:0 8px;border:1px solid var(--dsw-alias-border-l1);' +
+        'border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);' +
+        'font:inherit;font-size:13px;line-height:20px;outline:none}',
+      '.czh-select{min-width:180px;flex:0 1 220px;cursor:pointer}',
+      '.czh-input{width:100%}',
+      '.czh-select:focus,.czh-input:focus{box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary))}',
+      '.czh-text{box-sizing:border-box;width:100%;height:240px;min-height:240px;margin:0;padding:8px 10px;' +
+        'border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-base);' +
+        'color:var(--dsw-alias-label-primary);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;' +
+        'line-height:18px;white-space:pre-wrap;overflow:auto;resize:none}',
+      '.czh-text[data-readonly="true"]{background:var(--dsw-alias-bg-layer-2)}',
+      '.czh-checkRow{display:flex;flex-direction:column;gap:2px}',
+      '.czh-check{display:inline-flex;align-items:center;gap:8px;min-height:28px;font-size:13px;line-height:20px;' +
+        'color:var(--dsw-alias-label-primary);cursor:pointer}',
+      '.czh-check input{margin:0;accent-color:var(--dsw-alias-brand-primary)}',
+      '.czh-checkHint{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);padding-left:26px}',
+      '.czh-fields{display:flex;flex-direction:column;gap:8px}',
+      '.czh-actionsBar{display:flex;align-items:center;gap:8px}',
+      '.czh-digest{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border:1px solid var(--dsw-alias-border-l1);' +
+        'border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-base)}',
+      '.czh-digestHead{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;line-height:20px}',
+      '.czh-digestMeta{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.czh-digestBody{white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;' +
+        'font-size:12px;line-height:18px;margin:4px 0 0;max-height:320px;overflow:auto}',
+      '.czh-body{font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary)}',
+      '.czh-tabs{display:flex;gap:4px;border-bottom:1px solid var(--dsw-alias-border-l1);padding-bottom:4px}',
+      '.czh-tab{display:inline-flex;align-items:center;height:28px;padding:0 10px;border:0;border-radius:var(--dsw-radius-sm);' +
+        'background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;line-height:20px;cursor:pointer}',
+      '.czh-tab:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
+      '.czh-tab[data-active="true"]{color:var(--dsw-alias-brand-primary);font-weight:600;background:var(--dsw-alias-interactive-bg-hover)}',
+      '.czh-tab:focus-visible{outline:none;box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary))}',
+      '.czh-tplItem{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border:1px solid var(--dsw-alias-border-l1);' +
+        'border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-base);cursor:default;user-select:none}',
+      '.czh-tplItem:hover{background:var(--dsw-alias-interactive-bg-hover)}',
+      '.czh-tplItem[data-default="true"]{border-color:var(--dsw-alias-brand-primary)}',
+      '.czh-tplMain{display:flex;flex-direction:column;gap:2px}',
+      '.czh-tplName{display:flex;align-items:center;gap:6px;font-size:13px;line-height:20px;font-weight:600;color:var(--dsw-alias-label-primary)}',
+      '.czh-tag{flex:none;padding:1px 6px;border-radius:var(--dsw-radius-sm);font-size:11px;line-height:16px;font-weight:500;' +
+        'color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-layer-2)}',
+      '.czh-tplUsed{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
+      '.czh-contextMenu{position:fixed;z-index:70;min-width:140px;box-sizing:border-box;padding:4px;border:0;' +
+        'border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);' +
+        '-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-prominent)}',
+      '.czh-menuItem{display:flex;align-items:center;width:100%;min-height:34px;padding:6px 8px;box-sizing:border-box;border:0;' +
+        'border-radius:var(--dsw-radius-md);background:transparent;color:var(--dsw-alias-label-primary);font:inherit;' +
+        'font-size:13px;line-height:20px;text-align:left;cursor:pointer}',
+      '.czh-menuItem:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}',
+      '.czh-menuItem:disabled{opacity:.45;cursor:default}',
+      '.czh-overlay{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.42)}',
+      '.czh-dialog{width:min(880px,calc(100vw - 64px));height:min(80vh,780px);max-height:calc(100vh - 48px);display:flex;flex-direction:column;gap:8px;' +
+        'box-sizing:border-box;padding:12px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);' +
+        'background:var(--dsw-alias-bg-layer-1);box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-primary)}',
+      '.czh-dialogHead{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px;line-height:22px;' +
+        'font-weight:600;padding:0 2px}',
+      '.czh-dialogClose{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border:0;' +
+        'border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;' +
+        'font-size:18px;line-height:20px;cursor:pointer}',
+      '.czh-dialogClose:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
+      '.czh-dialogClose:focus-visible{outline:none;box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary))}',
+      '.czh-dialogNameRow{display:flex;align-items:center;gap:8px}',
+      '.czh-dialogNameRow .czh-label{flex:none;width:auto}',
+      '.czh-dialog .czh-text{flex:1 1 auto;height:auto;min-height:220px;width:100%;box-sizing:border-box;padding:10px 12px;' +
+        'border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-base);' +
+        'color:var(--dsw-alias-label-primary);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;' +
+        'line-height:18px;white-space:pre-wrap;overflow:auto;resize:none;outline:none}',
+      '.czh-dialog .czh-text:focus{box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary))}',
+      '.czh-dialogActions{display:flex;justify-content:flex-end;gap:8px;padding-top:4px}',
+      '.czh-divider{height:1px;background:var(--dsw-alias-border-l1)}',
+      '.czh-note[data-error="true"]{color:var(--dsw-alias-state-error-primary)}',
+      '.czh-digest{cursor:default;user-select:none}',
+    ].join('')
+
+    /**
+     * 调宿主给会话级设置开的接口（GET；写操作带 x-dsh-client 头）。
+     * @param {string} path - 接口路径。
+     * @param {object} params - 查询参数。
+     * @param {boolean} [write] - 是否写操作。
+     * @returns {Promise<object>} 响应体。
+     */
+    async function sessionApi(path, params, write = false) {
+      const url = new URL(path, document.baseURI)
+      for (const [key, value] of Object.entries(params ?? {})) {
+        if (value !== undefined && value !== null) url.searchParams.set(key, String(value))
+      }
+      const headers = { accept: 'application/json' }
+      if (write) headers['x-dsh-client'] = '1'
+      const response = await fetch(url, { method: 'GET', credentials: 'same-origin', headers })
+      let body
+      try { body = await response.json() } catch { body = undefined }
+      if (!response.ok || (body !== undefined && body !== null && body.ok === false)) {
+        throw new Error(body?.reason !== undefined ? String(body.reason) : `HTTP ${response.status}`)
+      }
+      return body
+    }
+
+    /** 0.8 → 0.8；用来填进输入框。 */
+    function ratioText(value) {
+      return typeof value === 'number' && Number.isFinite(value) ? String(Math.round(value * 10000) / 10000) : ''
+    }
+
+    /** 0.8 → 80%。 */
+    function percentText(value) {
+      return typeof value === 'number' && Number.isFinite(value) ? `${Math.round(value * 1000) / 10}%` : ''
+    }
+
+    /** 输入框右侧的「压缩」按钮 + 浮层：当前会话的模板、触发线、保留线。 */
+    function SessionChip(props) {
+      const t = props.t
+      const [open, setOpen] = React.useState(false)
+      const [info, setInfo] = React.useState(null)
+      const [draft, setDraft] = React.useState({ templateId: '', thresholdRatio: '', retainRatio: '' })
+      const [busy, setBusy] = React.useState(false)
+      const [note, setNote] = React.useState('')
+      const [pos, setPos] = React.useState(null)
+      const alive = React.useRef(true)
+      const sessionId = typeof props.sessionId === 'string'
+        ? props.sessionId
+        : (props.session?.id !== undefined ? String(props.session.id) : '')
+
+      /** 把接口返回的信息同时写进状态和草稿。 */
+      const applyInfo = (next) => {
+        if (!alive.current) return
+        setInfo(next)
+        const state = next?.session ?? {}
+        const inherited = typeof next?.effective?.templateId === 'string' ? next.effective.templateId : ''
+        setDraft({
+          // 会话没单独选过时，下拉直接显示当前生效（跟预设/全局走）的那条。
+          templateId: typeof state.templateId === 'string' ? state.templateId : inherited,
+          thresholdRatio: ratioText(state.thresholdRatio),
+          retainRatio: ratioText(state.retainRatio),
+        })
+      }
+
+      const load = React.useCallback(() => {
+        if (sessionId === '') return Promise.resolve()
+        return sessionApi(SESSION_API, { id: sessionId }).then(applyInfo).catch(() => {})
+      }, [sessionId])
+
+      React.useEffect(() => {
+        alive.current = true
+        setInfo(null)
+        setNote('')
+        void load()
+        const onFocus = () => { if (document.visibilityState === 'visible') void load() }
+        window.addEventListener('focus', onFocus)
+        return () => {
+          alive.current = false
+          window.removeEventListener('focus', onFocus)
+        }
+      }, [load])
+
+      const effective = info?.effective ?? {}
+      const defaults = info?.defaults ?? {}
+      const templates = Array.isArray(info?.templates) ? info.templates : []
+      const chipTemplate = typeof effective.templateName === 'string' && effective.templateName.length > 0
+        ? effective.templateName
+        : t('sessionChip')
+      const hasRatios = typeof effective.thresholdRatio === 'number' && typeof effective.retainRatio === 'number'
+
+      /** 浮层外面的点击 / Esc 都要能把浮层收起来。 */
+      const wrapRef = React.useRef(null)
+      /** 贴着按钮上方定位；拿不到按钮就用右下角兜底坐标。 */
+      const updatePos = () => {
+        const el = wrapRef.current
+        const width = 260
+        const viewport = typeof window === 'undefined' ? 800 : window.innerWidth
+        const fallbackLeft = Math.max(8, viewport - width - 16)
+        if (el === null || el === undefined) { setPos({ left: fallbackLeft, bottom: 96 }); return }
+        const rect = el.getBoundingClientRect()
+        setPos({
+          left: Math.max(8, Math.min(rect.right - width, viewport - width - 8)),
+          bottom: Math.max(8, window.innerHeight - rect.top + 6),
+        })
+      }
+      React.useEffect(() => {
+        if (!open) return undefined
+        const closeIfOutside = (event) => {
+          const el = wrapRef.current
+          if (el !== null && el !== undefined && !el.contains(event.target)) setOpen(false)
+        }
+        const onKey = (event) => { if (event.key === 'Escape') setOpen(false) }
+        document.addEventListener('pointerdown', closeIfOutside, true)
+        document.addEventListener('keydown', onKey, true)
+        window.addEventListener('resize', updatePos)
+        window.addEventListener('scroll', updatePos, true)
+        return () => {
+          document.removeEventListener('pointerdown', closeIfOutside, true)
+          document.removeEventListener('keydown', onKey, true)
+          window.removeEventListener('resize', updatePos)
+          window.removeEventListener('scroll', updatePos, true)
+        }
+      }, [open])
+
+      /** 保存当前浮层里的值（留空 = 用默认）。 */
+      const save = () => {
+        if (busy || sessionId === '') return
+        const parseRatio = (text, label, allowOne) => {
+          const raw = String(text ?? '').trim()
+          if (raw === '') return { value: '' }
+          const value = Number(raw)
+          if (!Number.isFinite(value) || value <= 0 || value > 1 || (!allowOne && value >= 1)) {
+            return { error: `${label}要填 0 到 1 之间的小数${allowOne ? '（例如 0.8）' : '（例如 0.16）'}` }
+          }
+          return { value: raw }
+        }
+        const threshold = parseRatio(draft.thresholdRatio, t('sessionThreshold'), true)
+        if (threshold.error !== undefined) { setNote(threshold.error); return }
+        const retain = parseRatio(draft.retainRatio, t('sessionRetain'), false)
+        if (retain.error !== undefined) { setNote(retain.error); return }
+        const thresholdValue = threshold.value === ''
+          ? (typeof defaults.thresholdRatio === 'number' ? defaults.thresholdRatio : 0.8)
+          : Number(threshold.value)
+        if (retain.value !== '' && Number(retain.value) >= thresholdValue) {
+          setNote(`${t('sessionRetain')} ${retain.value} 必须小于${t('sessionThreshold')} ${thresholdValue}`)
+          return
+        }
+        setBusy(true)
+        setNote('')
+        // 会话没单独选过模板、下拉又停在当前生效那条上：不额外写覆盖（保持「跟预设/全局走」）。
+        const hadOverride = typeof info?.session?.templateId === 'string' && info.session.templateId.length > 0
+        const inherited = typeof effective.templateId === 'string' ? effective.templateId : ''
+        const templateIdToSend = !hadOverride && draft.templateId === inherited ? '' : draft.templateId
+        sessionApi(SESSION_SET_API, {
+          id: sessionId,
+          templateId: templateIdToSend,
+          thresholdRatio: threshold.value,
+          retainRatio: retain.value,
+        }, true).then((res) => {
+          if (!alive.current) return
+          setBusy(false)
+          const state = res?.session ?? {}
+          const effectiveAfter = res?.effective ?? {}
+          setDraft({
+            templateId: typeof state.templateId === 'string'
+              ? state.templateId
+              : (typeof effectiveAfter.templateId === 'string' ? effectiveAfter.templateId : ''),
+            thresholdRatio: ratioText(state.thresholdRatio),
+            retainRatio: ratioText(state.retainRatio),
+          })
+          setInfo(prev => ({
+            ...(prev ?? {}),
+            session: state,
+            ...(res?.effective === undefined ? {} : { effective: res.effective }),
+          }))
+          setNote(t('sessionSaved'))
+        }).catch((error) => {
+          if (!alive.current) return
+          setBusy(false)
+          setNote(error?.message !== undefined ? String(error.message) : String(error))
+        })
+      }
+
+      /** 清掉这个会话的全部覆盖。 */
+      const resetSession = () => {
+        if (busy || sessionId === '') return
+        setBusy(true)
+        setNote('')
+        sessionApi(SESSION_SET_API, { id: sessionId, reset: 1 }, true).then((res) => {
+          if (!alive.current) return
+          setBusy(false)
+          const effectiveAfter = res?.effective ?? {}
+          setDraft({
+            templateId: typeof effectiveAfter.templateId === 'string' ? effectiveAfter.templateId : '',
+            thresholdRatio: '',
+            retainRatio: '',
+          })
+          setInfo(prev => ({
+            ...(prev ?? {}),
+            session: { templateId: null, thresholdRatio: null, retainRatio: null },
+            ...(res?.effective === undefined ? {} : { effective: res.effective }),
+          }))
+          setNote(t('sessionResetDone'))
+        }).catch((error) => {
+          if (!alive.current) return
+          setBusy(false)
+          setNote(error?.message !== undefined ? String(error.message) : String(error))
+        })
+      }
+
+      if (sessionId === '') return null
+
+      return h('div', { ref: wrapRef, className: 'czh-chipWrap' },
+        h('button', {
+          type: 'button',
+          className: 'czh-chip',
+          'data-open': open ? 'true' : 'false',
+          title: t('sessionChipTitle'),
+          'aria-label': t('sessionChipTitle'),
+          'aria-haspopup': 'dialog',
+          'aria-expanded': open ? 'true' : 'false',
+          onClick: () => {
+            const next = !open
+            if (next) updatePos()
+            setOpen(next)
+            if (next) { setNote(''); void load() }
+          },
+        },
+        h('span', null, chipTemplate),
+        h('span', { className: 'czh-chipArrow' },
+          h('svg', {
+            width: 12, height: 12, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+            strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
+          }, h('path', { d: 'M6 9l6 6 6-6' })))),
+        open
+          ? h('div', {
+            className: 'czh-menu',
+            role: 'dialog',
+            'aria-label': t('sessionTitle'),
+            style: pos === null ? { right: 16, bottom: 96 } : { left: pos.left, bottom: pos.bottom },
+          },
+          h('div', { className: 'czh-head' }, t('sessionTitle')),
+          hasRatios
+            ? h('div', { className: 'czh-hint' }, `${t('sessionEffective')}：${chipTemplate} · ${percentText(effective.thresholdRatio)} / ${percentText(effective.retainRatio)}`)
+            : null,
+          h('div', { className: 'czh-row' },
+            h('span', { className: 'czh-label' }, t('sessionTemplate')),
+            h('select', {
+              className: 'czh-control',
+              value: draft.templateId,
+              disabled: busy,
+              onChange: event => { setDraft({ ...draft, templateId: event.target.value }); setNote('') },
+            },
+            ...templates.map(item => h('option', { key: item.id, value: item.id }, item.name)))),
+          h('div', { className: 'czh-row' },
+            h('span', { className: 'czh-label' }, t('sessionThreshold')),
+            h('input', {
+              type: 'text', inputMode: 'decimal', className: 'czh-control',
+              value: draft.thresholdRatio, disabled: busy, placeholder: ratioText(defaults.thresholdRatio),
+              onChange: event => { setDraft({ ...draft, thresholdRatio: event.target.value }); setNote('') },
+            })),
+          h('div', { className: 'czh-row' },
+            h('span', { className: 'czh-label' }, t('sessionRetain')),
+            h('input', {
+              type: 'text', inputMode: 'decimal', className: 'czh-control',
+              value: draft.retainRatio, disabled: busy, placeholder: ratioText(defaults.retainRatio),
+              onChange: event => { setDraft({ ...draft, retainRatio: event.target.value }); setNote('') },
+            })),
+          h('div', { className: 'czh-hint' }, t('sessionRatioHint')),
+          note === '' ? null : h('div', { className: 'czh-hint' }, note),
+          h('div', { className: 'czh-actions' },
+            h('button', { type: 'button', className: 'czh-btn', disabled: busy, onClick: resetSession }, t('sessionReset')),
+            h('button', { type: 'button', className: 'czh-btn', 'data-emph': 'true', disabled: busy, onClick: save }, busy ? t('saving') : t('sessionSave'))))
+          : null)
+    }
+
+    /** 侧边栏图标的简化版 SVG（收纳/压缩样式）。 */
+    function PanelIcon() {
+      return h('svg', {
+        width: 16,
+        height: 16,
+        viewBox: '0 0 24 24',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.8,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': 'true',
+      },
+        h('path', { d: 'M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4' }),
+        h('path', { d: 'M8 12h8' }))
+    }
+
+    /** 侧边栏主面板：原来设置页里那张表单，整页显示。 */
+    function CompactionPage(props) {
+      return h('div', {
+        style: {
+          boxSizing: 'border-box',
+          height: '100%',
+          overflowY: 'auto',
+          background: 'var(--dsw-alias-bg-base)',
+          color: 'var(--dsw-alias-label-primary)',
+        },
+      }, h('div', { style: { maxWidth: 780, margin: '0 auto', padding: '20px 24px 48px' } },
+        h(CompactionCard, { form: props.form, t: props.t })))
+    }
+
+    const PANEL_ID = 'compaction-zh'
 
     const inject = ['slots', 'locale', 'configForms']
 
@@ -550,19 +1172,42 @@ window.__ModuleLoader__.load({
      */
     function apply(ctx) {
       ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'compaction-zh: dictionaries')
+      ctx.effect(() => {
+        const tag = document.createElement('style')
+        tag.dataset.compactionZh = ''
+        tag.textContent = SESSION_STYLE_TEXT
+        document.head.appendChild(tag)
+        return () => { tag.remove() }
+      }, 'compaction-zh: styles')
       const t = ctx.locale.bind(NS)
       const form = ctx.configForms.get(FORM_NS)
       const injectProps = () => ({ form, t })
 
-      ctx.slots.inject('settings.section', () => ctx.slots.register({
-        name: 'settings.section',
-        id: 'compaction-zh',
-        order: 60,
+      // 主入口：左侧边栏的「压缩模板」面板（设置在设置页里不再放入口）。
+      ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+        name: 'sidebar.panellist',
+        id: PANEL_ID,
+        order: 45,
         label: () => t('title'),
         locale: NS,
-        inject: injectProps,
-      }, CompactionCard))
+      }, PanelIcon))
 
+      ctx.slots.inject('main', () => ctx.slots.register({
+        name: 'main',
+        key: PANEL_ID,
+        locale: NS,
+        inject: injectProps,
+      }, CompactionPage))
+
+      // 输入框右侧：当前会话的压缩设置（模板 + 触发线 + 保留线）。
+      ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
+        name: 'conversation.input.right',
+        id: PANEL_ID,
+        order: 88,
+        inject: () => ({ t }),
+      }, SessionChip))
+
+      // 插件页里的配置入口（次要入口）。
       ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
         name: 'plugins.bundle.config',
         key: BUNDLE,

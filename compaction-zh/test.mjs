@@ -14,7 +14,7 @@ import { join } from 'node:path'
 // 自测绝不能写用户的真实目录（日志、收集到的纪要都在那儿）。先指到临时目录，再加载插件。
 const sandbox = mkdtempSync(join(tmpdir(), 'compaction-zh-test-'))
 process.env.COMPACTION_ZH_DIR = sandbox
-const { apply } = await import('./index.js')
+const { apply, applySessionEvent, __setSessionProjectionForTest, readSummaryBody, writeSummaryBody } = await import('./index.js')
 
 let passed = 0
 let failed = 0
@@ -619,6 +619,137 @@ await test('注入的作用域还没给出 llm 时，退回 ctx.get 也能发请
   assert.equal(originCalled, 0, '不该回退官方')
   assert.equal(calls.length, 1)
   assert.ok(result.summary[0].text.includes('中文摘要正文'))
+})
+
+await test('会话级覆盖的折叠：设、改、清都只追加事件', async () => {
+  let state = applySessionEvent({ templateId: null, thresholdRatio: null, retainRatio: null }, { type: 'plugin:compaction-zh/session', data: { templateId: 'b' } })
+  assert.equal(state.templateId, 'b')
+  state = applySessionEvent(state, { type: 'plugin:compaction-zh/session', data: { thresholdRatio: 0.5 } })
+  assert.equal(state.templateId, 'b')
+  assert.equal(state.thresholdRatio, 0.5)
+  state = applySessionEvent(state, { type: 'plugin:compaction-zh/session', data: { templateId: null, thresholdRatio: null } })
+  assert.equal(state.templateId, null)
+  assert.equal(state.thresholdRatio, null)
+  assert.equal(state.retainRatio, null)
+  // 别的插件的投影事件不碰这份状态
+  assert.equal(applySessionEvent(state, { type: 'other/event', data: { templateId: 'x' } }), state)
+})
+
+await test('会话选了模板时优先用会话的（压过预设/全局）', async () => {
+  const engine = fakeEngine(async () => { throw new Error('不该走到官方') })
+  const { ctx, calls } = presetCtx(engine, SHARED_LIBRARY)
+  __setSessionProjectionForTest({ stateOf: () => ({ templateId: 'b', thresholdRatio: null, retainRatio: null }) })
+  try {
+    apply(ctx, { log: true })
+    await engine.summarize(fakeInput, fakeAgent, undefined)
+  } finally {
+    __setSessionProjectionForTest(undefined)
+  }
+  const instruction = calls[0].messages.at(-1).content[0].text
+  assert.ok(instruction.includes('【共享乙】'), '会话选了乙，应该用乙')
+  const lines = readFileSync(join(sandbox, 'log.jsonl'), 'utf8').trim().split('\n')
+  let last = null
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const row = JSON.parse(lines[i])
+    if (row.mode === 'template') { last = row; break }
+  }
+  assert.ok(last !== null, '应该记了一行 template 日志')
+  assert.equal(last.sessionId, 'session-test')
+  assert.equal(last.templateSource, 'session')
+  assert.equal(typeof last.thresholdRatio, 'number')
+  assert.equal(typeof last.retainRatio, 'number')
+})
+
+await test('会话选的模板不存在：不抛错，回落并告警', async () => {
+  const engine = fakeEngine(async () => { throw new Error('不该走到官方') })
+  const { ctx, calls, warns } = presetCtx(engine, SHARED_LIBRARY)
+  __setSessionProjectionForTest({ stateOf: () => ({ templateId: 'ghost', thresholdRatio: null, retainRatio: null }) })
+  try {
+    apply(ctx, { log: false })
+    await engine.summarize(fakeInput, fakeAgent, undefined)
+  } finally {
+    __setSessionProjectionForTest(undefined)
+  }
+  assert.ok(calls[0].messages.at(-1).content[0].text.includes('【共享甲】'), '应回落到共享当前模板')
+  assert.ok(warns.some(line => line.includes('ghost') && line.includes('不存在')))
+})
+
+await test('会话级两条线：临时套到引擎配置上，finally 还原，retainTokens 互斥清掉', async () => {
+  const seen = []
+  const engine = fakeEngine(async () => ({ summary: [] }))
+  engine.config = { summarizationProvider: '', summarizationModel: '', maxTokens: 8192, thresholdRatio: 0.8, retainTokens: 5000 }
+  const base = engine.config
+  engine.compactPressure = async function compactPressure() {
+    seen.push({ ...this.config })
+    return 'done'
+  }
+  const { ctx } = presetCtx(engine, SHARED_LIBRARY)
+  __setSessionProjectionForTest({ stateOf: () => ({ templateId: null, thresholdRatio: 0.5, retainRatio: 0.3 }) })
+  try {
+    apply(ctx, { log: false })
+    const result = await engine.compactPressure(fakeAgent, {}, undefined, false)
+    assert.equal(result, 'done')
+    assert.equal(seen.length, 1)
+    assert.equal(seen[0].thresholdRatio, 0.5)
+    assert.equal(seen[0].retainRatio, 0.3)
+    assert.equal('retainTokens' in seen[0], false, '会话保留线用的是比例，要清掉 retainTokens')
+    assert.equal(engine.config, base, '调用结束必须还回原来的配置对象')
+  } finally {
+    __setSessionProjectionForTest(undefined)
+  }
+})
+
+await test('会话级两条线不合法时忽略（不抛错、不改配置）', async () => {
+  const seen = []
+  const engine = fakeEngine(async () => ({ summary: [] }))
+  engine.config = { summarizationProvider: '', summarizationModel: '', maxTokens: 8192, thresholdRatio: 0.8, retainRatio: 0.16 }
+  const base = engine.config
+  engine.compactPressure = async function compactPressure() {
+    seen.push({ ...this.config })
+    return 'done'
+  }
+  const { ctx } = presetCtx(engine, SHARED_LIBRARY)
+  __setSessionProjectionForTest({ stateOf: () => ({ templateId: null, thresholdRatio: 1.5, retainRatio: 0.3 }) })
+  try {
+    apply(ctx, { log: false })
+    await engine.compactPressure(fakeAgent, {}, undefined, false)
+    assert.equal(seen[0].thresholdRatio, 0.8, '非法触发线要忽略')
+    assert.equal(seen[0].retainRatio, 0.3, '保留线 0.3 小于生效触发线 0.8，仍然可用')
+    assert.equal(engine.config, base, '调用结束必须还回原来的配置对象')
+  } finally {
+    __setSessionProjectionForTest(undefined)
+  }
+})
+
+await test('dispose 时把 compactPressure 也还原成官方实现', async () => {
+  const engine = fakeEngine(async () => ({ summary: [] }))
+  const originPressure = async function compactPressure() { return 'official' }
+  engine.compactPressure = originPressure
+  const { ctx } = presetCtx(engine, SHARED_LIBRARY)
+  apply(ctx, { log: false })
+  for (const dispose of ctx.__disposers) dispose()
+  assert.equal(engine.compactPressure, originPressure, 'dispose 后应还原 compactPressure')
+})
+
+await test('收集页：纪要全文的读取与写回（编辑后 md 和 index 都更新）', async () => {
+  const index = JSON.parse(readFileSync(join(sandbox, 'summaries', 'index.json'), 'utf8'))
+  assert.ok(Array.isArray(index) && index.length > 0, '需要先有一条收集到的纪要')
+  const time = index[0].time
+  const found = readSummaryBody(time)
+  assert.equal(found.error, undefined, '应该能读到全文')
+  assert.ok(found.body.length > 0, '正文不能为空')
+  const written = writeSummaryBody(time, '改过的纪要全文 ABC')
+  assert.equal(written.error, undefined)
+  const again = readSummaryBody(time)
+  assert.equal(again.body, '改过的纪要全文 ABC', '写回后应读到新正文')
+  const after = JSON.parse(readFileSync(join(sandbox, 'summaries', 'index.json'), 'utf8'))
+  assert.equal(after.find(item => item.time === time).chars, '改过的纪要全文 ABC'.length)
+})
+
+await test('收集页：读一条不存在的纪要返回 404 错误信息，不抛错', async () => {
+  const found = readSummaryBody('not-a-real-time')
+  assert.equal(found.status, 404)
+  assert.ok(typeof found.error === 'string' && found.error.length > 0)
 })
 
 console.log(`\n通过 ${passed}，失败 ${failed}`)
