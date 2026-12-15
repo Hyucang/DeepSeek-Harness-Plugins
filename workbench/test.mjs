@@ -88,6 +88,7 @@ ok(/function kickRing\(id\)/.test(disk), '设置盘：踢下八卦位入口存�
 ok(/data-zkick=/.test(disk), '设置盘：踢位按钮挂在经卦区');
 ok(/clearInterval\(scanTimer\)/.test(disk), '卸载：扫描定时器已清理');
 ok(/if \(destroyed\) return DATA\.sessions;/.test(disk), '卸载：不再重画');
+ok(/entries\.slice\(0, 12\)/.test(clientSrc), '入口：十二支取满十二个');
 ok(/getAnimations \? olds\[oi\]\.getAnimations\(\)/.test(disk), '重画：换 DOM 前读走每圈实际相位');
 ok(/times\.push\(ct - dms\)/.test(disk), '重画：相位 = currentTime − 旧延迟（不丢账）');
 ok(/MOTION_TIMES && MOTION_TIMES\.length === rings\.length/.test(disk), '重画：暂停中的圈按实测相位拨');

@@ -1763,9 +1763,6 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** 朱雀七宿在二十八宿里的起点：井鬼柳星张翼轸。 */
-    const ZHU_QI_START = 21;
-
     /* 槽位外面那层 SlotErrorBoundary 会把出错的面板直接换成空白，还一个字都不说。
        自己先兜一层：出错就在原位写出来，同时寄一份给宿主日志（POST /workbench/log），
        下次再白屏，翻一眼 _idle.jsonl 就知道是哪一行。 */
@@ -1995,13 +1992,13 @@ window.__ModuleLoader__.load({
         [panelList],
       );
 
-      const tools = useMemo(() => {
-        const slots = new Array(28).fill(undefined);
-        entries.slice(0, 7).forEach((item, index) => {
-          slots[ZHU_QI_START + index] = { kind: '', name: item.label, id: item.id };
-        });
-        return slots;
-      }, [entries, t]);
+      /* 十二支入口：一次给满 12 个。原先只取前 7 个，是挂在二十八宿
+         「朱雀七宿」时的遗留 —— 那时一区七宿只能挂七个。搬到十二支后
+         十二个位子都该有入口可坐；数组下标即默认支序（0 子 … 11 亥）。 */
+      const tools = useMemo(
+        () => entries.slice(0, 12).map((item) => ({ kind: '', name: item.label, id: item.id })),
+        [entries],
+      );
 
       const labels = useMemo(() => ({
         top: t('panel'),
