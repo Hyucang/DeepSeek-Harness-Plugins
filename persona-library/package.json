@@ -1,6 +1,6 @@
 {
   "name": "@local/persona-library",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "description": "人格库：多套人格共用一份库，每个会话各自选择、随时切换，下一轮生效。",

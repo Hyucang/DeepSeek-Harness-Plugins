@@ -56,13 +56,14 @@
 - 人格库文件：`~/.dsh/persona-library/library.json`（可用环境变量 `PERSONA_LIBRARY_DIR` 覆盖目录，测试用）。
 - 每会话选择记在会话日志里：事件类型 `plugin:persona-library/selected`，数据 `{ "persona": "<编号>" }`。
   用官方 `appendPluginRecord` 追加（带 `ignorable: true` 标记），所以恢复和 fork 都能保留；重复切换只追加、不删除旧事件。
+  **外部插件事件必须带 `ignorable` 标记**：拿不到官方写入接口或写入抛错时，插件拒绝写入（切换失败并提示），绝不裸追加，否则会话下次启动会拒绝加载。
 - 投影：`sessionProjections` 的 `persona` 单元（stateVersion 1），把上述事件折叠成 `{ selected }`。
 - 恢复/fork：会话日志随会话走，fork 出来的会话继承父会话当时的人格。
 
 ## 界面入口
 
 - 输入框右侧（`conversation.input.right`）：显示当前会话人格名，点开选择，再点一下切换。
-- 左侧栏「人格库」（`sidebar.panellist` + `main`）：新建、编辑、删除、设为默认，并列出各人格正在被多少会话使用。
+- 左侧栏「人格库」（`sidebar.panellist` + `main`）：新建、编辑、删除、设为默认。
 - 命令：`/persona 名称`（按编号或名称匹配），不带参数列出全部人格。
 
 ## 诊断日志（宿主日志里搜 `[persona-library]`）
@@ -73,6 +74,7 @@
 - 命令切换：`[persona-library] 命令切换人格：会话 <session-id> <旧编号> -> <新编号> seq=<序号>`
 - 选到不存在的人格：`[persona-library] 会话 <session-id>：人格 "<编号>" 不存在，回落到默认人格`
 - 人格库文件损坏并重建：`[persona-library] 人格库文件无法解析，已备份到 <备份路径>，并重建默认库：<原因>`
+- 写入接口不可用：`[persona-library] 拿不到官方写入接口 appendPluginRecord（拒绝裸写会话日志）` 或 `[persona-library] 写入会话日志失败，本次未切换：<原因>`
 
 ## 自测
 

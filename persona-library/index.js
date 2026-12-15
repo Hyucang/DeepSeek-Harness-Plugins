@@ -280,13 +280,34 @@ export function __setAppendPluginRecordForTest(fn) {
 
 function appendCandidateSpecifiers() {
   const list = []
-  const resources = typeof process.resourcesPath === 'string' ? process.resourcesPath : ''
-  if (resources !== '') {
-    list.push(pathToFileURL(join(resources, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-session', 'lib', 'index.js')).href)
-    list.push(pathToFileURL(join(resources, 'app.asar.unpacked', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-session', 'lib', 'index.js')).href)
+  const resourcesCandidates = []
+  if (typeof process.resourcesPath === 'string' && process.resourcesPath !== '') {
+    resourcesCandidates.push(process.resourcesPath)
   }
-  list.push('@deepseek-ai/dsh-session')
+  // 兜底：从可执行文件位置推 resources 目录（Electron 作为 Node 运行时 resourcesPath 一般存在）。
+  if (typeof process.execPath === 'string' && process.execPath !== '') {
+    resourcesCandidates.push(join(dirname(process.execPath), 'resources'))
+  }
+  // 官方包在新版把 Session / appendPluginRecord 从 dsh-session 移到了 dsh-session-store；
+  // 两个包名都试，优先当前版本。
+  const packageNames = ['dsh-session-store', 'dsh-session']
+  for (const packageName of packageNames) {
+    for (const resources of resourcesCandidates) {
+      list.push(pathToFileURL(join(resources, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', packageName, 'lib', 'index.js')).href)
+      list.push(pathToFileURL(join(resources, 'app.asar.unpacked', 'dsh', 'node_modules', '@deepseek-ai', packageName, 'lib', 'index.js')).href)
+    }
+  }
+  for (const packageName of packageNames) list.push(`@deepseek-ai/${packageName}`)
   return list
+}
+
+function pickAppendPluginRecord(mod) {
+  if (mod === null || mod === undefined) return null
+  if (typeof mod.appendPluginRecord === 'function') return mod.appendPluginRecord
+  if (mod.default !== null && mod.default !== undefined && typeof mod.default.appendPluginRecord === 'function') {
+    return mod.default.appendPluginRecord
+  }
+  return null
 }
 
 /**
@@ -300,8 +321,9 @@ export async function loadAppendPluginRecord() {
     for (const spec of appendCandidateSpecifiers()) {
       try {
         const mod = await import(spec)
-        if (mod !== null && mod !== undefined && typeof mod.appendPluginRecord === 'function') {
-          appendPluginRecordImpl = mod.appendPluginRecord
+        const fn = pickAppendPluginRecord(mod)
+        if (fn !== null) {
+          appendPluginRecordImpl = fn
           return appendPluginRecordImpl
         }
       } catch {
@@ -310,22 +332,31 @@ export async function loadAppendPluginRecord() {
     }
     return null
   })()
-  return appendModulePromise
+  const result = await appendModulePromise
+  if (result === null) appendModulePromise = null // 失败不永久缓存，后续可重试
+  return result
 }
 
 /**
  * 往会话日志追加一条人格选择事件。
- * @returns {{seq: number|undefined, fallback: boolean}}
+ * 只走官方 appendPluginRecord：拿不到它、或它抛错时绝不裸写 session.append
+ * （裸追加的未知事件没有 ignorable 标记，会让整个会话下次启动时拒绝加载）。
+ * @returns {{ok: true, seq: number} | {ok: false, reason: string}}
  */
 export function appendSelectionEvent(session, personaId, logger) {
-  if (typeof appendPluginRecordImpl === 'function') {
-    const seq = appendPluginRecordImpl(session, SELECTION_EVENT_TYPE, { persona: personaId })
-    return { seq, fallback: false }
+  if (typeof appendPluginRecordImpl !== 'function') {
+    const reason = '拿不到官方写入接口 appendPluginRecord（拒绝裸写会话日志）'
+    logger?.warn?.(`${LOG_PREFIX}${reason}`)
+    return { ok: false, reason }
   }
-  // 理论上桌面端一定能拿到 appendPluginRecord；这里兜底只为不让切换功能整个失败。
-  logger?.warn?.(`${LOG_PREFIX}拿不到 appendPluginRecord，退回普通追加（重启后可能无法恢复人格）`)
-  session.append(SELECTION_EVENT_TYPE, { persona: personaId })
-  return { seq: undefined, fallback: true }
+  try {
+    const seq = appendPluginRecordImpl(session, SELECTION_EVENT_TYPE, { persona: personaId })
+    return { ok: true, seq }
+  } catch (error) {
+    const reason = errorMessage(error)
+    logger?.warn?.(`${LOG_PREFIX}写入会话日志失败，本次未切换：${reason}`)
+    return { ok: false, reason }
+  }
 }
 
 /* ───────────────────────── 小工具 ───────────────────────── */
@@ -431,7 +462,7 @@ async function start(ctx, config) {
   try {
     const fn = await loadAppendPluginRecord()
     if (typeof fn !== 'function') {
-      warnThrottled('append-loader', logger, '未找到 appendPluginRecord（外部会话日志事件将无法保留）')
+      warnThrottled('append-loader', logger, '未找到 appendPluginRecord（人格切换会被拒绝，不会裸写会话日志）')
     }
   } catch {
     /* 警告已在内部吞掉 */
@@ -585,8 +616,11 @@ async function start(ctx, config) {
             }
             if (session === undefined) return { kind: 'error', text: '人格库：当前没有可切换的会话。' }
             const before = current.persona?.id ?? ''
-            const { seq, fallback } = appendSelectionEvent(session, hit.id, logger)
-            logLine(logger, `命令切换人格：会话 ${session.id} ${before || '(默认)'} -> ${hit.id}${fallback ? '（降级追加）' : ` seq=${seq}`}`)
+            const result = appendSelectionEvent(session, hit.id, logger)
+            if (!result.ok) {
+              return { kind: 'error', text: `人格库：无法写入会话日志，本次未切换（原因：${result.reason}）` }
+            }
+            logLine(logger, `命令切换人格：会话 ${session.id} ${before || '(默认)'} -> ${hit.id} seq=${result.seq}`)
             return { kind: 'success', text: `已切换人格：${hit.name}（下一轮生效）` }
           } catch (error) {
             return { kind: 'error', text: `人格库操作失败：${errorMessage(error)}` }
@@ -823,39 +857,13 @@ async function start(ctx, config) {
             return
           }
           const before = selectedIdOf(session) || '(默认)'
-          const { seq, fallback } = appendSelectionEvent(session, target.id, logger)
-          logLine(logger, `切换人格：会话 ${session.id} ${before} -> ${target.id}${fallback ? '（降级追加）' : ` seq=${seq}`}`)
-          sendJson(res, 200, { ok: true, personaId: target.id, personaName: target.name, seq, event: SELECTION_EVENT_TYPE })
-        }),
-      }))
-
-      /* 各会话当前用哪套人格（侧边栏可选展示） */
-      disposers.push(webServer.register({
-        kind: 'exact',
-        path: '/persona-library/sessions',
-        handler: wrap(async (req, res) => {
-          if (!guard(req, res)) return
-          const runtime = currentRuntime()
-          const lib = readForWarning((message) => logLine(logger, message))
-          const list = []
-          try {
-            const sessions = typeof ctx.get === 'function' ? ctx.get('sessions') : undefined
-            if (sessions !== undefined && sessions !== null && typeof sessions.list === 'function') {
-              for (const session of sessions.list()) {
-                const selectedId = selectedIdOf(session)
-                const resolved = resolvePersona(lib, { presetDefault: runtime?.presetDefault ?? '', selectedId })
-                list.push({
-                  id: String(session.id),
-                  personaId: resolved.persona?.id ?? '',
-                  personaName: resolved.persona?.name ?? '',
-                  selectedId: resolved.selectedId,
-                })
-              }
-            }
-          } catch {
-            /* 列表读不到就返回空 */
+          const result = appendSelectionEvent(session, target.id, logger)
+          if (!result.ok) {
+            sendJson(res, 503, { ok: false, reason: `无法写入会话日志：${result.reason}` })
+            return
           }
-          sendJson(res, 200, { ok: true, sessions: list })
+          logLine(logger, `切换人格：会话 ${session.id} ${before} -> ${target.id} seq=${result.seq}`)
+          sendJson(res, 200, { ok: true, personaId: target.id, personaName: target.name, seq: result.seq, event: SELECTION_EVENT_TYPE })
         }),
       }))
 

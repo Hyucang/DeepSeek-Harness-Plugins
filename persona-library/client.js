@@ -34,7 +34,6 @@ window.__ModuleLoader__.load({
       setDefault: '设为默认',
       defaultMark: '默认',
       presetDefaultMark: '预设默认',
-      inUse: '{n} 个会话在用',
       countPrefix: '前缀 {n} 字',
       countSuffix: '后缀 {n} 字',
       delete: '删除',
@@ -55,14 +54,13 @@ window.__ModuleLoader__.load({
       saved: '已保存，下一次组装生效。',
       deleted: '已删除。',
       defaultSet: '已设为默认。',
-      sessionsTitle: '各人格正在使用的会话',
-      noSessions: '还没有会话使用人格库。',
       errorPrefix: '操作失败：',
       empty: '人格库是空的',
       personasCount: '共 {n} 套人格',
       noPrefix: '（前缀空）',
       noSuffix: '（后缀空）',
       switchFailed: '切换失败：',
+      rowHint: '双击编辑，右键可设为默认或删除',
     }
     const en = {
       nav: 'Persona Library',
@@ -80,7 +78,6 @@ window.__ModuleLoader__.load({
       setDefault: 'Set default',
       defaultMark: 'Default',
       presetDefaultMark: 'Preset default',
-      inUse: '{n} session(s) using',
       countPrefix: 'Prefix {n} chars',
       countSuffix: 'Suffix {n} chars',
       delete: 'Delete',
@@ -101,14 +98,13 @@ window.__ModuleLoader__.load({
       saved: 'Saved; applies on the next assembly.',
       deleted: 'Deleted.',
       defaultSet: 'Set as default.',
-      sessionsTitle: 'Sessions per persona',
-      noSessions: 'No session is using the library yet.',
       errorPrefix: 'Failed: ',
       empty: 'The persona library is empty',
       personasCount: '{n} persona(s)',
       noPrefix: '(empty prefix)',
       noSuffix: '(empty suffix)',
       switchFailed: 'Switch failed: ',
+      rowHint: 'Double-click to edit; right-click for default or delete',
     }
 
     let runtime = { t: (key) => key }
@@ -150,7 +146,6 @@ window.__ModuleLoader__.load({
       setDefault: '/persona-library/default',
       session: '/persona-library/session',
       select: '/persona-library/select',
-      sessions: '/persona-library/sessions',
     }
 
     async function apiGet(path, params, write = false) {
@@ -204,12 +199,19 @@ window.__ModuleLoader__.load({
         'padding:6px 8px;border:0;border-radius:var(--dsw-radius-md);background:transparent;color:var(--dsw-alias-label-primary);' +
         'font:inherit;font-size:13px;line-height:20px;text-align:left;cursor:pointer}',
       '.pl-item:hover{background:var(--dsw-alias-interactive-bg-hover)}',
+      '.pl-item:disabled{opacity:.45;cursor:default}',
+      '.pl-item:disabled:hover{background:transparent}',
       '.pl-item:focus-visible{outline:none;box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary))}',
       '.pl-itemName{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.pl-item[data-current="true"] .pl-itemName{font-weight:600;color:var(--dsw-alias-brand-primary)}',
       '.pl-tag{flex:none;padding:1px 6px;border-radius:var(--dsw-radius-sm);font-size:11px;line-height:16px;' +
         'color:var(--dsw-alias-label-tertiary);background:var(--dsw-alias-bg-layer-2)}',
       '.pl-menuNote{padding:6px 8px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
+      '.pl-ctxMenu{position:fixed;z-index:80;min-width:160px;max-width:260px;box-sizing:border-box;padding:4px;border:0;' +
+        'border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);' +
+        '-webkit-backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-prominent)}',
+      '.pl-ctxHead{padding:6px 8px 4px;font-size:11px;font-weight:500;line-height:16px;color:var(--dsw-alias-label-tertiary);' +
+        'overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
 
       '.pl-page{box-sizing:border-box;height:100%;overflow-y:auto;background:var(--dsw-alias-bg-base);' +
         'color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;-webkit-font-smoothing:antialiased}',
@@ -229,7 +231,8 @@ window.__ModuleLoader__.load({
 
       '.pl-list{display:flex;flex-direction:column;gap:8px}',
       '.pl-persona{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border-radius:var(--dsw-radius-md);' +
-        'background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l1)}',
+        'background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l1);cursor:default;transition:background .12s ease}',
+      '.pl-persona:hover{background:var(--dsw-alias-interactive-bg-hover)}',
       '.pl-personaMain{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}',
       '.pl-personaName{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:600;font-size:13px;line-height:20px}',
       '.pl-personaMeta{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
@@ -431,20 +434,17 @@ window.__ModuleLoader__.load({
     function PersonaPage() {
       const t = runtime.t
       const [data, setData] = React.useState(null)
-      const [sessions, setSessions] = React.useState([])
       const [editing, setEditing] = React.useState(null)
+      const [menu, setMenu] = React.useState(null)
       const [busy, setBusy] = React.useState(false)
       const [note, setNote] = React.useState({ text: '', error: false })
       const aliveRef = React.useRef(true)
+      const menuRef = React.useRef(null)
 
       const loadAll = React.useCallback(() => {
-        return Promise.all([
-          apiGet(API.library),
-          apiGet(API.sessions).catch(() => ({ sessions: [] })),
-        ]).then(([lib, sess]) => {
+        return apiGet(API.library).then((lib) => {
           if (!aliveRef.current) return
           setData(lib)
-          setSessions(Array.isArray(sess?.sessions) ? sess.sessions : [])
         }).catch((cause) => {
           if (!aliveRef.current) return
           setNote({ text: `${t('errorPrefix')}${cause?.message !== undefined ? String(cause.message) : String(cause)}`, error: true })
@@ -470,9 +470,30 @@ window.__ModuleLoader__.load({
       const libraryDefault = data?.libraryDefault ?? ''
       const presetDefault = data?.presetDefault ?? ''
 
-      const usageCount = (personaId) => sessions.filter(item => item.personaId === personaId).length
+      React.useEffect(() => {
+        if (menu === null) return undefined
+        const onPointer = (event) => {
+          const node = menuRef.current
+          if (node !== null && event.target instanceof Node && !node.contains(event.target)) setMenu(null)
+        }
+        const onKey = (event) => {
+          if (event.key === 'Escape') setMenu(null)
+        }
+        const onScroll = () => setMenu(null)
+        document.addEventListener('pointerdown', onPointer, true)
+        document.addEventListener('keydown', onKey)
+        window.addEventListener('resize', onScroll)
+        window.addEventListener('scroll', onScroll, true)
+        return () => {
+          document.removeEventListener('pointerdown', onPointer, true)
+          document.removeEventListener('keydown', onKey)
+          window.removeEventListener('resize', onScroll)
+          window.removeEventListener('scroll', onScroll, true)
+        }
+      }, [menu])
 
       const beginEdit = (persona) => {
+        setMenu(null)
         setNote({ text: '', error: false })
         setEditing({
           id: persona.id,
@@ -523,7 +544,17 @@ window.__ModuleLoader__.load({
           })
       }
 
+      const openMenu = (event, persona) => {
+        event.preventDefault()
+        const width = 190
+        const height = 150
+        const x = Math.max(4, Math.min(event.clientX, window.innerWidth - width - 4))
+        const y = Math.max(4, Math.min(event.clientY, window.innerHeight - height - 4))
+        setMenu({ x, y, personaId: persona.id })
+      }
+
       const remove = (persona) => {
+        setMenu(null)
         if (busy) return
         if (typeof window.confirm === 'function' && !window.confirm(t('confirmDelete', { name: persona.name }))) return
         setBusy(true)
@@ -546,6 +577,7 @@ window.__ModuleLoader__.load({
       }
 
       const makeDefault = (persona) => {
+        setMenu(null)
         if (busy) return
         setBusy(true)
         setNote({ text: '', error: false })
@@ -592,35 +624,34 @@ window.__ModuleLoader__.load({
         : h('div', { className: 'pl-list' }, personas.map((persona) => {
             const isLibraryDefault = persona.id === libraryDefault
             const isPresetDefault = persona.id === data?.defaultPersona && (presetDefault !== '' || !isLibraryDefault)
-            const used = usageCount(persona.id)
-            return h('div', { key: persona.id, className: 'pl-persona' },
-              h('div', { className: 'pl-personaMain' },
-                h('div', { className: 'pl-personaName' },
-                  h('span', null, persona.name),
-                  isLibraryDefault ? h('span', { className: 'pl-tag' }, t('defaultMark')) : null,
-                  presetDefault !== '' && isPresetDefault ? h('span', { className: 'pl-tag' }, t('presetDefaultMark')) : null),
-                h('div', { className: 'pl-personaMeta' },
-                  `${t('countPrefix', { n: persona.prefix.length })} · ${t('countSuffix', { n: persona.suffix.length })}` +
-                  (used > 0 ? ` · ${t('inUse', { n: used })}` : '')),
-                persona.complete === true || persona.includeRuntimeContext === false
-                  ? h('div', { className: 'pl-personaMeta' },
-                      [
-                        persona.complete === true ? t('complete') : '',
-                        persona.includeRuntimeContext === false ? `${t('includeRuntimeContext')}：${t('cancel')}` : '',
-                      ].filter(Boolean).join(' · '))
-                  : null),
-              h('div', { className: 'pl-personaActions' },
-                h('button', { type: 'button', className: 'pl-btn', onClick: () => beginEdit(persona) }, t('edit')),
-                isLibraryDefault
-                  ? null
-                  : h('button', { type: 'button', className: 'pl-btn', disabled: busy, onClick: () => makeDefault(persona) }, t('setDefault')),
-                h('button', {
-                  type: 'button',
-                  className: 'pl-btn',
-                  disabled: busy || personas.length <= 1,
-                  title: personas.length <= 1 ? t('errorPrefix') : '',
-                  onClick: () => remove(persona),
-                }, t('delete'))))
+            return h('div', {
+              key: persona.id,
+              className: 'pl-persona',
+              title: t('rowHint'),
+              tabIndex: 0,
+              onDoubleClick: () => beginEdit(persona),
+              onContextMenu: (event) => openMenu(event, persona),
+              onKeyDown: (event) => {
+                if (event.key === 'Enter' || event.key === 'F2') {
+                  event.preventDefault()
+                  beginEdit(persona)
+                }
+              },
+            },
+            h('div', { className: 'pl-personaMain' },
+              h('div', { className: 'pl-personaName' },
+                h('span', null, persona.name),
+                isLibraryDefault ? h('span', { className: 'pl-tag' }, t('defaultMark')) : null,
+                presetDefault !== '' && isPresetDefault ? h('span', { className: 'pl-tag' }, t('presetDefaultMark')) : null),
+              h('div', { className: 'pl-personaMeta' },
+                `${t('countPrefix', { n: persona.prefix.length })} · ${t('countSuffix', { n: persona.suffix.length })}`),
+              persona.complete === true || persona.includeRuntimeContext === false
+                ? h('div', { className: 'pl-personaMeta' },
+                    [
+                      persona.complete === true ? t('complete') : '',
+                      persona.includeRuntimeContext === false ? `${t('includeRuntimeContext')}：${t('cancel')}` : '',
+                    ].filter(Boolean).join(' · '))
+                : null))
           }))
 
       const editor = editing === null
@@ -677,13 +708,37 @@ window.__ModuleLoader__.load({
                 busy ? t('saving') : t('save')),
               h('button', { type: 'button', className: 'pl-btn', disabled: busy, onClick: () => setEditing(null) }, t('cancel'))))
 
-      const sessionsBlock = h('div', { className: 'pl-sessions' },
-        h('div', { className: 'pl-sectionTitle' }, t('sessionsTitle')),
-        sessions.length === 0
-          ? h('div', { className: 'pl-hint' }, t('noSessions'))
-          : sessions.map((item) => h('div', { key: item.id, className: 'pl-sessionRow' },
-              h('span', { className: 'pl-sessionId', title: item.id }, item.id),
-              h('span', { className: 'pl-tag' }, item.personaName !== '' ? item.personaName : item.personaId))))
+      const menuPersona = menu === null ? undefined : personas.find(persona => persona.id === menu.personaId)
+      const menuView = menu !== null && menuPersona !== undefined
+        ? h('div', {
+            className: 'pl-ctxMenu',
+            ref: menuRef,
+            role: 'menu',
+            style: { left: `${menu.x}px`, top: `${menu.y}px` },
+            onContextMenu: (event) => event.preventDefault(),
+          },
+          h('div', { className: 'pl-ctxHead' }, menuPersona.name),
+          h('button', {
+            type: 'button',
+            role: 'menuitem',
+            className: 'pl-item',
+            onClick: () => beginEdit(menuPersona),
+          }, t('edit')),
+          h('button', {
+            type: 'button',
+            role: 'menuitem',
+            className: 'pl-item',
+            disabled: busy || menuPersona.id === libraryDefault,
+            onClick: () => makeDefault(menuPersona),
+          }, t('setDefault')),
+          h('button', {
+            type: 'button',
+            role: 'menuitem',
+            className: 'pl-item',
+            disabled: busy || personas.length <= 1,
+            onClick: () => remove(menuPersona),
+          }, t('delete')))
+        : null
 
       return h('div', { className: 'pl-page' },
         h('div', { className: 'pl-shell' },
@@ -691,8 +746,8 @@ window.__ModuleLoader__.load({
           noteLine,
           sectionHead,
           rows,
-          editor,
-          sessionsBlock))
+          editor),
+        menuView)
     }
 
     function PanelIcon() {

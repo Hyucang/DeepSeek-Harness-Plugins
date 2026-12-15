@@ -57,11 +57,12 @@ class FakeSession {
 }
 
 // appendPluginRecord 替身：按官方形态写一条带 ignorable 标记的事件。
-__setAppendPluginRecordForTest((session, type, data) => {
+function workingAppendPluginRecord(session, type, data) {
   const event = { type, seq: session.events.length, time: Date.now(), data: structuredClone(data), ignorable: true }
   session.events.push(event)
   return event.seq
-})
+}
+__setAppendPluginRecordForTest(workingAppendPluginRecord)
 
 const sessions = []
 
@@ -418,6 +419,42 @@ check('插件注册了界面接口', host.routes.has('/persona-library/library')
   const info = await h.callRoute('/persona-library/session', { id: 'session-cmd' })
   check('会话信息接口返回当前人格', info.status === 200 && info.body?.personaId === 'jia' && info.body?.personas?.length >= 3)
 
+  // 拿不到 appendPluginRecord：绝不裸写会话日志，返回失败信号
+  {
+    const sFail = new FakeSession('session-fail-no-append')
+    sessions.push(sFail)
+    let appendCalls = 0
+    const originalAppend = sFail.append.bind(sFail)
+    sFail.append = (...args) => {
+      appendCalls += 1
+      return originalAppend(...args)
+    }
+    __setAppendPluginRecordForTest(null)
+    const warnList = []
+    const failed = appendSelectionEvent(sFail, 'jia', { warn: message => warnList.push(String(message)) })
+    check('拿不到 appendPluginRecord 时 appendSelectionEvent 返回失败', failed.ok === false && String(failed.reason).includes('appendPluginRecord'))
+    check('拿不到 appendPluginRecord 时不裸写、不新增事件', appendCalls === 0 && sFail.events.length === 0)
+    check('拿不到 appendPluginRecord 时记警告日志', warnList.some(line => line.includes('appendPluginRecord')))
+
+    const routeFail = await h.callRoute('/persona-library/select', { id: 'session-fail-no-append', persona: 'jia' }, { write: true })
+    check('拿不到 appendPluginRecord 时 select 路由返回 503 且不写日志', routeFail.status === 503 && routeFail.body?.ok === false && appendCalls === 0 && sFail.events.length === 0)
+    check('select 路由失败原因带「无法写入会话日志」', String(routeFail.body?.reason).includes('无法写入会话日志'))
+
+    const cmdFail = command.handler({ agent: { session: sFail }, rawInput: '甲', attachments: [] })
+    check('拿不到 appendPluginRecord 时 /persona 命令报错且不写日志', cmdFail.kind === 'error' && cmdFail.text.includes('无法写入会话日志') && appendCalls === 0 && sFail.events.length === 0)
+
+    // appendPluginRecord 抛错：同样不裸写、返回失败
+    __setAppendPluginRecordForTest(() => { throw new Error('boom-append') })
+    const warnList2 = []
+    const thrown = appendSelectionEvent(sFail, 'jia', { warn: message => warnList2.push(String(message)) })
+    check('appendPluginRecord 抛错时返回失败并带原因', thrown.ok === false && String(thrown.reason).includes('boom-append'))
+    check('appendPluginRecord 抛错时不裸写、不新增事件', appendCalls === 0 && sFail.events.length === 0)
+    check('appendPluginRecord 抛错时记警告日志', warnList2.some(line => line.includes('boom-append')))
+    const cmdThrow = command.handler({ agent: { session: sFail }, rawInput: '甲', attachments: [] })
+    check('appendPluginRecord 抛错时 /persona 命令报错且不写日志', cmdThrow.kind === 'error' && cmdThrow.text.includes('无法写入会话日志') && appendCalls === 0 && sFail.events.length === 0)
+    __setAppendPluginRecordForTest(workingAppendPluginRecord)
+  }
+
   // 坏掉的人格编号：不抛错，回落默认并警告
   const sBad = new FakeSession('session-bad')
   sBad.append(SELECTION_EVENT_TYPE, { persona: '不存在的编号' })
@@ -427,9 +464,6 @@ check('插件注册了界面接口', host.routes.has('/persona-library/library')
   check('验收：选到不存在的人格不抛错并回落默认', badAssembled.prefix.includes('你是 {{model}}'))
   check('验收：选到不存在的人格有警告日志', h.warnings.length > warnedBefore && h.warnings.some(line => line.includes('不存在')))
 
-  // 会话列表接口
-  const sessList = await h.callRoute('/persona-library/sessions')
-  check('会话使用情况接口可用', sessList.status === 200 && Array.isArray(sessList.body?.sessions) && sessList.body.sessions.some(item => item.id === 'session-cmd' && item.personaId === 'jia'))
 }
 
 /* ───────────── 人格库文件损坏恢复 ───────────── */
