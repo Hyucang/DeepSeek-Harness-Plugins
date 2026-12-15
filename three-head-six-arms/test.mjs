@@ -226,10 +226,39 @@ const skills = applySkills(ctx, {
   sessionOnSkills: (value) => session.onSkillNames(value),
   allSessionOffSkills: () => session.allOffSkillNames(),
 })
+
+/** 会话面板拿到的服务器卡片：跟 MCP 页同一份，含没工具、未连接的那台。 */
+const serverCardViews = async () => [
+  {
+    id: 'demo-entry',
+    name: 'demo',
+    toolCount: 2,
+    status: 'connected',
+    transport: 'stdio',
+    url: null,
+    command: 'demo-cmd',
+    args: ['--demo'],
+    disabled: disabledServers.includes('demo'),
+    hidden: hiddenMcpTools.length > 0,
+  },
+  {
+    id: 'idle-entry',
+    name: 'idle',
+    toolCount: 0,
+    status: 'offline',
+    transport: 'streamable-http',
+    url: 'http://127.0.0.1:9999/mcp',
+    command: null,
+    args: [],
+    disabled: false,
+    hidden: false,
+  },
+]
 session.attach({
   tools,
   skills,
   hiddenToolNames: () => hiddenMcpTools,
+  serverCards: serverCardViews,
   resync: async () => {
     await tools.resyncGates()
     skills.resync()
@@ -248,7 +277,12 @@ assert.equal(first.body.ok, true)
 assert.equal(first.body.live, true)
 assert.deepEqual(first.body.policy.offTools, ['alpha'], '旧插件的会话开关要搬过来')
 assert.equal(first.body.catalog.tools.length, 4)
-assert.equal(first.body.catalog.mcp.length, 1, 'MCP 工具按服务器归组')
+assert.equal(first.body.catalog.mcp.length, 2, '会话面板按服务器卡片列，没工具的那台也要在')
+const idleServer = first.body.catalog.mcp.find((entry) => entry.server === 'idle')
+assert.ok(idleServer !== undefined, '未连接的服务器不能被漏掉')
+assert.equal(idleServer.status, 'offline', '未连接状态要带给会话面板')
+assert.equal(idleServer.count, 0, '没工具的服务器工具数为 0')
+assert.equal(idleServer.url, 'http://127.0.0.1:9999/mcp', '地址也带给会话面板')
 
 // 三分类：MCP 按前缀，官方按名单，其余算插件。
 const alphaCategory = first.body.catalog.tools.find((tool) => tool.name === 'alpha')
@@ -334,6 +368,11 @@ assert.equal(
   false,
   '停用的服务器，其工具要从列表消失',
 )
+// 会话面板也要跟着标成「已停用」，开关直接禁用。
+const afterDisableView = await call('/six-arms/session/state', { query: { session: 's1' } })
+const disabledDemo = afterDisableView.body.catalog.mcp.find((entry) => entry.server === 'demo')
+assert.equal(disabledDemo.disabled, true, '停用的服务器在会话面板里要标出来')
+assert.equal(disabledDemo.enabled, false, '停用的服务器在会话面板里不可开')
 disabledServers.length = 0
 
 /* ─────────────────────────── 5. 全局重开不拆会话影子 ─────────────────────────── */

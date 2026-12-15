@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Quick restart DSH",
+    "description": "A loop-arrow button in the window title bar restarts the whole app in one click."
+  }
+}

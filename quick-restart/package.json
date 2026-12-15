@@ -1,17 +1,19 @@
 {
   "name": "@local/quick-restart",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
-  "description": "临时小插件：输入框旁边一个按钮，点一下自动重启 DSH。",
+  "description": "临时小插件：窗口标题栏菜单里一个循环箭头按钮，点一下重启整个 DSH。",
   "exports": {
     ".": "./index.js",
-    "./client": "./client.js"
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json"
   },
   "files": [
     "index.js",
     "client.js",
-    "cordis.patch.yml"
+    "cordis.patch.yml",
+    "locale/*.json"
   ],
   "dsh": {
     "bundle": {

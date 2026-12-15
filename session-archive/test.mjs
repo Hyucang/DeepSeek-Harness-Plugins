@@ -5,7 +5,7 @@
  *   node test.mjs
  */
 
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 const sandbox = join(
@@ -21,9 +21,96 @@ const skillDir = join(sandbox, '.dsh', 'skills', 'project-handoff')
 await mkdir(skillDir, { recursive: true })
 await writeFile(
   join(skillDir, 'SKILL.md'),
-  '---\nname: project-handoff\ndescription: test\n---\n\n# 项目交接书\n\n按八块写。\n',
+  [
+    '---',
+    'name: project-handoff',
+    'description: test',
+    '---',
+    '',
+    '# 项目交接书',
+    '',
+    '按九节写。',
+    '',
+    '## 输出模板',
+    '',
+    '```markdown',
+    '# <项目名> 交接书',
+    '',
+    '> 原会话：<sessionId>　整理时间：<时间>　工作目录：<路径>',
+    '',
+    '## 一、项目快照',
+    '## 二、现在在哪儿',
+    '## 三、需求与演变',
+    '## 四、已定的决策',
+    '## 五、走过的路',
+    '## 六、关键文件',
+    '## 七、边界与禁忌',
+    '## 八、下一步',
+    '## 九、未确认',
+    '```',
+    '',
+  ].join('\n'),
   'utf8',
 )
+
+const HANDOFF_DIR = join(sandbox, '.dsh', 'session-archive', 'handoff')
+
+/** 假模型产出的交接书：九节齐全、够长，用来验「读文件」这条路。 */
+const FILE_BRIEF = `# 会话存档插件 交接书
+
+> 原会话：session-old-1　整理时间：2026-11-26 10:00　工作目录：E:/DeepSeek插件
+
+## 一、项目快照
+- 在做什么：做一个会话存档插件，把一条长会话整理成可交接的项目交接书。
+- 给谁用：给要换新会话继续干活的人。
+- 现在能不能用：能用，存档、接档、回原档三条路都跑通。
+
+## 二、现在在哪儿
+- 整体状态：可用。
+- 最近停在哪：刚把交接书改成由子智能体直接写文件。
+
+## 三、需求与演变
+- 最初：把会话存下来，别丢。
+- 变更：从「结构化清单」改成「像有记忆一样的交接书」。
+- 现在要的：读完就能接着干。
+
+## 四、已定的决策
+- 决定：交接书由 fork 子智能体写文件 —— 因为主会话转述会压缩内容。
+- 付出的代价：多一次文件读写。
+
+## 五、走过的路
+1. 先做了结构化提取，发现信息不够。
+2. 改成模型整理，但在会话里转述，出现丢内容。
+
+## 六、关键文件
+- \`session-archive/index.js\` —— Host 半，存档与接档。
+- \`session-archive/client.js\` —— 面板与按钮。
+
+## 七、边界与禁忌
+- 不能碰：archives.json 只能通过 writeAtomic 写，直接覆盖会丢别人刚写的条目。
+- 必须守：所有路由都要带 x-dsh-client 头。
+- 已知的坑：先截断再重排，否则谱上会留空号；开卷时 kuan 的定位要跟着棋盘实际边长走。
+- 已知的坑：预设在 readSurface 里可能读不到，要回落到会话缓存文件。
+
+## 八、下一步
+1. 给结果加质量校验。具体到 inspectBrief()。
+2. 用户最后一句是「真正的需求在这里」，这条还没落地。
+
+## 八点五、补充说明
+- 交接书由 fork 子智能体直接写进文件，插件读文件，不再从聊天记录里截取。
+- 这条链路上任何一步断了都要报错，不生成低质量的替代品。
+- 同一会话重复点按钮会复用同一个任务，不会投两条指令进去。
+- 存档落盘前会做一次体检：章节是否齐全、字数是否合理、有没有混进转述残留。
+
+## 九、未确认
+- 未确认：自动审查在某些环境下是否可用，没验证。
+`
+
+/** 模拟模型把交接书写进文件（新链路的主路径）。 */
+async function writeFakeBrief(sessionId) {
+  await mkdir(HANDOFF_DIR, { recursive: true })
+  await writeFile(join(HANDOFF_DIR, `${sessionId}.md`), FILE_BRIEF, 'utf8')
+}
 
 let failures = 0
 function check(label, condition, extra) {
@@ -116,6 +203,8 @@ const EVENTS = EVENTS_RAW.map((event, index) => ({ ...event, seq: index + 1 }))
 
 const controllerCalls = []
 const permissionCalls = []
+const titleCalls = []
+const liveSessions = new Map()
 const services = {
   sessionQuery: {
     async readSurface() {
@@ -137,10 +226,16 @@ const services = {
   sessionController: {
     async create(options) {
       controllerCalls.push(['create', options])
-      return { sessionId: 'session-new-1' }
+      const sessionId = 'session-new-1'
+      liveSessions.set(sessionId, { id: sessionId })
+      return { sessionId }
     },
     async prompt(options) {
       controllerCalls.push(['prompt', options])
+      // 新链路：模型把交接书写进文件，插件读文件。
+      if (String(options?.content?.[0]?.text ?? '').includes('项目交接整理任务')) {
+        await writeFakeBrief(String(options.sessionId ?? ''))
+      }
     },
     async list() {
       // 会话列表直接带着归属：存档要能从这儿认出工作区。
@@ -184,6 +279,18 @@ const services = {
       return { session: { id: sessionId } }
     },
   },
+  // 接档时插件会主动把会话标题钉成存档名，绕开 DSH 按首条消息拼标题的兜底。
+  sessions: {
+    get(id) {
+      return liveSessions.get(id)
+    },
+  },
+  sessionTitle: {
+    rename(session, title) {
+      titleCalls.push([session?.id ?? '', title])
+      return { title }
+    },
+  },
   agentPresets: {
     async list() {
       return [
@@ -219,7 +326,7 @@ check('有 apply', typeof mod.apply === 'function')
 check('inject 含 webServer', Array.isArray(mod.inject) && mod.inject.includes('webServer'))
 check('inject 含 sessionController', mod.inject.includes('sessionController'))
 
-mod.apply(ctx, { useModel: false })
+mod.apply(ctx, { useModel: true, autoArchive: false })
 
 console.log('\n[2] 路由注册')
 for (const route of [
@@ -284,7 +391,7 @@ async function saveAndWait(sessionId, map = handlers, extra = '') {
   const start = await call('/session-archive/save', `session=${encodeURIComponent(sessionId)}${extra}`, map)
   const jobId = start.body.jobId
   if (typeof jobId !== 'string' || jobId === '') return { start, job: null }
-  for (let i = 0; i < 300; i += 1) {
+  for (let i = 0; i < 900; i += 1) {
     await new Promise((resolve) => setTimeout(resolve, 20))
     const probe = await call('/session-archive/job', `id=${encodeURIComponent(jobId)}`, map)
     if (probe.body.state === 'done' || probe.body.state === 'failed') return { start, job: probe.body }
@@ -295,7 +402,7 @@ async function saveAndWait(sessionId, map = handlers, extra = '') {
 console.log('\n[3] 存档（异步任务）')
 const s3 = await saveAndWait('session-old-1')
 check('立刻返回 202 和任务号', s3.start.status === 202 && typeof s3.start.body.jobId === 'string', s3.start.status)
-check('后台任务跑完', s3.job?.state === 'done', s3.job?.state)
+check('后台任务跑完', s3.job?.state === 'done', `${s3.job?.state} / ${s3.job?.error} / ${s3.job?.detail}`)
 const saved = { body: s3.job }
 let archiveId = saved.body?.archive?.id ?? ''
 check('拿到存档 id', archiveId !== '')
@@ -303,21 +410,16 @@ check('标题取到了', saved.body.archive?.title === '会话存档插件', sav
 check('记下了工作区', saved.body.archive?.workspaceId === 'ws-1', saved.body.archive?.workspaceId)
 
 const brief = String(saved.body.archive?.brief ?? '')
-check('正文含背景段', brief.includes('背景与目标'))
-check('结构化路径抓到了用户原话', brief.includes('做一个会话存档插件'))
+check('交接书来自模型写的文件', saved.body.archive?.briefSource === 'file', saved.body.archive?.briefSource)
+check('正文是文件里的那一份', brief.startsWith('# 会话存档插件 交接书'), brief.slice(0, 24))
+check('九节齐全', saved.body.archive?.briefCheck?.sections === 9, JSON.stringify(saved.body.archive?.briefCheck))
+check('质量检查没有疑点', saved.body.archive?.briefCheck?.ok === true, JSON.stringify(saved.body.archive?.briefCheck?.warnings))
 check('用户轮次统计正确', saved.body.archive?.stats?.user === 3, saved.body.archive?.stats?.user)
-check('system-reminder 被剥掉了', !brief.includes('available_skills'))
+check('system-reminder 不进正文', !brief.includes('available_skills'))
 check('压缩摘要没混进正文', !brief.includes('Primary Request and Intent'))
-check('提醒块后面的真话留住了', brief.includes('真正的需求在这里'))
-check('降级时不归档', saved.body.archived !== true, saved.body.archived)
-check('正文含结论段', brief.includes('已经得出的结论'))
-check('正文含文件段', brief.includes('动过的文件'))
-check('正文含写过的文件', brief.includes('session-archive/index.js'))
-check('文件合并计数为 2 次', brief.includes('2 次'), brief.split('\n').find((l) => l.includes('index.js')))
-check('正文含命令段', brief.includes('跑过的命令'))
-check('正文含跑过的命令', brief.includes('node test.mjs'))
-check('读文件不算动过的文件', !brief.includes('README.md'))
-check('正文含接手须知', brief.includes('接手须知'))
+check('autoArchive 关掉时不动源会话', saved.body.archived !== true, saved.body.archived)
+check('正文含下一步', brief.includes('下一步'))
+check('正文没有降到清单式提取', saved.body.archive?.briefMode === 'model', saved.body.archive?.briefMode)
 
 console.log('\n[3b] 接档目标')
 const targets = await call('/session-archive/targets')
@@ -336,6 +438,10 @@ const listed2 = await call('/session-archive/list')
 check('仍然只有 1 条', listed2.body.archives.length === 1, listed2.body.archives.length)
 check('id 更新了', a5.job?.archive?.id !== archiveId)
 archiveId = a5.job?.archive?.id ?? archiveId
+// 覆盖前留旧版：.history 下应该有一份旧稿，否则重存一次就等于把上一版永久删掉。
+const kept = (await readdir(join(HANDOFF_DIR, '.history'), { withFileTypes: true }))
+  .filter((d) => d.isFile() && d.name.startsWith('session-old-1')).map((d) => d.name)
+check('旧版留了一份在 .history', kept.length === 1, JSON.stringify(kept))
 
 console.log('\n[6] 接档新建会话')
 const resumed = await call('/session-archive/resume', `id=${archiveId}`)
@@ -343,11 +449,52 @@ check('HTTP 200', resumed.status === 200, resumed.status)
 check('拿到新会话 id', resumed.body.sessionId === 'session-new-1', resumed.body.sessionId)
 const createdCall = controllerCalls.find((entry) => entry[0] === 'create')
 check('按工作区建会话', createdCall?.[1]?.workspaceId === 'ws-1', JSON.stringify(createdCall?.[1]))
-const promptCall = controllerCalls.find((entry) => entry[0] === 'prompt')
+// 主测试也会投一条整理指令，所以按会话 id 找接档那一条。
+const promptCall = controllerCalls.find(
+  (entry) => entry[0] === 'prompt' && entry[1]?.sessionId === 'session-new-1',
+)
 check('发出了一条消息', promptCall !== undefined)
 const sentText = promptCall?.[1]?.content?.[0]?.text ?? ''
-check('发的是存档正文', sentText.includes('接手须知'))
+check('发的是存档正文', sentText.includes('## 七、边界与禁忌') && sentText.includes('archives.json'))
+check('首行不带井号（否则会话标题会变成「# …」）', !sentText.startsWith('#'), sentText.slice(0, 40))
+check('首行是纯项目名', sentText.startsWith('会话存档插件 交接书'), sentText.slice(0, 40))
+// DSH 拿首条消息开头当标题，副标题行紧跟标题就会被一起卷进标题。
+check('开头不带「原会话」（否则会话标题会拖个尾巴）', !sentText.slice(0, 120).includes('原会话'), sentText.slice(0, 120))
+check('原会话 id 挪到末尾但没丢', sentText.includes('> 原会话：session-old-1'), sentText.slice(-80))
 check('发到了新会话', promptCall?.[1]?.sessionId === 'session-new-1')
+// 光靠首行还不够：DSH 的兜底标题会把第二行「## 一、项目快照」也拼进来。
+check(
+  '接档时把会话标题钉成存档名',
+  titleCalls.some(([sid, name]) => sid === 'session-new-1' && name === '会话存档插件'),
+  JSON.stringify(titleCalls),
+)
+
+console.log('\n[6b] 接档时自己填标题')
+const titled = await call('/session-archive/resume', '', handlers, { id: archiveId, title: '素材库日常' })
+check('HTTP 200', titled.status === 200, titled.status)
+check('返回的标题就是填的那个', titled.body.title === '素材库日常', titled.body.title)
+const titledPrompt = controllerCalls
+  .filter((entry) => entry[0] === 'prompt' && entry[1]?.sessionId === 'session-new-1')
+  .pop()
+const titledText = titledPrompt?.[1]?.content?.[0]?.text ?? ''
+check('首行换成了填的标题', titledText.startsWith('素材库日常\n'), JSON.stringify(titledText.slice(0, 30)))
+check('正文其余部分还在', titledText.includes('## 一、项目快照') && titledText.includes('## 七、边界与禁忌'))
+const harsh = await call('/session-archive/resume', '', handlers, { id: archiveId, title: '  # 带井号的标题  ' })
+const harshText = controllerCalls
+  .filter((entry) => entry[0] === 'prompt' && entry[1]?.sessionId === 'session-new-1')
+  .pop()?.[1]?.content?.[0]?.text ?? ''
+check('填的标题里开头的井号会被摘掉', harshText.startsWith('带井号的标题\n'), JSON.stringify(harshText.slice(0, 30)))
+check('带标题也还是 200', harsh.status === 200, harsh.status)
+check(
+  '自己填的标题也钉进会话',
+  titleCalls.some(([sid, name]) => sid === 'session-new-1' && name === '素材库日常'),
+  JSON.stringify(titleCalls),
+)
+check(
+  '钉进会话的标题也摘了井号',
+  titleCalls.some(([sid, name]) => sid === 'session-new-1' && name === '带井号的标题'),
+  JSON.stringify(titleCalls),
+)
 
 console.log('\n[7] 删除')
 const removed = await call('/session-archive/delete', `id=${archiveId}`)
@@ -380,7 +527,7 @@ const reAssign = await call('/session-archive/assign', `id=${encodeURIComponent(
 check('已经在这一册的子不动座位', reAssign.body.record?.seq === 1, JSON.stringify(reAssign.body.record))
 
 const back = await call('/session-archive/assign', `id=${encodeURIComponent(seat1)}&cat=`)
-check('退回 HTTP 200', back.status === 200, back.status)
+check('退回 HTTP 200', back.status === 200, JSON.stringify(back.body))
 check('退回后没有分类', (back.body.record?.cat ?? '') === '', JSON.stringify(back.body.record))
 
 const after = await call('/session-archive/list')
@@ -403,6 +550,10 @@ await call('/session-archive/assign', `id=${encodeURIComponent(linkId)}&cat=b2`)
 const linkSeat = (await call('/session-archive/list')).body.archives.find((x) => x.id === linkId)
 check('源存档有了座位', linkSeat?.cat === 'b2' && linkSeat?.seq === 1, JSON.stringify([linkSeat?.cat, linkSeat?.seq]))
 
+// 手改过的标题：回原存档覆盖内容时不能连名字一起换掉。
+const renamed = await call('/session-archive/update', '', handlers, { id: linkId, title: '我手改的名字' })
+check('改名 HTTP 200', renamed.status === 200 && renamed.body.archive?.title === '我手改的名字', JSON.stringify(renamed.body))
+
 const resumed2 = await call('/session-archive/resume', `id=${encodeURIComponent(linkId)}`)
 check('接档 HTTP 200', resumed2.status === 200, resumed2.status)
 const newSession = String(resumed2.body.sessionId ?? '')
@@ -422,6 +573,21 @@ check('原存档还在（id 没变）', Boolean(keptRep), JSON.stringify(afterRe
 check('位置没挪', keptRep?.cat === 'b2' && keptRep?.seq === 1, JSON.stringify([keptRep?.cat, keptRep?.seq]))
 check('会话换成新的了', keptRep?.sessionId === newSession, keptRep?.sessionId)
 check('条数没有多出来', afterRep.length === countBefore, `${afterRep.length}/${countBefore}`)
+check('回原档后手改的标题还在', keptRep?.title === '我手改的名字', String(keptRep?.title))
+check('回原档后标题仍算手改', Number(keptRep?.titleEditedAt) > 0, String(keptRep?.titleEditedAt))
+
+// 旧会话的正文不再挂在任何记录上：挪进 .history，原位置不留过期副本。
+let oldLeft = true
+try {
+  await readFile(join(HANDOFF_DIR, 'session-link-src.md'), 'utf8')
+} catch {
+  oldLeft = false
+}
+check('旧会话正文从 handoff/ 挪走了', oldLeft === false)
+const retiredFiles = (await readdir(join(HANDOFF_DIR, '.history'))).filter((name) =>
+  name.startsWith('session-link-src-retired-'),
+)
+check('旧正文进了备份区', retiredFiles.length === 1, JSON.stringify(retiredFiles))
 
 // 血缘被断（回原档之后不再问）
 await new Promise((resolve) => setTimeout(resolve, 60))
@@ -497,7 +663,48 @@ const aiWebServer = {
     return () => aiHandlers.delete(path)
   },
 }
-const HANDOFF_TEXT = '## 1. 项目是什么\n存档插件。\n## 4. 需求变更\n原来叫精炼，后来改成项目交接。'
+const HANDOFF_TEXT = [
+  '# 会话存档插件 交接书',
+  '',
+  '> 整理时间：2026-11-26 10:00',
+  '',
+  '## 一、项目快照',
+  '- 在做什么：把一条长会话整理成能直接接手的交接书。',
+  '- 现在能不能用：能用。',
+  '',
+  '## 二、现在在哪儿',
+  '- 整体状态：可用，正在把交接书改成写文件。',
+  '',
+  '## 三、需求与演变',
+  '- 最初：把会话存下来。',
+  '- 变更：从「精炼摘要」改成「项目交接书」。',
+  '',
+  '## 四、已定的决策',
+  '- 决定：由 fork 子智能体来写 —— 因为只有它看得到完整上下文。',
+  '',
+  '## 五、走过的路',
+  '1. 先做了结构化提取，信息不够。',
+  '2. 后来改成模型整理，质量明显提升。',
+  '',
+  '## 六、关键文件',
+  '- session-archive/index.js —— Host 半。',
+  '',
+  '## 七、边界与禁忌',
+  '- 不能碰：archives.json 只能原子写。',
+  '- 已知的坑：先截断再重排，否则会留空号。',
+  '',
+  '## 八、下一步',
+  '1. 把结果写进文件，不再从聊天里截。',
+  '2. 用户最后一句是「真正的需求在这里」，这条还没落地。',
+  '',
+  '## 九、未确认',
+  '- 未确认：某些环境下自动审查是否可用。',
+  '',
+  '补充：这条会话的上下文很长，交接书需要把需求演变、死路、边界都写清楚，',
+  '让接手的人不用回看原会话。以上为测试用的固定文本，长度足以通过最小字数检查。',
+  '还要说明一点：这份文本是从会话末尾的助手回复里取回来的，属于次选路径；',
+  '首选是子智能体把正文写进文件，插件直接读文件，不经主会话转述。',
+].join('\n')
 const promptCalls = []
 let surfaceCalls = 0
 const archiveCalls = []
@@ -572,19 +779,204 @@ const s9 = await saveAndWait('session-old-2', aiHandlers)
 const aiSaved = { body: s9.job }
 check('走的是模型路径', aiSaved.body?.archive?.briefMode === 'model', aiSaved.body?.archive?.briefMode)
 check('正文是模型写的', aiSaved.body?.archive?.brief === HANDOFF_TEXT)
+// 尾部那条用户原话里带逗号（「侧边栏面板列表，点接档就能新建会话。」）。
+// 指纹去标点、正文却没去，就会报假警——这里把它焊死。
+const aiWarns = aiSaved.body?.archive?.briefCheck?.warnings ?? []
+check(
+  '尾部指纹对上了（原话带标点也算对上）',
+  !aiWarns.some((w) => w.includes('没用上会话最后一条用户消息')),
+  JSON.stringify(aiWarns),
+)
 check('源会话被归档', aiSaved.body?.archived === true, aiSaved.body?.archived)
 check('归档的是当前会话', archiveCalls[0] === 'session-old-2', archiveCalls[0])
 check('cwd 从 session 事件里取到了', aiSaved.body?.archive?.cwd === 'E:/DeepSeek插件', aiSaved.body?.archive?.cwd)
 check('原会话预设记录下来了', aiSaved.body?.archive?.agentPreset === 'cordis', aiSaved.body?.archive?.agentPreset)
 const sentText2 = promptCalls[promptCalls.length - 1]?.options?.content?.[0]?.text ?? ''
 check('投递里只点名了技能', sentText2.includes('project-handoff'))
-check('投递里没有贴技能全文', !sentText2.includes('## 写完之后自查'))
+check('投递里没有贴技能全文', !sentText2.includes('最常见的五种失败'))
 check('投递时带了 AbortSignal', promptCalls[promptCalls.length - 1]?.signal !== undefined)
 check('投递里要求用子智能体', sentText2.includes('subagent'))
 check('投递里点名 fork 模式（普通 subagent 看不到会话）', sentText2.includes('subagent_fork'))
-check('投递里安排了审查这一步', sentText2.includes('审查'))
+// 写手自造分节、漏 session- 前缀，各在两条不同会话上出过，所以骨架和副标题都直接给原文。
+check(
+  '投递里给了九节骨架',
+  sentText2.includes('## 一、项目快照') && sentText2.includes('## 九、未确认'),
+)
+check('投递里给了完整的原会话 id', sentText2.includes('> 原会话：session-old-2'), sentText2.includes('session-old-2'))
+// 有一份写手直接从「> 原会话」开头，漏了一级标题，列表里的名字就变成兜底值。
+check('投递里点明第一行是一级标题', sentText2.includes('# <项目名> 交接书'), sentText2.includes('# <项目名> 交接书'))
+check('测试期不再要求写完审查（审查段已从技能摘掉）', !sentText2.includes('写完之后的审查'))
 check('没有把流水灌进投递（让它用自身上下文）', !sentText2.includes('node test.mjs'))
 check('投递里不含 system-reminder', !sentText2.includes('available_skills'))
+// 「最近停在哪」最容易凭印象挑回合，投递里要把尾部原文钉进去。
+check('投递里带会话尾部核对', sentText2.includes('会话尾部核对'))
+check('尾部带最后一条用户消息原文', sentText2.includes('侧边栏面板列表，点接档就能新建会话'))
+check('尾部没有把注入块当成用户原话', !sentText2.includes('A skill is a reusable') && !sentText2.includes('automatically generated checkpoint'))
+
+/* ── 失败与并发：不再有降级、同一会话不重复投递 ── */
+
+function makeHost(overrides = {}, config = { useModel: true, autoArchive: false }) {
+  const map = new Map()
+  const services = {
+    sessionQuery: {
+      async readSurface() {
+        return { events: EVENTS }
+      },
+      async readTitleSnapshots() {
+        return [{ status: 'fulfilled', value: { title: '测试会话', header: { cwd: 'E:/x', agentPreset: 'cordis' } } }]
+      },
+    },
+    sessionController: {
+      async create() {
+        return { sessionId: 's-created' }
+      },
+      async prompt() {},
+      async list() {
+        return { items: [] }
+      },
+    },
+    workspaceRegistry: {
+      async resolveByPath() {
+        return { id: 'ws-1' }
+      },
+      async list() {
+        return []
+      },
+      async archiveSession() {},
+    },
+    agentPresets: { async list() { return [] } },
+  }
+  for (const [key, value] of Object.entries(overrides)) {
+    services[key] = { ...(services[key] ?? {}), ...value }
+  }
+  const ctx2 = {
+    get(key) {
+      if (key === 'webServer') {
+        return {
+          register({ path, handler }) {
+            map.set(path, handler)
+            return () => map.delete(path)
+          },
+        }
+      }
+      return services[key]
+    },
+    effect(fn) {
+      return fn()
+    },
+  }
+  mod.apply(ctx2, config)
+  return map
+}
+
+console.log('\n[9b] 写不出交接书 → 直接失败，不留替代品')
+let probesB = 0
+const mapB = makeHost({
+  sessionController: {
+    async prompt() {},
+    async list() {
+      probesB += 1
+      return { items: [{ sessionId: 's-b', running: probesB < 3 }] }
+    },
+  },
+})
+const s9b = await saveAndWait('s-b', mapB)
+check('任务失败而不是降级', s9b.job?.state === 'failed', s9b.job?.state)
+check('原因是没有产出', s9b.job?.error === 'no-result', s9b.job?.error)
+const listB = await call('/session-archive/list', '', mapB)
+check('没有落下存档', !(listB.body.archives ?? []).some((x) => x.sessionId === 's-b'), JSON.stringify((listB.body.archives ?? []).map((x) => x.sessionId)))
+
+console.log('\n[9c] 同一会话连点两次 → 复用同一个任务')
+let probesC = 0
+const mapC = makeHost({
+  sessionController: {
+    async prompt() {
+      await new Promise((resolve) => setTimeout(resolve, 400))
+    },
+    async list() {
+      probesC += 1
+      return { items: [{ sessionId: 's-c', running: probesC < 3 }] }
+    },
+  },
+})
+const firstSave = await call('/session-archive/save', 'session=s-c', mapC)
+const secondSave = await call('/session-archive/save', 'session=s-c', mapC)
+check('第二次没有新建任务', secondSave.body.jobId === firstSave.body.jobId, `${firstSave.body.jobId} / ${secondSave.body.jobId}`)
+check('第二次标了 reused', secondSave.body.reused === true, JSON.stringify(secondSave.body))
+await new Promise((resolve) => setTimeout(resolve, 3000))
+
+console.log('\n[9d] 关掉模型整理 → 拒绝存档')
+const mapD = makeHost({}, { useModel: false, autoArchive: false })
+const s9d = await saveAndWait('s-d', mapD)
+check('任务失败', s9d.job?.state === 'failed', s9d.job?.state)
+check('明确报模型被关掉', s9d.job?.error === 'model-disabled', s9d.job?.error)
+
+console.log('\n[9e] 没装技能 → 直接失败，不拿内置规范凑')
+await rm(join(skillDir, 'SKILL.md'), { force: true })
+const mapE = makeHost()
+const s9e = await saveAndWait('s-e', mapE)
+check('任务失败', s9e.job?.state === 'failed', s9e.job?.state)
+check('明确报技能缺失', s9e.job?.error === 'skill-missing', s9e.job?.error)
+check('没有投递出去', promptCalls.length === 1, promptCalls.length)
+await writeFile(
+  join(skillDir, 'SKILL.md'),
+  '---\nname: project-handoff\ndescription: test\n---\n\n# 项目交接书\n',
+  'utf8',
+)
+
+console.log('\n[10] 改标题：只动 title，不碰正文')
+const mapT = makeHost()
+const ARCH = join(sandbox, '.dsh', 'session-archive', 'archives.json')
+await writeFile(ARCH, JSON.stringify([{
+  id: 'arch-t1',
+  sessionId: 's-t',
+  title: '旧标题',
+  cwd: 'E:/x',
+  savedAt: Date.now(),
+  brief: '# 旧标题 交接书\n\n正文',
+  briefMode: 'model',
+}], null, 2), 'utf8')
+
+const ren = await call('/session-archive/update', '', mapT, { id: 'arch-t1', title: '新标题' })
+check('只改标题：200', ren.status === 200, JSON.stringify(ren.body))
+check('标题换了', ren.body.archive?.title === '新标题', ren.body.archive?.title)
+check('正文没动', ren.body.archive?.brief === '# 旧标题 交接书\n\n正文', JSON.stringify(ren.body.archive?.brief))
+check('没被标成 edited', ren.body.archive?.briefMode === 'model', ren.body.archive?.briefMode)
+
+const both = await call('/session-archive/update', '', mapT, { id: 'arch-t1', title: '再改', brief: '# 新 交接书\n\n新正文' })
+check('标题和正文能一起改', both.status === 200 && both.body.archive?.title === '再改' && both.body.archive?.briefMode === 'edited', JSON.stringify(both.body))
+
+const emptyUpd = await call('/session-archive/update', '', mapT, { id: 'arch-t1' })
+check('空更新被拒', emptyUpd.status === 400 && emptyUpd.body.reason === 'empty-update', `${emptyUpd.status} ${emptyUpd.body.reason}`)
+
+const goneUpd = await call('/session-archive/update', '', mapT, { id: 'arch-nope', title: 'x' })
+check('不存在的 id 404', goneUpd.status === 404 && goneUpd.body.reason === 'not-found', `${goneUpd.status} ${goneUpd.body.reason}`)
+
+const listed4 = await call('/session-archive/list', '', mapT)
+check('列表里是新标题', listed4.body.archives?.[0]?.title === '再改', String(listed4.body.archives?.[0]?.title))
+
+console.log('\n[11] 手动新增：粘一份外来交接书')
+const mapN = makeHost()
+await writeFile(ARCH, JSON.stringify([], null, 2), 'utf8')
+const made = await call('/session-archive/create', '', mapN, {
+  title: '外来的',
+  brief: '# 外来项目 交接书\n\n## 一、项目快照\n- 别的 Agent 写的。',
+})
+check('手动新增 200', made.status === 200, JSON.stringify(made.body))
+check('标题按填的来', made.body.archive?.title === '外来的', String(made.body.archive?.title))
+check('sessionId 带 manual- 前缀', String(made.body.archive?.sessionId ?? '').startsWith('manual-'), String(made.body.archive?.sessionId))
+check('落在未分类', (made.body.archive?.cat ?? '') === '', JSON.stringify(made.body.archive?.cat))
+check('体检一并算好', made.body.archive?.briefCheck?.sections >= 1, JSON.stringify(made.body.archive?.briefCheck))
+
+const emptyC = await call('/session-archive/create', '', mapN, { title: 'x', brief: '   ' })
+check('空正文被拒', emptyC.status === 400 && emptyC.body.reason === 'empty-brief', `${emptyC.status} ${emptyC.body.reason}`)
+
+// 标题留空时跟自动存档一样，从正文第一行取。
+const noTitle = await call('/session-archive/create', '', mapN, { brief: '# 只有正文 交接书\n\n正文' })
+check('标题留空从正文首行取', noTitle.body.archive?.title === '只有正文', String(noTitle.body.archive?.title))
+
+const afterList = await call('/session-archive/list', '', mapN)
+check('两条都进了列表', afterList.body.archives?.length === 2, String(afterList.body.archives?.length))
 
 await rm(sandbox, { recursive: true, force: true })
 

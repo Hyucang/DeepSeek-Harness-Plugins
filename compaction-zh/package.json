@@ -1,0 +1,40 @@
+{
+  "name": "@local/compaction-zh",
+  "version": "0.4.4",
+  "private": true,
+  "type": "module",
+  "description": "用可配置的中文模板替换 DSH 压缩摘要指令，失败回退官方模板。",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./templates/*.md": "./templates/*.md"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "templates",
+    "locale",
+    "install.mjs",
+    "test.mjs",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node test.mjs",
+    "install:plugin": "node install.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-plugin-manager",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Persona Library",
+    "description": "Share multiple personas from one library; pick a persona for the current session in the composer, manage the library in the sidebar. Changes apply on the next turn.",
+    "detail": "docs/DETAIL.md"
+  }
+}

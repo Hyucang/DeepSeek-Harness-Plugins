@@ -18,7 +18,7 @@
       config:
         id: dispatcher
         name: 调度台
-        description: 只派活不干活：列全机会话、把话投给指定会话、按工作区新建会话。
+        description: 只派活，不干活。
         order: 2
         plugins:
           - id: persona
@@ -64,7 +64,7 @@
       config:
         id: distiller
         name: 要求精炼
-        description: 把长要求压成要点，只输出要点本身。
+        description: 把长要求压成要点。
         order: 3
         plugins:
           - id: persona

@@ -1,0 +1,21 @@
+{
+  "name": "@local/pwsh-desc",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "改写 pwsh 工具的描述，把读写文件引导到 read/edit/glob/grep。",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

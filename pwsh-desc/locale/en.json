@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Rewrite pwsh description",
+    "description": "Rewrites the pwsh tool description to steer file reads and edits to read/edit/glob/grep."
+  }
+}

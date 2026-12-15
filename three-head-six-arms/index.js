@@ -77,6 +77,8 @@ export async function apply(ctx) {
     skills,
     // 全局「从会话拿掉」的服务器：会话面板要把它们显示成「全局已关」。
     hiddenToolNames: mcp.hiddenToolNames,
+    // 服务器全量卡片（含未连接、已停用的）：会话面板按它列，不再从工具反推。
+    serverCards: mcp.serverCards,
     resync: async () => {
       await tools.resyncGates()
       skills.resync()

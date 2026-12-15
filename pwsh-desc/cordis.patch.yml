@@ -1,0 +1,4 @@
+# 全局挂载：只注册一行插件，影子在每个 agent 创建时由 index.js 自己装。
+- insert:
+    - id: pwsh-desc
+      name: '@local/pwsh-desc'

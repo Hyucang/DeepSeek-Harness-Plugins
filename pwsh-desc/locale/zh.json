@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "改写pwsh描述",
+    "description": "改写 pwsh 工具的描述，把读写文件的操作引导到 read/edit/glob/grep 工具上。"
+  }
+}

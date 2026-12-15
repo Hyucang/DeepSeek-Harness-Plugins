@@ -1,0 +1,10 @@
+# 人格库由两个实例组成：
+#   1. profile 顶层的界面宿主（interfaceOnly: true）：客户端界面只认顶层条目的包，
+#      这一份只注册投影与 HTTP 接口，绝不注册人格段落；
+#   2. 预设内部的 persona-library 行：注册 deployment:persona-prefix / suffix
+#      段落、装配瀑布和 /persona 命令（见 README.md 的预设改法）。
+- insert:
+    - id: persona-library-host
+      name: "@local/persona-library"
+      config:
+        interfaceOnly: true

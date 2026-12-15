@@ -1,0 +1,19 @@
+- insert:
+    - id: global-memory
+      name: '@local/global-memory'
+      config:
+        # 记忆目录（绝对路径）。电脑端主副本在 E 盘，C 盘那份交给坚果云自己同步。
+        dir: 'E:\杂物间\我的坚果云\好好学习\05AI记忆\全局记忆'
+        # 记忆实际按 Agent/、关于我/ 分子目录放，必须开递归，否则只读到根目录那一个文件。
+        recursive: true
+        # 700：600(团队规矩) 与 800(纯提示词模式) 之间的空档，工具说明之前。
+        order: 700
+        # ob：文件夹置顶 + 中文名称排序，与 Obsidian 文件浏览器看到的顺序一致。
+        # 在 OB 里改文件名/文件夹名，注入顺序就跟着变。想回到纯码点序改成 codepoint。
+        sort: ob
+        # 10KB ≈ 3400 汉字。这是每步都要重发的固定成本，别随手加大。
+        maxBytes: 10240
+        # 去掉 `- [rule] … #强制` 里的索引标记，只把正文注入（代码块内不动）。
+        stripTags: true
+        ttlMs: 30000
+        probeMs: 1000

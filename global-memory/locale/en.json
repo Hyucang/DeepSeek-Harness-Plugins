@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Global Memory",
+    "description": "Puts your long-term notes straight into the system prompt, so the assistant still remembers them after a long conversation. Editing a note takes effect on the next reply.",
+    "detail": "docs/DETAIL.md"
+  }
+}

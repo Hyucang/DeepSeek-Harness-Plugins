@@ -1,0 +1,5 @@
+# 顶层条目现在由 install.mjs 直接写进 profile 的 cordis.patch.yml。
+# 原因：组合包的 dsh.bundle.patch 只在「安装 / 更新」那一次被合成进 profile，
+# 重启后不再应用；如果把顶层条目只放在这里，重启一次配置入口就没了。
+# 因此这里留一个空补丁，避免同一个 id 被插入两次。
+[]

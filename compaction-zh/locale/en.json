@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Compaction template",
+    "description": "Replaces the compaction summary instruction with a configurable Chinese template: topic-grouped dialogue digest with hard constraints and abandoned paths; falls back to the official template on failure."
+  }
+}

@@ -12,7 +12,9 @@
  * 挡住浏览器预取和第三方页面误触发。
  */
 
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { closeSync, openSync, readdirSync, readSync, statSync } from 'node:fs'
+import { zstdDecompressSync } from 'node:zlib'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -34,6 +36,7 @@ const ROUTE_RESUME = '/session-archive/resume'
 const ROUTE_SEEN = '/session-archive/seen'
 const ROUTE_STATUS = '/session-archive/status'
 const ROUTE_UPDATE = '/session-archive/update'
+const ROUTE_CREATE = '/session-archive/create'
 const ROUTE_JOB = '/session-archive/job'
 const ROUTE_TARGETS = '/session-archive/targets'
 const ROUTE_ASSIGN = '/session-archive/assign'
@@ -41,6 +44,8 @@ const ROUTE_LINEAGE = '/session-archive/lineage'
 
 /** 后台整理任务。整理要读完整会话再跑两个子智能体，可能十几分钟，不能靠一条长连接等。 */
 const jobs = new Map()
+/** 哪条会话正在整理：同一会话重复点按钮，返回同一个任务，不重复投递。 */
+const inflight = new Map()
 const JOB_KEEP_MS = 6 * 60 * 60 * 1000
 
 /** 客户端来过没有、注入了几个按钮：只用于诊断，不参与业务。 */
@@ -284,6 +289,139 @@ function maxSeq(events) {
   return max
 }
 
+/**
+ * 会话尾部：最后几条真人消息 + 最后一句助手回复。
+ *
+ * 为什么要它：交接书最容易出错的一行是「最近停在哪」——写手凭印象挑一个完整回合，
+ * 把最后那个没答完的提问整段跳过。这里把尾部原文直接塞进投递，让它无凭印象可借。
+ */
+function tailAnchors(events, limit = 3) {
+  const isInstruction = (event) => {
+    if (String(event?.type ?? '') !== 'user/message') return false
+    return stripReminders(messageOf(event.data).text).includes('项目交接整理')
+  }
+  const cleanUser = (event) => {
+    if (String(event?.type ?? '') !== 'user/message') return ''
+    const { role, text } = messageOf(event.data)
+    if (role !== '' && role !== 'user') return ''
+    // 只认真人敲的消息。DSH 会把自己的东西也记成 user/message：
+    // runtime-context、time-context、skill-catalog、agent-instructions、subagent-settled、dsh-rewind…
+    // 它们的 source.kind 都不是 user，一律跳过。
+    const kind = String(event.data?.source?.kind ?? '')
+    if (kind !== '' && kind !== 'user') return ''
+    const clean = stripReminders(text).replace(/\s+/g, ' ')
+    if (clean === '') return ''
+    if (/^Time sampled|^Current runtime context/i.test(clean)) return ''
+    // 点界面按钮时 DSH 会记一条空消息；占位符文案随版本/语言变，所以再兜一层「没有任何文字」。
+    if (/^[（(]?\s*(empty message|空消息|无内容)\s*[)）]?$/i.test(clean)) return ''
+    if (!/[\p{L}\p{N}]/u.test(clean)) return ''
+    if (clean.includes('项目交接整理')) return ''
+    return clean
+  }
+
+  // 整理任务本身也是 user/message，会把尾巴顶掉——从最后一次整理任务往前找。
+  let end = events.length
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    if (isInstruction(events[index])) { end = index; break }
+  }
+
+  const users = []
+  let newestIndex = -1
+  for (let index = end - 1; index >= 0 && users.length < limit; index -= 1) {
+    const clean = cleanUser(events[index])
+    if (clean === '') continue
+    if (newestIndex < 0) newestIndex = index
+    users.push({ at: Number(events[index].time) || 0, text: clean.slice(0, 80) })
+  }
+
+  // 最后一条真人消息之后的那句助手回复。找不到就是没答完——这本身就是信号。
+  let lastAssistant = ''
+  for (let index = newestIndex + 1; newestIndex >= 0 && index < events.length; index += 1) {
+    const event = events[index]
+    if (isInstruction(event)) break
+    const type = String(event?.type ?? '')
+    if (type === 'user/message') {
+      // 中间夹着的注入块不算「下一轮」；真人再开口才算。
+      if (cleanUser(event) !== '') break
+      continue
+    }
+    if (type !== 'assistant/message') continue
+    const clean = stripReminders(messageOf(event.data).text).replace(/\s+/g, ' ')
+    if (clean === '') continue
+    lastAssistant = clean.slice(0, 80)
+    break
+  }
+
+  return { users: users.reverse(), lastAssistant }
+}
+
+/**
+ * 从会话日志原文里取尾部事件。
+ *
+ * 为什么不直接用 readSurface 的 events：那份是派生视图，会把较早的消息按压缩切成摘要，
+ * 实测最后一句真人发言（2026-11-26 那条提问）在视图里已经没有，在磁盘原文里还在。
+ * 尾部核对要的就是"原文"，所以直接读 `session.v4.jsonl.zstd` 的尾部几 MB。
+ */
+const TAIL_BYTES = 6 * 1024 * 1024
+function tailEventsFromDisk(sessionId) {
+  const root = join(homedir(), '.dsh', 'sessions')
+  let dirs = []
+  try {
+    dirs = readdirSync(root)
+  } catch {
+    return []
+  }
+  for (const dir of dirs) {
+    const path = join(root, dir, sessionId, 'session.v4.jsonl.zstd')
+    try {
+      statSync(path)
+    } catch {
+      continue
+    }
+    try {
+      const size = statSync(path).size
+      const start = Math.max(0, size - TAIL_BYTES)
+      const buf = Buffer.alloc(size - start)
+      const fd = openSync(path, 'r')
+      readSync(fd, buf, 0, buf.length, start)
+      closeSync(fd)
+
+      const cuts = []
+      for (let i = 0; i + 4 <= buf.length; i += 1) {
+        if (buf[i] === 0x28 && buf[i + 1] === 0xb5 && buf[i + 2] === 0x2f && buf[i + 3] === 0xfd) cuts.push(i)
+      }
+      let text = ''
+      for (let k = 0; k < cuts.length; k += 1) {
+        const seg = buf.subarray(cuts[k], k + 1 < cuts.length ? cuts[k + 1] : buf.length)
+        try {
+          text += zstdDecompressSync(seg).toString('utf8')
+        } catch {
+          /* 半帧（截断在多帧交界），跳过 */
+        }
+      }
+      const events = []
+      for (const line of text.split('\n')) {
+        if (line.trim() === '') continue
+        try {
+          events.push(JSON.parse(line))
+        } catch {
+          /* 断行，跳过 */
+        }
+      }
+      return events
+    } catch {
+      return []
+    }
+  }
+  return []
+}
+
+/** 尾部核对统一走磁盘原文；读不到才退回传进来的事件。 */
+function anchorsFor(sessionId, events) {
+  const disk = tailEventsFromDisk(sessionId)
+  return tailAnchors(disk.length > 0 ? disk : events)
+}
+
 function parseArgs(raw) {
   if (raw && typeof raw === 'object') return raw
   if (typeof raw !== 'string' || raw.trim() === '') return {}
@@ -386,74 +524,6 @@ function digest(events) {
 }
 
 /** 把结构化结果写成一段可以直接发给新会话的正文。 */
-function buildBrief(meta, info) {
-  const lines = []
-  lines.push(`# 接档：${meta.title}`)
-  lines.push('')
-  lines.push(
-    `> 来自一条已存档的会话。原会话 \`${meta.sessionId}\`，存档时间 ${meta.savedAtText}。`,
-  )
-  if (meta.cwd !== '') lines.push(`> 工作目录：\`${meta.cwd}\``)
-  lines.push(
-    `> 规模：我说过 ${info.counts.user} 轮，助手回复 ${info.counts.assistant} 轮，事件 ${info.counts.calls} 条。`,
-  )
-  lines.push('')
-
-  lines.push('## 一、背景与目标（我当时原话的要点）')
-  lines.push('')
-  if (info.user.length === 0) {
-    lines.push('- （这条会话里没有留下可读的用户文字）')
-  } else {
-    // 最早的几轮交代背景，最后的几轮是最新要求；两头都要，中间掐掉。
-    const head = info.user.slice(0, 8)
-    const tail = info.user.length > 12 ? info.user.slice(-4) : []
-    for (const turn of head) lines.push(`- ${clip(turn, MAX_USER_CHARS).replace(/\n/g, '\n  ')}`)
-    if (tail.length > 0) {
-      lines.push(`- …（中间 ${info.user.length - head.length - tail.length} 轮略）`)
-      for (const turn of tail) lines.push(`- ${clip(turn, MAX_USER_CHARS).replace(/\n/g, '\n  ')}`)
-    }
-  }
-  lines.push('')
-
-  lines.push('## 二、已经得出的结论与现状')
-  lines.push('')
-  if (info.assistant.length === 0) {
-    lines.push('- （无）')
-  } else {
-    const tail = info.assistant.slice(-6)
-    for (const turn of tail) lines.push(`- ${clip(turn, MAX_ASSISTANT_CHARS).replace(/\n/g, '\n  ')}`)
-  }
-  lines.push('')
-
-  lines.push('## 三、动过的文件')
-  lines.push('')
-  if (info.files.length === 0) {
-    lines.push('- （这条会话没有写过文件）')
-  } else {
-    for (const [path, count] of info.files) lines.push(`- \`${path}\`（${count} 次）`)
-  }
-  lines.push('')
-
-  if (info.commands.length > 0) {
-    lines.push('## 四、跑过的命令')
-    lines.push('')
-    for (const command of info.commands) lines.push(`- \`${clip(command, 200)}\``)
-    lines.push('')
-  }
-
-  lines.push(`## ${info.commands.length > 0 ? '五' : '四'}、接手须知`)
-  lines.push('')
-  lines.push('你在接着上面这个项目往下做，不是从头开始。请：')
-  lines.push('')
-  lines.push('1. 先读「一」「二」，把背景和已经定下来的结论恢复过来。')
-  lines.push('2. 「三」里的文件默认已经改过了；要细节再去读原文，不要凭猜测重写。')
-  lines.push('3. 不要重复已完成的工作，不要重新讲一遍设计方案。')
-  lines.push('4. 有歧义时先问我一句，不要自己改方向。')
-  lines.push('')
-
-  return lines.join('\n')
-}
-
 /* ────────────────────── 大模型交接文档 ────────────────────── */
 
 /** 喂给模型的流水上限：上下文再大，也没必要把整个会话原样塞进去。 */
@@ -462,11 +532,112 @@ const MATERIAL_MAX_CHARS = 120000
 const MATERIAL_SUMMARY_CHARS = 30000
 const MATERIAL_USER_CHARS = 3000
 const MATERIAL_ASSISTANT_CHARS = 2000
-/** 等模型写完最多等这么久，超时就退回结构化提取。整理要跑两个子智能体，得给足时间。 */
-const MODEL_WAIT_MS = 1800000
+/** 等模型写完最多等这么久（绝对上限）；真正的失败判定靠下面两条：不跑了、或长时间没进展。 */
+const MODEL_WAIT_MS = 20 * 60 * 1000
 const MODEL_POLL_MS = 700
+/** 还在跑、但这么久没有任何新事件，就当它卡住了。 */
+const MODEL_STALL_MS = 12 * 60 * 1000
+/** 交接书落在盘上的位置：子智能体直接写文件，插件读文件——不经主会话转述。 */
+const HANDOFF_DIR = join(DATA_DIR, 'handoff')
+/** 少于这么多字的多半只写了一半，不认。 */
+const HANDOFF_MIN_CHARS = 500
+
+/**
+ * 从技能的「输出模板」里取九节标题，原样给写手看。
+ *
+ * 为什么不把标题写死在插件里：技能是唯一权威，写死就会两边漂移。
+ * 但只在投递里说一句「按技能写」不够——实测两次写手自造了一套八节，
+ * 体检按名核对判缺节，接手的人也就找不到「需求与演变」。
+ */
+function templateHeadings(skillText) {
+  const block = String(skillText ?? '').match(/##\s*输出模板[\s\S]*?```(?:markdown)?\n([\s\S]*?)```/)
+  if (!block) return []
+  return block[1]
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => /^##\s+\S/.test(line))
+}
+
+/**
+ * 覆盖前把上一版留一份到 handoff/.history/，每会话只留最近 5 份。
+ *
+ * 重存等于「更新」，但新版未必比旧版好——同一条会话今天已经出过两次
+ * 「新版缺节、旧版九节齐全」，而文件一覆盖就再也找不回来。
+ */
+async function keepHistory(filePath, sessionId) {
+  let prev = ''
+  try {
+    prev = await readFile(filePath, 'utf8')
+  } catch {
+    return
+  }
+  if (prev.trim() === '') return
+  const dir = join(HANDOFF_DIR, '.history')
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, `${sessionId}-${stampNow()}.md`), prev, 'utf8')
+  try {
+    const mine = (await readdir(dir)).filter((name) => name.startsWith(sessionId)).sort()
+    for (const name of mine.slice(0, Math.max(0, mine.length - 5))) {
+      await rm(join(dir, name), { force: true })
+    }
+  } catch {
+    /* 清理失败不影响本次存档 */
+  }
+}
+
+/** 备份文件名里的时间戳：20261208-102733。 */
+function stampNow() {
+  const now = new Date()
+  const p = (n) => String(n).padStart(2, '0')
+  return (
+    `${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}` +
+    `-${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}`
+  )
+}
+
+/**
+ * 一条会话的正文已经不挂在任何存档上了（回原档把它吃掉了）：
+ * 把它的 md 挪进 .history/，原位置不留。
+ *
+ * 直接删掉就没退路了；原样留着会变成一份没人认领的过期正文——
+ * 有人按「md 文件就是存档正文」去读，读到的就是旧版。
+ */
+async function retireHandoff(sessionId) {
+  if (sessionId === '') return
+  const filePath = join(HANDOFF_DIR, `${sessionId}.md`)
+  let prev = ''
+  try {
+    prev = await readFile(filePath, 'utf8')
+  } catch {
+    return
+  }
+  try {
+    if (prev.trim() === '') {
+      await rm(filePath, { force: true })
+      return
+    }
+    const dir = join(HANDOFF_DIR, '.history')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, `${sessionId}-retired-${stampNow()}.md`), prev, 'utf8')
+    await rm(filePath, { force: true })
+    // 和 keepHistory 一样每会话只留最近 5 份，别让备份区无限长。
+    const mine = (await readdir(dir)).filter((name) => name.startsWith(`${sessionId}-`)).sort()
+    for (const name of mine.slice(0, Math.max(0, mine.length - 5))) {
+      await rm(join(dir, name), { force: true })
+    }
+  } catch {
+    /* 挪不动不影响存档本身，记录已经写好了 */
+  }
+}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** 带错误码的失败：前端据此说人话，别都给一句「存档失败」。 */
+function fail(code, detail) {
+  const error = new Error(detail)
+  error.code = code
+  return error
+}
 
 /**
  * 把事件流排成给模型看的流水：谁说了什么、做过什么。
@@ -538,48 +709,10 @@ function buildMaterial(events, meta) {
   return lines.join('\n')
 }
 
-const HANDOFF_INSTRUCTION = `你是一名项目交接官。下面是一条 AI 编程会话从开始到现在的完整流水。
-
-请写一份交接文档，让另一个 AI 读完就能直接接手这个项目，不需要回看原会话。
-
-严格按下面八节写，每节用「## 1. …」这样的二级标题：
-
-## 1. 项目是什么
-一句话说清这个项目／任务到底在做什么。
-
-## 2. 时间线
-从流水看，这段工作大概什么时候开始、做了多久、有没有明显停顿。
-
-## 3. 最初需求
-用户最开始的原话要点。
-
-## 4. 需求变更
-用户中途改过主意吗？原来要什么 → 后来改成什么 → 为什么改。
-没有变更就写「未发生变更」。
-
-## 5. 做过的事
-按时间顺序列出实际做了什么：改了哪些文件、跑了什么、试过什么又放弃了。
-
-## 6. 现在到哪一步
-明确写「已完成 / 进行中 / 未开始」，并说明当前卡在哪里。
-
-## 7. 下一步
-接着做的话，第一件事是什么。
-
-## 8. 约束与坑
-不能碰的东西、踩过的坑、必须遵守的约定。
-
-硬性要求：
-- 中文，全文 800～1500 字。
-- 只写流水里真实出现过的事实。没出现的写「未提及」，绝不推测、绝不补充建议。
-- 第 4 节是重点，务必逐条对照流水确认需求有没有变。
-- 用陈述句：不要寒暄，不要第一人称，不要开场白和结尾总结。
-- 直接输出正文，不要用代码块包裹。`
-
-/** 全局技能：交接文档怎么写，由它说了算，不写死在这里。 */
+/** 全局技能：交接文档怎么写，由它说了算，不写死在这里，也没有内置兜底。 */
 const SKILL_PATH = join(homedir(), '.dsh', 'skills', 'project-handoff', 'SKILL.md')
 
-/** 读技能正文，去掉 frontmatter；读不到就返回空，调用方退回内置指令。 */
+/** 读技能正文，去掉 frontmatter。读不到就返回空，调用方据此直接失败——没有内置指令可退。 */
 async function readSkill() {
   try {
     const raw = await readFile(SKILL_PATH, 'utf8')
@@ -587,6 +720,28 @@ async function readSkill() {
   } catch {
     return ''
   }
+}
+
+/**
+ * 会话起始时间（毫秒）。DSH 的 projcache 里记着 identity.createdAt。
+ * 只读，取不到就返回 0——没有时间锚也能写，只是会少一个参照。
+ */
+async function sessionStartAt(sessionId) {
+  try {
+    const file = join(homedir(), '.dsh', 'storages', 'session_projcache', 'sessions', `${sessionId}.json`)
+    const parsed = JSON.parse(await readFile(file, 'utf8'))
+    const at = Number(parsed?.record?.identity?.createdAt)
+    return Number.isFinite(at) && at > 0 ? at : 0
+  } catch {
+    return 0
+  }
+}
+
+const pad2 = (n) => String(n).padStart(2, '0')
+
+function stampTime(ms) {
+  const d = new Date(ms)
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
 }
 
 /** 模型有时把整篇文档包进代码块，剥掉。 */
@@ -607,20 +762,156 @@ function cleanHandoff(text) {
 }
 
 /**
+ * 交接书的九个必备块。用关键词认，不要求标题一字不差——
+ * 技能里的模板会被模型改写成「## 2. 现在在哪儿」这类形式。
+ */
+const HANDOFF_SECTIONS = [
+  ['项目快照', /项目快照|项目是什么|在做什么/],
+  ['现在在哪儿', /现在在哪儿|现在到哪|当前状态|整体状态/],
+  ['需求与演变', /需求与演变|需求变更|需求变化|最初需求/],
+  ['已定的决策', /已定的决策|决策与理由|已定决策|决定：/],
+  ['走过的路', /走过的路|做过的事|时间线|走过的|试过/],
+  ['关键文件', /关键文件|文件与位置|关键路径/],
+  ['边界与禁忌', /边界|禁忌|坑/],
+  ['下一步', /下一步|接下来/],
+  ['未确认', /未确认|待确认|未定/],
+]
+
+/**
+ * 存盘前给交接书做一次体检。
+ *
+ * 这里只记录、不拦截：真正写坏了（没内容、只写一半）在前面已经失败了，
+ * 能走到这一步的至少是一篇完整文档。检查结果跟着存档走，界面上能看见，
+ * 用户自己判断要不要重存。
+ */
+function inspectBrief(text) {
+  const body = String(text ?? '')
+  const chars = body.trim().length
+  const missing = []
+  for (const [label, pattern] of HANDOFF_SECTIONS) {
+    if (!pattern.test(body)) missing.push(label)
+  }
+
+  const warnings = []
+  if (missing.length > 0) warnings.push(`缺 ${missing.length} 节：${missing.join('、')}`)
+  // 一级标题漏了，列表里就没名字可用（只能退到会话标题），也说明它没照着骨架写。
+  if (!/^\s*#\s+\S/m.test(body)) {
+    warnings.push('正文缺一级标题（开头应是「# 项目名 交接书」）')
+  }
+  if (chars < 800) warnings.push(`只有 ${chars} 字，偏短`)
+  if (chars > 40000) warnings.push(`有 ${chars} 字，过长`)
+  // 转述残留：主会话爱加一句开场白，或者把审查意见一起贴进来。
+  if (/^以下是/m.test(body) || /审查意见|修订说明|希望这份文档/.test(body)) {
+    warnings.push('疑似混进了转述或审查的残留')
+  }
+  const placeholder = (body.match(/未提及/g) ?? []).length
+  if (placeholder > 8) warnings.push(`「未提及」出现 ${placeholder} 次，信息可能不足`)
+  // 自我指涉：标题行本身带「交接书」，先剔掉再看正文有没有把写作规范当内容写。
+  // 「见第九节」这类章节引用不算，只认「按九节 / 九节齐 / 九节标题」这种写法要求。
+  const noTitle = body.replace(/^\s*#\s.*$/m, '')
+  if (/按九节|九节(齐|标题|格式|模板|写法)|本技能|交接书的?(格式|模板|标题|写法|要求)/.test(noTitle)) {
+    warnings.push('疑似把交接书的写作规范写进了正文')
+  }
+  // 会话 id 少了 session- 前缀，接手的人按这个 id 去 sessions 目录里找不到会话。
+  if (/原会话[:：]\s*(?!session-)/.test(body)) {
+    warnings.push('副标题里的会话 id 少了 session- 前缀')
+  }
+  // 时间锚：整篇找不到年月，接手的人判断不了这些事是哪天发生的。
+  if (!/20\d{2}\s*[-/年]\s*\d{1,2}/.test(body)) {
+    warnings.push('没有时间锚（通篇找不到日期）')
+  }
+  // 脚手架混进「关键文件」：交接书技能、整理工具不是这个项目的文件。
+  // 只认「交接书技能自己」的路径，别把项目里合法导出的其他 SKILL.md（如 dsh-doc）打成误报。
+  const fileSection = (body.match(/##[^\n]*关键文件[\s\S]*?(?=\n##\s|$)/) ?? [''])[0]
+  if (/project-handoff|\.dsh[\\/]skills[\\/]/.test(fileSection)) {
+    warnings.push('「关键文件」里出现了交接书技能本身，这不是项目文件')
+  }
+  // 把交接书自己（存档产物目录）列进关键文件，是另一种自我指涉。
+  if (/\.dsh[\\/]session-archive[\\/]handoff[\\/]/.test(fileSection)) {
+    warnings.push('「关键文件」里列了这份交接书自己')
+  }
+
+  return {
+    ok: warnings.length === 0,
+    sections: HANDOFF_SECTIONS.length - missing.length,
+    missing,
+    chars,
+    warnings,
+  }
+}
+
+/**
  * 从交接书正文里取标题：第一行通常是「# 某某 交接书」，取「某某」。
  * 取不到就用原来的会话标题兜底。
  */
+/**
+ * 把「可能是字符串、也可能是对象」的字段变成干净的字符串。
+ *
+ * DSH 给过来的会话标题不是每次都一样：有时是 string，有时是带语言或元信息的对象。
+ * 直接 String() 会得到「[object Object]」，这个串一旦进存档就再也洗不掉。
+ */
+function plainText(value, depth = 0) {
+  if (typeof value === 'string') return value.trim()
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+  if (depth > 2 || value === null || typeof value !== 'object') return ''
+  // 常见形状：{ zh, en } / { text } / { value } / { title } / { label }
+  for (const key of ['zh', 'text', 'value', 'title', 'label', 'name', 'en']) {
+    const hit = plainText(value[key], depth + 1)
+    if (hit !== '') return hit
+  }
+  return ''
+}
+
+/**
+ * DSH 拿第一条消息的开头当会话标题，所以接档时首行写什么，新会话就叫什么。
+ * 填了标题就顶掉首行；没填就沿用正文首行，只把 markdown 的「#」摘掉。
+ */
+function applyLeadingTitle(text, title) {
+  const s = String(text ?? '')
+  const wanted = String(title ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^#{1,6}[ \t]*/, '')
+    .trim()
+  const m = /^[ \t]{0,3}#{1,6}[ \t]+([^\n]*)/.exec(s)
+  const rest = m === null ? s : s.slice(m[0].length)
+  if (wanted !== '') return m === null ? `${wanted}\n${s}` : `${wanted}${rest}`
+  return m === null ? s : m[1] + rest
+}
+
+/**
+ * DSH 拿第一条消息的开头当会话标题，而交接书的副标题行（> 原会话：session-…）
+ * 紧贴在标题下面，会被一起压进标题 —— 于是标题成了「某某 > 原会话：session-xxx」。
+ * 接档投递时把这一行挪到消息末尾：信息一个字没少，标题只留棋盘上那个名字。
+ */
+function demoteCaption(text) {
+  const s = String(text ?? '')
+  const lines = s.split('\n')
+  const index = lines.findIndex((row) => /^[ \t]*>[ \t]*原会话[:：]/.test(row))
+  if (index === -1) return s
+  const [caption] = lines.splice(index, 1)
+  const body = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+  if (body === '') return caption.trim()
+  return `${body}\n\n---\n\n${caption.trim()}`
+}
+
 function titleFromBrief(brief, fallback) {
+  // 兜底也要干净：会话标题有时是对象，String() 出来是「[object Object]」，
+  // 这种串当标题挂在列表上比没有更糟。
+  const safe = (value) => {
+    const s = String(value ?? '').trim()
+    return s === '' || s === '[object Object]' ? '' : s
+  }
   const line = String(brief ?? '')
     .split('\n')
     .find((row) => row.trim().startsWith('# '))
-  if (line === undefined) return fallback
+  if (line === undefined) return safe(fallback)
   const raw = line.replace(/^#\s*/, '').trim()
   const cleaned = raw
     .replace(/交接书\s*$/, '')
     .replace(/[：:—\-–\s]+$/, '')
     .trim()
-  return cleaned === '' ? fallback : cleaned
+  return cleaned === '' ? safe(fallback) : cleaned
 }
 
 /**
@@ -734,9 +1025,11 @@ export function apply(ctx, config) {
       if (!value || typeof value !== 'object') return null
       const header = value.header ?? value.sourceHeader ?? {}
       return {
-        title: String(value.title ?? value.displayTitle ?? header.title ?? '').trim(),
-        cwd: String(header.cwd ?? '').trim(),
-        preset: String(header.agentPreset ?? header.preset ?? '').trim(),
+        // 标题有时不是字符串而是一个对象（多语言/带元信息的形状），
+        // 直接 String() 会得到「[object Object]」并一路写进存档。
+        title: plainText(value.title ?? value.displayTitle ?? header.title),
+        cwd: plainText(header.cwd),
+        preset: plainText(header.agentPreset ?? header.preset),
       }
     } catch {
       return null
@@ -774,20 +1067,46 @@ export function apply(ctx, config) {
   }
 
   /**
-   * 等这次投递真的产出内容。
+   * 等交接书出现。
    *
-   * 「没在跑」不等于「写完了」：刚投递时它可能还没开跑，或者根本没被接收。
-   * 所以必须看到 fromIndex 之后新增的助手文字才算数。
+   * 判据只有一条：文件里出现了合格的正文，或者会话自己把全文贴回来了。
+   * 期间盯三件事——投递有没有被接住、模型还在不在跑、事件序号有没有在动。
+   * 不设「等到某个时刻再说」，任何一条断了就立刻失败，让用户马上看到原因。
    */
-  async function waitReply(sessionId, fromIndex, timeoutMs) {
+  async function waitForHandoff(sessionId, sinceSeq, filePath) {
     const controller = svc('sessionController')
-    if (!controller || typeof controller.list !== 'function') return true
+    const sessionQuery = svc('sessionQuery')
     const startedAt = Date.now()
     let sawRunning = false
     let idleProbes = 0
+    let lastSeq = sinceSeq
+    let lastProgressAt = Date.now()
 
-    while (Date.now() - startedAt < timeoutMs) {
+    const readFileBrief = async () => {
+      try {
+        const raw = await readFile(filePath, 'utf8')
+        const text = stripFence(String(raw).trim())
+        return text.length >= HANDOFF_MIN_CHARS ? text : ''
+      } catch {
+        return ''
+      }
+    }
+
+    while (true) {
+      // 文件先看：写完了就立刻收工，不等会话收尾。
+      const ready = await readFileBrief()
+      if (ready !== '') return { text: ready, source: 'file' }
+
+      const elapsed = Date.now() - startedAt
+      if (elapsed > MODEL_WAIT_MS) {
+        throw fail('timeout', `等了 ${Math.round(MODEL_WAIT_MS / 60000)} 分钟还没写完`)
+      }
+      if (elapsed > MODEL_STALL_MS && Date.now() - lastProgressAt > MODEL_STALL_MS) {
+        throw fail('stalled', `会话还在跑，但 ${Math.round(MODEL_STALL_MS / 60000)} 分钟没有任何新动静`)
+      }
+
       await sleep(MODEL_POLL_MS)
+
       let running = false
       try {
         const page = await controller.list({})
@@ -796,40 +1115,76 @@ export function apply(ctx, config) {
       } catch {
         running = false
       }
+
+      // 事件序号在动 = 它还在干活，把「卡住」的计时重置。
+      try {
+        const snap = await sessionQuery.readSurface(sessionId)
+        const seq = snap && Array.isArray(snap.events) ? maxSeq(snap.events) : lastSeq
+        if (seq > lastSeq) {
+          lastSeq = seq
+          lastProgressAt = Date.now()
+        }
+      } catch {
+        /* 读不到就不重置 */
+      }
+
       if (running) {
         sawRunning = true
+        idleProbes = 0
         continue
       }
 
-      const fresh = await readAssistantSince(sessionId, fromIndex)
-      if (fresh !== '') return true
+      // 不跑了：先确认文件（可能刚落盘），再看它有没有把正文贴回来。
+      const afterStop = await readFileBrief()
+      if (afterStop !== '') return { text: afterStop, source: 'file' }
 
-      // 见过它跑却没产出 → 这一轮失败了，别干等满 150 秒。
-      if (sawRunning) return false
+      const fresh = cleanHandoff(await readAssistantSince(sessionId, sinceSeq))
+      if (fresh.length >= HANDOFF_MIN_CHARS) return { text: fresh, source: 'chat' }
+
+      if (sawRunning) {
+        throw fail('no-result', '这一轮跑完了，但既没有写出文件，也没有交回交接书正文')
+      }
       idleProbes += 1
-      if (idleProbes > 20) return false
+      if (idleProbes > 20) {
+        throw fail('not-delivered', '指令投出去之后会话没有开跑——这条会话可能收不了投递')
+      }
     }
-    return false
   }
 
   /**
-   * 就在这条会话里，让它自己把这段对话写成交接书。
+   * 就在这条会话里，让它把这段对话写成交接书。
    *
-   * 不新建会话：往当前会话投一条指令，等它写完，取回这次新增的助手文字。
-   * 「怎么写」由全局技能 project-handoff 决定，插件只负责喂流水和收结果。
+   * 不新建会话：往当前会话投一条指令，由 fork 出来的子智能体继承完整上下文来写。
+   * 关键改动：**让它把结果写成文件**，插件读文件——不再经主会话转述，
+   * 转述会压缩、加话术、只贴摘要，是交接书掉质量最狠的一环。
    */
   async function handoffInSession(sessionId, events, meta) {
     const controller = svc('sessionController')
     const sessionQuery = svc('sessionQuery')
     if (!controller || typeof controller.prompt !== 'function') {
-      throw new Error('会话控制服务不可用')
+      throw fail('service-unavailable', '会话控制服务不可用')
     }
 
-    if (events.length === 0) throw new Error('这条会话没有可整理的流水')
+    if (events.length === 0) throw fail('empty-session', '这条会话没有可整理的流水')
 
-    // 技能装在 ~/.dsh/skills/project-handoff，会话自己能加载，不必把整篇规范塞进投递。
-    // 只有这台机器没装技能时，才退回内置规范，免得子智能体无规可依。
-    const skillInstalled = (await readSkill()) !== ''
+    // 交接书怎么写完全由 ~/.dsh/skills/project-handoff 决定，会话自己能加载，不必塞进投递。
+    // 没装技能就不做——低质量的交接书比没有更糟，不用内置规范兜底。
+    const skillText = await readSkill()
+    if (skillText === '') {
+      throw fail('skill-missing', '这台机器没装 project-handoff 技能，交接书不生成')
+    }
+
+    // 每次先清掉上一次的产物，免得读到旧文件当成本次结果。
+    const filePath = join(HANDOFF_DIR, `${sessionId}.md`)
+    try {
+      await mkdir(HANDOFF_DIR, { recursive: true })
+      // 覆盖前把上一版留一份：重存等于「更新」，但新版未必比旧版好，
+      // 而文件一覆盖就再也找不回来（今天已经丢过两次更好的旧版）。
+      await keepHistory(filePath, sessionId)
+      await rm(filePath, { force: true })
+    } catch {
+      /* 删不掉也继续，后面按内容长度判断 */
+    }
 
     // 记下投递前的最大 seq，之后只取比它新的助手消息。
     let sinceSeq = maxSeq(events)
@@ -840,29 +1195,81 @@ export function apply(ctx, config) {
       /* 用传进来的算 */
     }
 
-    const task = skillInstalled
-      ? [
-          '请用 subagent_fork 来做——fork 模式的子智能体会**继承本次会话的完整上下文**，',
-          '这正是整理交接书需要的。让它调用 project-handoff 技能，按该技能的完整流程执行',
-          '（包括写完之后的审查与修订）。',
-          '',
-          '注意：普通的 subagent 是独立上下文，看不到本次会话的内容，不能用它；',
-          '如果 fork 不可用，就由你自己直接按技能写。',
-        ].join('\n')
-      : [
-          '请用子智能体来做。这台机器上没有安装 project-handoff 技能，按下面的规范写：',
-          '',
-          HANDOFF_INSTRUCTION,
-        ].join('\n')
+    const task = [
+      '请用 subagent_fork 来做——fork 模式的子智能体会**继承本次会话的完整上下文**，',
+      '这正是整理交接书需要的。让它调用 project-handoff 技能，按该技能的流程写。',
+      '',
+      '注意：普通的 subagent 是独立上下文，看不到本次会话的内容，不能用它；',
+      '如果 fork 不可用，就由你自己直接按技能写。',
+    ].join('\n')
+
+    // 给写手一个绝对时间锚：没有它，交接书里只剩「15:06」这种钟点，接手的人不知道是哪天。
+    const startAt = await sessionStartAt(sessionId)
+    const timeAnchor = startAt > 0
+      ? `（时间锚：本次会话起于 ${stampTime(startAt)}，整理于 ${stampTime(Date.now())}。写「走过的路」「现在在哪儿」时按这个换算；看不到确切日期的地方写「日期未提及」，不要编。）`
+      : ''
+
+    // 会话尾部原文：不止给时间锚，还要给「最后到底说到哪」——这一行错了，接手的人会漏活。
+    const tail = anchorsFor(sessionId, events)
+    const tailLines = []
+    if (tail.users.length > 0) {
+      tailLines.push(
+        '会话尾部核对。下面三行是会话真正的收尾原文。**传给 fork 子智能体时逐字照抄，不许摘要、不许按你的判断删减任何一行**——',
+        '实测过：中间层漏掉最后一行，交接书就会把「最近停在哪」写成更早的一轮，那个没答完的问题从此消失。',
+      )
+      tailLines.push('')
+      tailLines.push('```')
+      for (const item of tail.users) {
+        tailLines.push(`- ${item.at > 0 ? stampTime(item.at) + ' ' : ''}用户：「${item.text}」`)
+      }
+      if (tail.lastAssistant !== '') {
+        tailLines.push(`- 最后一条助手回复开头：「${tail.lastAssistant}」`)
+      }
+      tailLines.push('```')
+      tailLines.push('')
+      tailLines.push('交接书里，「最近停在哪」和「最后一次动作」必须落在这个区间的最后一行上；如果最后一条是没答完的提问，照实写「未回答」，并且它要出现在「八、下一步」里。这一段本身不要抄进正文。')
+    }
+
+    // 骨架与副标题：写手自造分节、漏 session- 前缀，两样都在两条不同会话上出过。
+    // 这两处讲道理没用，直接把该照抄的东西原样摆出来。
+    const skeletonLines = []
+    const headings = templateHeadings(skillText)
+    if (headings.length > 0) {
+      skeletonLines.push('交接书的骨架（以下标题逐字照抄，顺序不变、不合并不改名；不要换成你自己那套分节）：')
+      skeletonLines.push('```markdown')
+      skeletonLines.push('# <项目名> 交接书')
+      skeletonLines.push(...headings)
+      skeletonLines.push('```')
+      skeletonLines.push('第一行那个一级标题别丢——缺了它，列表里就没有名字可用。')
+      skeletonLines.push('')
+    }
+    skeletonLines.push('副标题这一行照抄，会话 id 一个字符都不能省——少了 session- 前缀，接手的人按 id 去 sessions 目录找不到原会话：')
+    skeletonLines.push('```')
+    skeletonLines.push(`> 原会话：${sessionId}`)
+    skeletonLines.push('```')
+    skeletonLines.push('「整理时间」「工作目录」按模板补在同一行里，id 不要动。')
 
     const instruction = [
       '这是一次项目交接整理任务。',
       '',
       '这次会话从头到尾的过程你都在场，不用另外提供资料——直接依据本次会话的上下文来整理。',
+      timeAnchor,
+      ...(tailLines.length > 0 ? ['', ...tailLines] : []),
+      '',
+      ...skeletonLines,
       '',
       task,
       '',
-      '只贴**最终版交接书正文**：不要贴审查意见，不要解释过程，不要加任何前后说明。',
+      '**最终版交接书必须写进这个文件（覆盖写，没有就新建）：**',
+      filePath,
+      '',
+      '用你手上的文件写入工具写，UTF-8，纯 Markdown，文件里只放交接书正文：',
+      '不要写审查意见，不要写「以下是」，不要写任何前后说明。',
+      '',
+      '写完之后，回复里只留一行：「已写入 ' + filePath + '」。',
+      '不要顺手把全文再贴一遍——文件已经有全文了。',
+      '只有在你确实无法写文件时，才把正文贴回回复里，并说明「无法写文件」。',
+      '',
       '如果子智能体读不到本次会话的内容，就由你自己按同样的流程做。',
     ].join('\n')
 
@@ -874,7 +1281,7 @@ export function apply(ctx, config) {
       } catch {
         /* 已经结束 */
       }
-    }, MODEL_WAIT_MS)
+    }, MODEL_WAIT_MS + 60000)
 
     try {
       await controller.prompt(
@@ -888,12 +1295,7 @@ export function apply(ctx, config) {
         abort.signal,
       )
 
-      const ready = await waitReply(sessionId, sinceSeq, MODEL_WAIT_MS)
-      if (!ready) throw new Error('投递后没有产出新的回复（这个会话可能收不了投递）')
-
-      const reply = cleanHandoff(await readAssistantSince(sessionId, sinceSeq))
-      if (reply === '') throw new Error('没有拿到交接书')
-      return reply
+      return await waitForHandoff(sessionId, sinceSeq, filePath)
     } finally {
       clearTimeout(killer)
     }
@@ -1038,39 +1440,62 @@ export function apply(ctx, config) {
       }
     }
 
-    // 先用大模型写交接文档；失败或超时就退回结构化提取，不让存档落空。
-    let brief = ''
-    let briefMode = 'model'
-    let fallbackReason = ''
-    if (options.useModel) {
+    // 只走模型这条路：写不出来就报错，不拿清单式提取凑数。
+    // 一份低质量的交接书比没有更糟——接手的人会照着它干错方向。
+    if (!options.useModel) {
+      return { ok: false, reason: 'model-disabled', detail: '模型整理已关闭，不再生成清单式存档' }
+    }
+
+    let briefResult
+    try {
+      briefResult = await handoffInSession(sessionId, events, meta)
+    } catch (error) {
+      const reason = String(error?.code ?? '') || 'handoff-failed'
+      const detail = String(error?.message ?? error)
+      runtime.lastError = detail
+      runtime.lastErrorAt = Date.now()
+      console.warn('[session-archive] 交接书没生成出来：', reason, detail)
+      // 落一份盘：runtime 会随重启清空，写文件才查得到历史原因。
       try {
-        brief = await handoffInSession(sessionId, events, meta)
-      } catch (error) {
-        fallbackReason = error?.message ?? String(error)
-        runtime.lastError = fallbackReason
-        runtime.lastErrorAt = Date.now()
-        console.warn('[session-archive] 模型整理失败，退回结构化提取：', fallbackReason)
-        // 落一份盘：runtime 会随重启清空，写文件才查得到历史原因。
-        try {
-          await mkdir(DATA_DIR, { recursive: true })
-          await writeFile(
-            join(DATA_DIR, 'errors.log'),
-            `${new Date().toISOString()}\t${fallbackReason}\n`,
-            { flag: 'a' },
-          )
-        } catch {
-          /* 记不下来也不影响存档 */
-        }
-        brief = ''
+        await mkdir(DATA_DIR, { recursive: true })
+        await writeFile(
+          join(DATA_DIR, 'errors.log'),
+          `${new Date().toISOString()}\t${reason}\t${detail}\n`,
+          { flag: 'a' },
+        )
+      } catch {
+        /* 记不下来也照常报错 */
+      }
+      return { ok: false, reason, detail }
+    }
+
+    const brief = briefResult.text
+    const briefCheck = inspectBrief(brief)
+
+    // 尾部指纹：交接书的「最近停在哪」必须落在会话最后一句真人发言上。
+    // 这一步不看措辞，只查那 8 个字在不在——查得出对错，就不该靠写手自觉。
+    const newest = anchorsFor(sessionId, events).users.at(-1)
+    if (newest) {
+      const fp = newest.text
+        .replace(/[［【\[]\s*(图|image)\s*#?\d+\s*[］】\]]/gi, '')
+        .replace(/[\s\p{P}\p{S}]/gu, '')
+        .slice(0, 8)
+      // 正文也要同样去掉标点再比：指纹是无标点的，正文里有逗号就永远比不中
+      // （「测试，派发给图片锚点那个会话」被判没写，其实写得一字不差）。
+      const flatBrief = brief.replace(/[\s\p{P}\p{S}]/gu, '')
+      if (fp.length >= 4 && !flatBrief.includes(fp)) {
+        briefCheck.warnings.push(`「最近停在哪」没用上会话最后一条用户消息（${newest.text.slice(0, 16)}）`)
+        briefCheck.ok = false
       }
     }
-    if (brief === '') {
-      briefMode = 'extract'
-      brief = buildBrief(meta, info)
+
+    if (briefCheck.warnings.length > 0) {
+      console.warn('[session-archive] 交接书有疑点：', briefCheck.warnings.join('；'))
     }
 
     // 标题用 AI 总结出来的那个，比 session-xxx 有信息量。
-    const displayTitle = briefMode === 'model' ? titleFromBrief(brief, title) : title
+    // 正文没给一级标题、会话标题又读不出时，宁可用 sessionId，也不要空着或挂个 [object Object]。
+    const displayTitle = titleFromBrief(brief, title) || sessionId
 
     const archive = {
       id: `arch-${savedAt.toString(36)}-${randomUUID().slice(0, 8)}`,
@@ -1084,11 +1509,14 @@ export function apply(ctx, config) {
       files: info.files.map(([path, count]) => ({ path, count })),
       commands: info.commands,
       tools: info.tools,
-      briefMode,
-      fallbackReason,
+      briefMode: 'model',
+      briefSource: briefResult.source,
+      briefCheck,
       brief,
     }
 
+    // 回原档吃掉的那条旧会话：写盘之后要把它的正文 md 挪进备份区。
+    let retiredSessionId = ''
     const saved = await withLock(async () => {
       const all = await readArchives()
 
@@ -1097,6 +1525,13 @@ export function apply(ctx, config) {
       const hitting = targetId === '' ? null : all.find((item) => item && item.id === targetId) ?? null
       if (hitting !== null) {
         archive.id = hitting.id
+        // 这次覆盖之后，原档的旧会话不再挂在任何记录上，写盘后把它的正文 md 挪走。
+        retiredSessionId = String(hitting.sessionId ?? '')
+        // 手改过的名字是用户自己起的，覆盖内容时不能连名字一起换掉。
+        if (hitting.titleEditedAt) {
+          archive.title = String(hitting.title ?? '')
+          archive.titleEditedAt = Number(hitting.titleEditedAt) || 0
+        }
         if (typeof hitting.cat === 'string' && hitting.cat !== '') {
           archive.cat = hitting.cat
           archive.seq = Number(hitting.seq) || 0
@@ -1127,11 +1562,16 @@ export function apply(ctx, config) {
       return kept.length
     })
 
+    // 只有「回原档」会把一条旧会话从记录上摘掉；普通重存只动自己那条。
+    if (retiredSessionId !== '' && retiredSessionId !== sessionId) {
+      await retireHandoff(retiredSessionId)
+    }
+
     console.log('[session-archive] 已存档', sessionId, '→', archive.id, `(${saved} 条)`)
 
-    // 只有模型真的写出来才归档：降级出来的东西不值得拿会话去换。
+    // 走到这儿就一定是模型写出来的（失败的早返回了）。
     let archived = false
-    if (options.autoArchive && briefMode === 'model') archived = await archiveSource(sessionId)
+    if (options.autoArchive) archived = await archiveSource(sessionId)
 
     return { ok: true, archive, total: Math.min(saved, MAX_ARCHIVES), archived }
   }
@@ -1300,10 +1740,38 @@ export function apply(ctx, config) {
       console.warn('[session-archive] 权限没设上', permission.reason, permission.detail ?? '')
     }
 
+    // 标题：DSH 的自动标题是拿首条消息按空格取前几个词拼起来的（没配模型时走这条兜底），
+    // 交接书第二行「## 一、项目快照」会被一起卷进去——实测标题成了「项目名 ## 一、项目快照」。
+    // 会话已经建好、还在 live 里，这里直接把标题写死；DSH 会把它当用户改的名，钉住不再自动改。
+    const pinnedTitle = (String(extra.title ?? '').trim() || String(archive.title ?? '').trim())
+      .replace(/^#{1,6}[ \t]*/, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 120)
+    if (pinnedTitle !== '') {
+      try {
+        const titleService = svc('sessionTitle')
+        const sessionsService = svc('sessions')
+        const liveSession = sessionsService && typeof sessionsService.get === 'function'
+          ? sessionsService.get(sessionId)
+          : undefined
+        if (titleService && typeof titleService.rename === 'function' && liveSession) {
+          titleService.rename(liveSession, pinnedTitle)
+        }
+      } catch (error) {
+        // 钉不上不拦接档：首行里还带着标题，顶多是自动标题拼得难看。
+        console.warn('[session-archive] 会话标题没设上：', String(error?.message ?? error))
+      }
+    }
+
     // 交接书 + 这次的新需求：一条消息发进去，AI 一上来就同时有背景和任务。
     const note = String(extra.note ?? '').trim()
     const brief = String(archive.brief ?? '')
-    const messageBody = note === '' ? brief : `${brief}\n\n---\n\n## 这次的新需求\n\n${note}`
+    // 首行决定 DSH 给新会话取什么名字：用户在接档面板上填的标题优先。
+    const titled = applyLeadingTitle(brief, extra.title)
+    // 副标题行会被 DSH 一起卷进标题，投递前挪到末尾去。
+    const briefBody = demoteCaption(titled)
+    const messageBody = note === '' ? briefBody : `${briefBody}\n\n---\n\n## 这次的新需求\n\n${note}`
 
     if (typeof controller.prompt === 'function') {
       // 和整理时同一个坑：prompt 的第二个参数是 AbortSignal，不传直接抛错。
@@ -1324,7 +1792,7 @@ export function apply(ctx, config) {
         return {
           ok: true,
           sessionId,
-          title: archive.title,
+          title: String(extra.title ?? '').trim() || archive.title,
           promptFailed: true,
           detail: String(error?.message ?? error),
           permissionApplied: permission.ok === true ? permission.permission : '',
@@ -1339,7 +1807,7 @@ export function apply(ctx, config) {
     return {
       ok: true,
       sessionId,
-      title: archive.title,
+      title: String(extra.title ?? '').trim() || archive.title,
       permissionApplied: permission.ok === true ? permission.permission : '',
       withNote: note !== '',
     }
@@ -1388,10 +1856,12 @@ export function apply(ctx, config) {
                 seq: Number(item.seq) || 0,
                 stats: item.stats,
                 briefMode: item.briefMode,
-                fallbackReason: item.fallbackReason,
-                // 标题始终与正文对齐：老存档也按正文第一行重算，不用重新整理。
-                title:
-                  item.briefMode === 'model' ? titleFromBrief(item.brief, item.title) : item.title,
+                briefSource: item.briefSource ?? '',
+                briefCheck: item.briefCheck ?? null,
+                // 手改过的标题以它为准；没改过的仍跟着正文第一行走，老存档不必重新整理。
+                title: item.titleEditedAt ? String(item.title ?? '') : titleFromBrief(item.brief, item.title),
+                // 前端不显示它，但测试要能验「手改标题有没有被覆盖丢掉」。
+                titleEditedAt: Number(item.titleEditedAt) || 0,
                 brief: item.brief,
               })),
             })
@@ -1417,6 +1887,23 @@ export function apply(ctx, config) {
           // mode=replace 表示"回原存档"：target 是要覆盖的那条。默认新建。
           const mode = (params.get('mode') ?? 'new').trim() === 'replace' ? 'replace' : 'new'
           const targetId = mode === 'replace' ? (params.get('target') ?? '').trim() : ''
+          // 同一会话已经在整理了：把同一个任务号还给前端，别再投一条指令。
+          // 两条指令同时进一条会话，模型会把两份要求混在一起写，交接书直接废掉。
+          const runningId = inflight.get(sessionId)
+          if (runningId !== undefined) {
+            const running = jobs.get(runningId)
+            if (running !== undefined && running.state === 'running') {
+              sendJson(res, 200, { ok: true, pending: true, jobId: runningId, reused: true })
+              return
+            }
+            inflight.delete(sessionId)
+          }
+
+          // 顺手扫掉过期任务，别让 jobs 随着次数无限长。
+          for (const [key, value] of jobs) {
+            if (value.state !== 'running' && Date.now() - value.finishedAt > JOB_KEEP_MS) jobs.delete(key)
+          }
+
           // 整理要读完整会话、还要跑两个子智能体，可能十几分钟。
           // 长连接会被浏览器或服务器掐断，所以立刻返回任务号，让它在后台跑。
           const jobId = `job-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`
@@ -1431,8 +1918,11 @@ export function apply(ctx, config) {
             archived: false,
           })
 
+          inflight.set(sessionId, jobId)
+
           saveArchive(sessionId, params.get('title') ?? '', { mode, targetId })
             .then((result) => {
+              if (inflight.get(sessionId) === jobId) inflight.delete(sessionId)
               const job = jobs.get(jobId)
               if (!job) return
               job.finishedAt = Date.now()
@@ -1447,14 +1937,17 @@ export function apply(ctx, config) {
               } else {
                 job.state = 'failed'
                 job.error = result.reason ?? 'save-failed'
+                job.detail = result.detail ?? ''
               }
             })
             .catch((error) => {
+              if (inflight.get(sessionId) === jobId) inflight.delete(sessionId)
               const job = jobs.get(jobId)
               if (!job) return
               job.finishedAt = Date.now()
               job.state = 'failed'
               job.error = String(error?.message ?? error)
+              job.detail = String(error?.message ?? error)
             })
 
           sendJson(res, 202, { ok: true, pending: true, jobId })
@@ -1630,6 +2123,7 @@ export function apply(ctx, config) {
               {
                 permission: req.method === 'POST' ? body.permission ?? '' : params.get('permission') ?? '',
                 note: req.method === 'POST' ? body.note ?? '' : params.get('note') ?? '',
+                title: req.method === 'POST' ? body.title ?? '' : params.get('title') ?? '',
               },
             )
             sendJson(res, result.ok ? 200 : 409, result)
@@ -1696,29 +2190,99 @@ export function apply(ctx, config) {
           }
           const id = String(body.id ?? '').trim()
           const brief = typeof body.brief === 'string' ? body.brief : ''
+          const title = typeof body.title === 'string' ? body.title.trim() : ''
           if (id === '') {
             sendJson(res, 400, { ok: false, reason: 'missing-id' })
             return
           }
-          if (brief.trim() === '') {
-            sendJson(res, 400, { ok: false, reason: 'empty-brief' })
+          // 正文和标题各改各的：只改标题时不必带正文，也不会把正文冲掉。
+          if (brief.trim() === '' && title === '') {
+            sendJson(res, 400, { ok: false, reason: 'empty-update' })
             return
           }
           try {
             const found = await withLock(async () => {
               const all = await readArchives()
               if (!all.some((item) => item && item.id === id)) return null
-              const next = all.map((item) =>
-                item && item.id === id
-                  ? { ...item, brief, briefMode: 'edited', editedAt: Date.now() }
-                  : item,
-              )
+              const patch = {}
+              if (brief.trim() !== '') {
+                patch.brief = brief
+                patch.briefMode = 'edited'
+                patch.editedAt = Date.now()
+              }
+              if (title !== '') {
+                patch.title = title.slice(0, 120)
+                patch.titleEditedAt = Date.now()
+              }
+              const next = all.map((item) => (item && item.id === id ? { ...item, ...patch } : item))
               await writeAtomic(ARCHIVES_PATH, next)
               return next.find((item) => item && item.id === id) ?? null
             })
             sendJson(res, found ? 200 : 404, found ? { ok: true, archive: found } : { ok: false, reason: 'not-found' })
           } catch (error) {
             sendJson(res, 500, { ok: false, reason: 'update-failed', detail: String(error?.message ?? error) })
+          }
+        },
+      }),
+    )
+
+    // 手动新增：从别的 Agent / 别的机器拿来的交接书，粘进来当一条存档。
+    // 它没有本机会话，所以 sessionId 用 manual- 前缀——免得跟真会话撞，也免得被「同会话覆盖」误伤。
+    disposers.push(
+      webServer.register({
+        kind: 'exact',
+        path: ROUTE_CREATE,
+        handler: async (req, res) => {
+          if (!guard(req, res)) return
+          if (req.method !== 'POST') {
+            sendJson(res, 405, { ok: false, reason: 'method-not-allowed' })
+            return
+          }
+          let body = {}
+          try {
+            body = await readJsonBody(req, 1024 * 1024)
+          } catch (error) {
+            sendJson(res, 400, { ok: false, reason: 'bad-body', detail: String(error?.message ?? error) })
+            return
+          }
+          const title = typeof body.title === 'string' ? body.title.trim() : ''
+          const brief = typeof body.brief === 'string' ? body.brief : ''
+          if (brief.trim() === '') {
+            sendJson(res, 400, { ok: false, reason: 'empty-brief' })
+            return
+          }
+          // 标题留空就从正文第一行取，跟自动存档同一把尺子。
+          const finalTitle = (title !== '' ? title : titleFromBrief(brief, '')).slice(0, 120)
+          const savedAt = Date.now()
+          const archive = {
+            id: `arch-${savedAt.toString(36)}-${randomUUID().slice(0, 8)}`,
+            sessionId: `manual-${randomUUID()}`,
+            title: finalTitle,
+            cwd: '',
+            workspaceId: '',
+            agentPreset: '',
+            savedAt,
+            stats: { user: 0, assistant: 0, calls: 0 },
+            files: [],
+            commands: [],
+            tools: [],
+            cat: '',
+            seq: 0,
+            brief,
+            briefMode: 'imported',
+            briefSource: 'manual',
+            briefCheck: inspectBrief(brief),
+            // 标题是用户填的，别让列表再拿正文首行把它顶掉。
+            titleEditedAt: savedAt,
+          }
+          try {
+            await withLock(async () => {
+              const all = await readArchives()
+              await writeAtomic(ARCHIVES_PATH, [archive, ...all])
+            })
+            sendJson(res, 200, { ok: true, archive })
+          } catch (error) {
+            sendJson(res, 500, { ok: false, reason: 'create-failed', detail: String(error?.message ?? error) })
           }
         },
       }),
@@ -1761,6 +2325,7 @@ export function apply(ctx, config) {
             startedAt: job.startedAt,
             finishedAt: job.finishedAt,
             error: job.error,
+            detail: job.detail ?? '',
             archive: job.archive,
             archived: job.archived,
             mode: job.mode ?? 'new',

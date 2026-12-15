@@ -290,6 +290,8 @@ export function applyMcp(ctx, hooks = {}) {
   let state = readState()
   /** 最近一次快照，供同步查询用（hiddenToolNames 不能是 async）。 */
   let cache = { servers: [], toolNames: [] }
+  /** routes 里那份 scope：会话面板要拼同一份服务器卡片。 */
+  let liveScope = null
 
   const hiddenSet = () => new Set(state.hidden)
 
@@ -366,6 +368,7 @@ export function applyMcp(ctx, hooks = {}) {
   }
 
   ctx.inject(['webServer', 'pluginManager', 'tools'], (scope) => {
+    liveScope = scope
     const webServer = serviceOf(scope, 'webServer')
     if (webServer === undefined) {
       console.warn('[三头六臂·MCP] webServer 不可用，MCP 页未启动')
@@ -492,6 +495,7 @@ export function applyMcp(ctx, hooks = {}) {
 
       console.log('[三头六臂·MCP] 接口已就绪')
       return () => {
+        liveScope = null
         off?.()
         disposeList?.()
         disposeHidden?.()
@@ -538,6 +542,22 @@ export function applyMcp(ctx, hooks = {}) {
     /** 启动时把配置与工具名填好，免得第一次查询是空的；不碰 pluginManager。 */
     async warm(scope) {
       await refreshQuick(scope)
+    },
+    /**
+     * 会话面板要的服务器卡片：跟 MCP 页同一份（含未连接、已停用的），
+     * 这样会话面板看到的是全部服务器，而不是「恰好有工具的」那几台。
+     */
+    async serverCards() {
+      const scope = liveScope
+      if (scope === null) return []
+      try {
+        await refreshQuick(scope)
+        const rows = await pluginRows(scope)
+        const hidden = hiddenSet()
+        return cache.servers.map((server) => decorate(server, rows, cache.toolNames, hidden))
+      } catch {
+        return []
+      }
     },
   }
 }

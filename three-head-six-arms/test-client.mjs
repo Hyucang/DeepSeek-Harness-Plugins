@@ -134,7 +134,7 @@ const payload = {
   live: true,
   policy: { offTools: [], offMcp: [], offSkills: [] },
   catalog: {
-    mcp: [{ server: 'demo', title: 'Demo 服务器', count: 1, enabled: true, globalHidden: false, forced: false }],
+    mcp: [{ server: 'demo', title: 'Demo 服务器', count: 1, enabled: true, globalHidden: false, forced: false, status: 'connected', transport: 'stdio', url: 'http://127.0.0.1:1234/mcp', command: null, args: [] }],
     tools: [
       { name: 'alpha', kind: 'builtin', label: '甲工具', description: '', enabled: true, globalHidden: false, serverHidden: false, forced: false },
       { name: 'mcp__demo__ping', kind: 'mcp', server: 'demo', enabled: false, globalHidden: false, serverHidden: true, forced: false, label: '', description: '' },
@@ -173,6 +173,9 @@ assert.ok(openedClasses.some((name) => name.includes('sa-card')), '面板要挂�
 assert.ok(openedHtml.includes('三头六臂'), '面板标题')
 assert.ok(!openedHtml.includes('压缩阈值'), '不再显示压缩阈值滑杆')
 assert.ok(openedHtml.includes('demo'), 'MCP 服务器行')
+assert.ok(openedClasses.some((name) => name.includes('sa-dot')), 'MCP 行要有绿点/黄点状态')
+assert.ok(openedHtml.includes('已连接'), '状态文字要跟主入口一致')
+assert.ok(openedHtml.includes('127.0.0.1:1234'), '地址要显示在行下面')
 assert.ok(openedClasses.filter((name) => name.includes('sa-switch')).length >= 2, '分组头要有总开关')
 assert.ok(openedClasses.some((name) => name.includes('sa-fold')), '分组头要有折叠三角')
 

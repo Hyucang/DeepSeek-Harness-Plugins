@@ -205,26 +205,68 @@ export function createSessionPolicy(ctx) {
     }
   }
 
-  function mcpView(entries, sets, hiddenGlobal) {
+  /**
+   * MCP 服务器视图。
+   * 有宿主给的卡片就按卡片列（配置里有的都列，含没工具、未连接的），
+   * 拿不到卡片时才退回「从工具反推」，保证老的调用方不炸。
+   */
+  function mcpView(entries, sets, hiddenGlobal, cards) {
     const grouped = new Map()
     for (const entry of entries) {
       if (entry.kind !== 'mcp' || entry.server === undefined) continue
-      if (!grouped.has(entry.server)) {
-        grouped.set(entry.server, { server: entry.server, title: entry.serverTitle ?? '', count: 0, anyVisible: false })
-      }
-      const group = grouped.get(entry.server)
+      const group = grouped.get(entry.server) ?? { count: 0, anyVisible: false }
       group.count += 1
       if (entry.enabled !== false && !hiddenGlobal.has(entry.name)) group.anyVisible = true
+      grouped.set(entry.server, group)
     }
-    return [...grouped.values()]
-      .map(({ anyVisible, ...group }) => {
-        const globalHidden = !anyVisible
-        const forced = sets.onMcp.has(group.server)
+
+    const legacy = [...grouped.entries()].map(([name, group]) => ({
+      name,
+      title: name,
+      count: group.count,
+      disabled: false,
+      globalHidden: !group.anyVisible,
+      status: undefined,
+      transport: '',
+      url: null,
+      command: null,
+      args: [],
+    }))
+
+    const source = Array.isArray(cards) && cards.length > 0
+      ? cards
+        .filter((card) => card !== null && typeof card === 'object' && typeof card.name === 'string' && card.name !== '')
+        .map((card) => ({
+          name: card.name,
+          title: typeof card.name === 'string' ? card.name : '',
+          count: Number.isFinite(card.toolCount) ? card.toolCount : (grouped.get(card.name)?.count ?? 0),
+          disabled: card.disabled === true,
+          globalHidden: card.hidden === true,
+          status: typeof card.status === 'string' ? card.status : undefined,
+          transport: typeof card.transport === 'string' ? card.transport : '',
+          url: card.url ?? null,
+          command: card.command ?? null,
+          args: Array.isArray(card.args) ? card.args : [],
+        }))
+      : legacy
+
+    return source
+      .map((card) => {
+        const forced = sets.onMcp.has(card.name)
+        const enabled = forced ? true : (card.disabled || card.globalHidden ? false : !sets.offMcp.has(card.name))
         return {
-          ...group,
-          globalHidden,
+          server: card.name,
+          title: card.title,
+          count: card.count,
+          ...card.status === undefined ? {} : { status: card.status },
+          ...card.transport === '' ? {} : { transport: card.transport },
+          ...card.url === null ? {} : { url: card.url },
+          ...card.command === null ? {} : { command: card.command },
+          ...card.args.length === 0 ? {} : { args: card.args },
+          disabled: card.disabled,
+          globalHidden: card.globalHidden,
           forced,
-          enabled: forced ? true : (globalHidden ? false : !sets.offMcp.has(group.server)),
+          enabled,
         }
       })
       .sort((left, right) => left.server.localeCompare(right.server))
@@ -293,6 +335,17 @@ export function createSessionPolicy(ctx) {
       }
     }
 
+    // 服务器清单：跟 MCP 页同一份，会话面板才能看到未连接、已停用的那几台。
+    let serverCards = []
+    if (attached !== null && typeof attached.serverCards === 'function') {
+      try {
+        const cards = await attached.serverCards()
+        serverCards = Array.isArray(cards) ? cards : []
+      } catch (error) {
+        console.warn('[三头六臂·会话] MCP 服务器清单读取失败：', errorMessage(error))
+      }
+    }
+
     return {
       ...base,
       policy: {
@@ -301,7 +354,7 @@ export function createSessionPolicy(ctx) {
         onSkills: [...onSkills].sort(),
       },
       catalog: {
-        mcp: mcpView(toolEntries, sets, hiddenGlobal),
+        mcp: mcpView(toolEntries, sets, hiddenGlobal, serverCards),
         tools,
         skills,
         ...categoriesView === undefined ? {} : { categories: categoriesView },

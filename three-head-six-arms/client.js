@@ -2298,6 +2298,11 @@ window.__ModuleLoader__.load({
       '.sa-row-main{min-width:0;flex:1}',
       '.sa-row-title{display:flex;align-items:center;gap:6px;flex-wrap:wrap}',
       '.sa-name{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.sa-dot{width:6px;height:6px;border-radius:50%;flex:none;background:var(--dsw-alias-border-l4)}',
+      '.sa-dot[data-tone="connected"]{background:var(--dsw-alias-state-success-primary,#16a34a)}',
+      '.sa-dot[data-tone="offline"]{background:var(--dsw-alias-state-warn-primary,#d97706)}',
+      '.sa-dot[data-tone="hidden"]{background:var(--dsw-alias-label-tertiary)}',
+      '.sa-dot[data-tone="disabled"]{background:var(--dsw-alias-border-l4)}',
       '.sa-desc{margin:2px 0 0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}',
       '.sa-more-line{margin-top:4px}',
       '.sa-more{border:0;background:transparent;color:var(--dsw-alias-brand-primary);font:inherit;font-size:11px;line-height:16px;padding:0;cursor:pointer}',
@@ -2483,7 +2488,7 @@ window.__ModuleLoader__.load({
       }, h('span', { className: 'sa-knob' }));
     }
 
-    function SessionRow({ name, note, description, detail, uses, tags, enabled, busy, onToggle }) {
+    function SessionRow({ name, note, description, detail, uses, tags, tone, enabled, busy, onToggle }) {
       const list = Array.isArray(tags) ? tags.filter((tag) => typeof tag === 'string' && tag !== '') : [];
       const [open, setOpen] = React.useState(false);
       const full = typeof detail === 'string' ? detail.trim() : '';
@@ -2491,6 +2496,7 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'sa-row' + (enabled ? '' : ' sa-row-off') },
         h('div', { className: 'sa-row-main' },
           h('div', { className: 'sa-row-title' },
+            tone === undefined || tone === '' ? null : h('span', { className: 'sa-dot', 'data-tone': tone }),
             h('code', { className: 'sa-name' }, name),
             note === undefined || note === '' ? null : h('span', { className: 'sa-tag' }, note),
             count === 0 ? h('span', { className: 'sa-tag sa-tag-zero', title: '装了但还没被调用过' }, '未用') : null,
@@ -2579,10 +2585,34 @@ window.__ModuleLoader__.load({
         })));
     }
 
+    /** 会话面板里一台服务器的状态点颜色，口径跟主入口 MCP 页一致。 */
+    function mcpTone(server) {
+      if (server.disabled) return 'disabled';
+      if (server.globalHidden) return 'hidden';
+      if (server.status === 'connected') return 'connected';
+      if (server.status === 'offline') return 'offline';
+      return '';
+    }
+
+    /** 地址或启动命令，给行下面那行小字用。 */
+    function mcpAddress(server) {
+      if (typeof server.url === 'string' && server.url !== '') return server.url;
+      if (typeof server.command === 'string' && server.command !== '') {
+        return [server.command, ...(Array.isArray(server.args) ? server.args : [])].join(' ');
+      }
+      return '';
+    }
+
     function SessionMcpList({ data, busy, query }) {
       const servers = ((data.catalog ?? {}).mcp ?? [])
         .map((server) => ({ ...server, name: server.server }))
-        .filter((server) => matchesQuery(query, server.server, server.title));
+        .filter((server) => matchesQuery(
+          query,
+          server.server,
+          server.title,
+          server.transport,
+          mcpAddress(server),
+        ));
       if (servers.length === 0) return h('div', { className: 'sa-empty' }, '没有配置 MCP 服务器。');
       return h('div', { className: 'sa-block' },
         h(SessionGroupHead, {
@@ -2595,18 +2625,27 @@ window.__ModuleLoader__.load({
         }),
         foldedGroups.has('mcp:servers')
           ? null
-          : h('div', { className: 'sa-rows' }, servers.map((server) => h(SessionRow, {
-            key: server.server,
-            name: server.server,
-            note: `${server.count} 个工具`,
-            description: server.title === '' ? '' : server.title,
-            tags: server.forced
-              ? ['仅本会话']
-              : (server.globalHidden ? ['全局已关'] : []),
-            enabled: server.enabled,
-            busy,
-            onToggle: () => sessionSave(rowNext(data.policy, 'Mcp', server)),
-          }))));
+          : h('div', { className: 'sa-rows' }, servers.map((server) => {
+            const tags = [];
+            if (server.forced) tags.push('仅本会话');
+            if (server.disabled) tags.push('已停用');
+            else if (server.globalHidden) tags.push('全局已关');
+            else if (server.status === 'connected') tags.push('已连接');
+            else if (server.status === 'offline') tags.push('未连接');
+            if (server.transport !== undefined && server.transport !== '') tags.push(server.transport);
+            const address = mcpAddress(server);
+            return h(SessionRow, {
+              key: server.server,
+              name: server.server,
+              note: `${server.count} 个工具`,
+              description: address,
+              tone: mcpTone(server),
+              tags,
+              enabled: server.enabled,
+              busy: busy || server.disabled === true,
+              onToggle: () => sessionSave(rowNext(data.policy, 'Mcp', server)),
+            });
+          })));
     }
 
     function SessionSkillList({ data, busy, query }) {
