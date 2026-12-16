@@ -1669,13 +1669,22 @@ export function applyDispatch(ctx, options = {}) {
       out.why.push('permissions-error')
       console.warn('[workbench] 读不到权限档位：', error && error.message ? error.message : error)
     }
-    /* 模型目录：sessionController.modelCatalog() 是宿主给「新建会话」用的同一份。
+    /* 模型目录：新版挂在 modelController.catalog()（旧版是
+       sessionController.modelCatalog()，已删除）；两个都试。
        结构 { default, groups: [{ id, name, models: [{ id, name, reasoning: { efforts, defaultEffort } }] }] }。 */
     out.models = []
     try {
-      const controller = await service('sessionController')
-      if (controller && typeof controller.modelCatalog === 'function') {
-        const catalog = await controller.modelCatalog()
+      let catalog = null
+      const modelController = await service('modelController')
+      if (modelController && typeof modelController.catalog === 'function') {
+        catalog = await modelController.catalog()
+      } else {
+        const controller = await service('sessionController')
+        if (controller && typeof controller.modelCatalog === 'function') {
+          catalog = await controller.modelCatalog()
+        }
+      }
+      if (catalog) {
         const groups = Array.isArray(catalog && catalog.groups) ? catalog.groups : []
         for (const group of groups) {
           const provider = String((group && group.id) || '').trim()

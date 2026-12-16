@@ -179,9 +179,15 @@ function parseMcpServers(text) {
 /** 宿主 tools 注册表里的全部工具名（全局视图）。 */
 function toolNamesOf(scope) {
   const tools = serviceOf(scope, 'tools')
-  if (tools === undefined || typeof tools.definitions !== 'function') return []
+  if (tools === undefined) return []
   try {
-    return tools.definitions().map((definition) => String(definition?.name ?? '')).filter((name) => name !== '')
+    // 新版注册表是 getAll()，旧版叫 definitions()；两样都没有就返回空。
+    const list = typeof tools.getAll === 'function'
+      ? tools.getAll()
+      : (typeof tools.definitions === 'function' ? tools.definitions() : [])
+    return (Array.isArray(list) ? list : [])
+      .map((definition) => String(definition?.name ?? ''))
+      .filter((name) => name !== '')
   } catch {
     return []
   }

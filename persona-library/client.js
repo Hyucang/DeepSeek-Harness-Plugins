@@ -46,8 +46,6 @@ window.__ModuleLoader__.load({
       suffixHint: '放在提示词末尾；留空就不加后缀。',
       complete: '仅保留前缀',
       completeHint: '打开后，前缀成为唯一的系统提示词段落（其余段落都不带）。',
-      includeRuntimeContext: '带上运行时上下文',
-      includeRuntimeContextHint: '关掉后，该人格的会话不再收到工作目录等动态上下文。',
       save: '保存',
       cancel: '取消',
       saving: '保存中…',
@@ -61,6 +59,8 @@ window.__ModuleLoader__.load({
       noSuffix: '（后缀空）',
       switchFailed: '切换失败：',
       rowHint: '双击编辑，右键可设为默认或删除',
+      dialogEdit: '编辑人格',
+      dialogNew: '新建人格',
     }
     const en = {
       nav: 'Persona Library',
@@ -90,8 +90,6 @@ window.__ModuleLoader__.load({
       suffixHint: 'Placed at the end of the prompt; leave empty for none.',
       complete: 'Prefix only',
       completeHint: 'When on, the prefix becomes the sole system prompt section.',
-      includeRuntimeContext: 'Include runtime context',
-      includeRuntimeContextHint: 'When off, sessions using this persona receive no dynamic runtime context.',
       save: 'Save',
       cancel: 'Cancel',
       saving: 'Saving…',
@@ -105,6 +103,8 @@ window.__ModuleLoader__.load({
       noSuffix: '(empty suffix)',
       switchFailed: 'Switch failed: ',
       rowHint: 'Double-click to edit; right-click for default or delete',
+      dialogEdit: 'Edit persona',
+      dialogNew: 'New persona',
     }
 
     let runtime = { t: (key) => key }
@@ -233,22 +233,38 @@ window.__ModuleLoader__.load({
       '.pl-persona{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border-radius:var(--dsw-radius-md);' +
         'background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l1);cursor:default;transition:background .12s ease}',
       '.pl-persona:hover{background:var(--dsw-alias-interactive-bg-hover)}',
+      '.pl-persona:focus-visible{outline:none;border-color:var(--dsw-alias-brand-primary)}',
       '.pl-personaMain{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}',
       '.pl-personaName{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:600;font-size:13px;line-height:20px}',
       '.pl-personaMeta{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
       '.pl-personaActions{display:flex;align-items:center;gap:2px;flex:none;flex-wrap:wrap;justify-content:flex-end}',
 
-      '.pl-editor{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border-radius:var(--dsw-radius-lg);' +
-        'background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l1)}',
-      '.pl-field{display:flex;flex-direction:column;gap:4px}',
-      '.pl-label{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}',
+      '.pl-overlay{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.42)}',
+      '.pl-dialog{width:min(860px,calc(100vw - 64px));height:min(90vh,900px);max-height:calc(100vh - 32px);box-sizing:border-box;' +
+        'display:flex;flex-direction:column;gap:0;padding:0;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-lg);' +
+        'background:var(--dsw-alias-bg-layer-1);box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-primary);overflow:hidden}',
+      '.pl-dialogHead{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none;padding:14px 18px 12px;' +
+        'font-size:15px;line-height:22px;font-weight:600;border-bottom:1px solid var(--dsw-alias-border-l1)}',
+      '.pl-dialogClose{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border:0;' +
+        'border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;' +
+        'font-size:18px;line-height:20px;cursor:pointer}',
+      '.pl-dialogClose:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
+      '.pl-dialogClose:focus-visible{outline:none;box-shadow:inset 0 0 0 1px var(--dsw-alias-brand-primary)}',
+      '.pl-dialogClose:disabled{opacity:.45;cursor:default;background:transparent}',
+      '.pl-dialogBody{flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:14px;padding:16px 18px}',
+      '.pl-dialogActions{display:flex;justify-content:flex-end;gap:8px;flex:none;padding:12px 18px;border-top:1px solid var(--dsw-alias-border-l1)}',
+      '.pl-dialog .pl-area{min-height:130px}',
+      '.pl-field{display:flex;flex-direction:column;gap:5px}',
+      '.pl-label{font-size:12px;line-height:18px;font-weight:500;color:var(--dsw-alias-label-secondary)}',
       '.pl-input,.pl-area{box-sizing:border-box;width:100%;border:1px solid var(--dsw-alias-border-l1);' +
-        'border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);' +
-        'font:inherit;font-size:13px;line-height:20px;padding:6px 8px;outline:none}',
-      '.pl-input:focus,.pl-area:focus{box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary))}',
+        'border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);' +
+        'font:inherit;font-size:13px;line-height:20px;padding:7px 10px;outline:none;' +
+        'transition:border-color .12s ease,box-shadow .12s ease}',
+      '.pl-input:focus,.pl-area:focus{border-color:var(--dsw-alias-brand-primary);box-shadow:none}',
       '.pl-area{min-height:120px;resize:vertical;white-space:pre-wrap}',
-      '.pl-check{display:flex;align-items:flex-start;gap:8px;cursor:pointer}',
-      '.pl-check input{margin:3px 0 0;accent-color:var(--dsw-alias-brand-primary)}',
+      '.pl-dialog .pl-areaPrefix{min-height:280px}',
+      '.pl-check{display:flex;align-items:flex-start;gap:8px;padding:2px 0;cursor:pointer}',
+      '.pl-check input{width:15px;height:15px;margin:2px 0 0;flex:none;accent-color:var(--dsw-alias-brand-primary)}',
       '.pl-checkText{display:flex;flex-direction:column;gap:1px;min-width:0}',
       '.pl-note{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}',
       '.pl-note[data-kind="error"]{color:var(--dsw-alias-label-primary);font-weight:600}',
@@ -492,6 +508,15 @@ window.__ModuleLoader__.load({
         }
       }, [menu])
 
+      React.useEffect(() => {
+        if (editing === null) return undefined
+        const onKey = (event) => {
+          if (event.key === 'Escape' && !busy) setEditing(null)
+        }
+        document.addEventListener('keydown', onKey)
+        return () => document.removeEventListener('keydown', onKey)
+      }, [editing, busy])
+
       const beginEdit = (persona) => {
         setMenu(null)
         setNote({ text: '', error: false })
@@ -524,7 +549,6 @@ window.__ModuleLoader__.load({
           prefix: editing.prefix,
           suffix: editing.suffix,
           complete: editing.complete ? '1' : '0',
-          includeRuntimeContext: editing.includeRuntimeContext ? '1' : '0',
         }
         if (editing.fresh !== true && editing.id !== '') params.id = editing.id
         apiGet(API.save, params, true)
@@ -645,68 +669,79 @@ window.__ModuleLoader__.load({
                 presetDefault !== '' && isPresetDefault ? h('span', { className: 'pl-tag' }, t('presetDefaultMark')) : null),
               h('div', { className: 'pl-personaMeta' },
                 `${t('countPrefix', { n: persona.prefix.length })} · ${t('countSuffix', { n: persona.suffix.length })}`),
-              persona.complete === true || persona.includeRuntimeContext === false
-                ? h('div', { className: 'pl-personaMeta' },
-                    [
-                      persona.complete === true ? t('complete') : '',
-                      persona.includeRuntimeContext === false ? `${t('includeRuntimeContext')}：${t('cancel')}` : '',
-                    ].filter(Boolean).join(' · '))
+              persona.complete === true
+                ? h('div', { className: 'pl-personaMeta' }, t('complete'))
                 : null))
           }))
 
       const editor = editing === null
         ? null
-        : h('div', { className: 'pl-editor' },
-            h('div', { className: 'pl-field' },
-              h('label', { className: 'pl-label', htmlFor: 'pl-name' }, t('name')),
-              h('input', {
-                id: 'pl-name',
-                className: 'pl-input',
-                type: 'text',
-                value: editing.name,
-                placeholder: t('namePlaceholder'),
-                onChange: (event) => updateField('name', event.target.value),
-              })),
-            h('div', { className: 'pl-field' },
-              h('label', { className: 'pl-label', htmlFor: 'pl-prefix' }, t('prefix')),
-              h('textarea', {
-                id: 'pl-prefix',
-                className: 'pl-area',
-                value: editing.prefix,
-                onChange: (event) => updateField('prefix', event.target.value),
-              }),
-              h('div', { className: 'pl-hint' }, t('prefixHint'))),
-            h('div', { className: 'pl-field' },
-              h('label', { className: 'pl-label', htmlFor: 'pl-suffix' }, t('suffix')),
-              h('textarea', {
-                id: 'pl-suffix',
-                className: 'pl-area',
-                value: editing.suffix,
-                onChange: (event) => updateField('suffix', event.target.value),
-              }),
-              h('div', { className: 'pl-hint' }, t('suffixHint'))),
-            h('label', { className: 'pl-check' },
-              h('input', {
-                type: 'checkbox',
-                checked: editing.complete === true,
-                onChange: (event) => updateField('complete', event.target.checked),
-              }),
-              h('span', { className: 'pl-checkText' },
-                h('span', { className: 'pl-label' }, t('complete')),
-                h('span', { className: 'pl-hint' }, t('completeHint')))),
-            h('label', { className: 'pl-check' },
-              h('input', {
-                type: 'checkbox',
-                checked: editing.includeRuntimeContext !== false,
-                onChange: (event) => updateField('includeRuntimeContext', event.target.checked),
-              }),
-              h('span', { className: 'pl-checkText' },
-                h('span', { className: 'pl-label' }, t('includeRuntimeContext')),
-                h('span', { className: 'pl-hint' }, t('includeRuntimeContextHint')))),
-            h('div', { className: 'pl-sectionHead' },
+        : h('div', {
+            className: 'pl-overlay',
+            onClick: (event) => {
+              if (event.target === event.currentTarget && !busy) setEditing(null)
+            },
+          },
+          h('div', { className: 'pl-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': editing.fresh === true ? t('dialogNew') : t('dialogEdit') },
+            h('div', { className: 'pl-dialogHead' },
+              h('span', null, editing.fresh === true ? t('dialogNew') : t('dialogEdit')),
+              h('button', {
+                type: 'button',
+                className: 'pl-dialogClose',
+                'aria-label': t('cancel'),
+                disabled: busy,
+                onClick: () => setEditing(null),
+              }, '×')),
+            h('div', { className: 'pl-dialogBody' },
+              note.text !== '' ? noteLine : null,
+              h('div', { className: 'pl-field' },
+                h('label', { className: 'pl-label', htmlFor: 'pl-name' }, t('name')),
+                h('input', {
+                  id: 'pl-name',
+                  className: 'pl-input',
+                  type: 'text',
+                  autoFocus: true,
+                  spellCheck: false,
+                  autoCorrect: 'off',
+                  value: editing.name,
+                  placeholder: t('namePlaceholder'),
+                  onChange: (event) => updateField('name', event.target.value),
+                })),
+              h('div', { className: 'pl-field' },
+                h('label', { className: 'pl-label', htmlFor: 'pl-prefix' }, t('prefix')),
+                h('textarea', {
+                  id: 'pl-prefix',
+                  className: 'pl-area pl-areaPrefix',
+                  spellCheck: false,
+                  autoCorrect: 'off',
+                  value: editing.prefix,
+                  onChange: (event) => updateField('prefix', event.target.value),
+                }),
+                h('div', { className: 'pl-hint' }, t('prefixHint'))),
+              h('div', { className: 'pl-field' },
+                h('label', { className: 'pl-label', htmlFor: 'pl-suffix' }, t('suffix')),
+                h('textarea', {
+                  id: 'pl-suffix',
+                  className: 'pl-area',
+                  spellCheck: false,
+                  autoCorrect: 'off',
+                  value: editing.suffix,
+                  onChange: (event) => updateField('suffix', event.target.value),
+                }),
+                h('div', { className: 'pl-hint' }, t('suffixHint'))),
+              h('label', { className: 'pl-check' },
+                h('input', {
+                  type: 'checkbox',
+                  checked: editing.complete === true,
+                  onChange: (event) => updateField('complete', event.target.checked),
+                }),
+                h('span', { className: 'pl-checkText' },
+                  h('span', { className: 'pl-label' }, t('complete')),
+                  h('span', { className: 'pl-hint' }, t('completeHint'))))),
+            h('div', { className: 'pl-dialogActions' },
+              h('button', { type: 'button', className: 'pl-btn', disabled: busy, onClick: () => setEditing(null) }, t('cancel')),
               h('button', { type: 'button', className: 'pl-btn', 'data-emph': 'true', disabled: busy, onClick: save },
-                busy ? t('saving') : t('save')),
-              h('button', { type: 'button', className: 'pl-btn', disabled: busy, onClick: () => setEditing(null) }, t('cancel'))))
+                busy ? t('saving') : t('save')))))
 
       const menuPersona = menu === null ? undefined : personas.find(persona => persona.id === menu.personaId)
       const menuView = menu !== null && menuPersona !== undefined
@@ -740,13 +775,14 @@ window.__ModuleLoader__.load({
           }, t('delete')))
         : null
 
-      return h('div', { className: 'pl-page' },
-        h('div', { className: 'pl-shell' },
-          head,
-          noteLine,
-          sectionHead,
-          rows,
-          editor),
+      return h(React.Fragment, null,
+        h('div', { className: 'pl-page' },
+          h('div', { className: 'pl-shell' },
+            head,
+            noteLine,
+            sectionHead,
+            rows)),
+        editor,
         menuView)
     }
 

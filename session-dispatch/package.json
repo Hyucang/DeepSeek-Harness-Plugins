@@ -1,6 +1,6 @@
 {
     "name":  "@local/dsh-session-dispatch",
-    "version":  "1.28.1",
+    "version":  "1.28.2",
     "private":  true,
     "type":  "module",
     "description":  "在侧边栏点开一块面板，说一件事，它自己找到该干这件事的会话，把你的话原样送过去；没有对应会话就新开一条。",

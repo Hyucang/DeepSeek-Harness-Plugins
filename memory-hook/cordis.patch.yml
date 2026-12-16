@@ -1,5 +1,0 @@
-- insert:
-    - id: hooks-claude-code
-      name: '@deepseek-ai/dsh-hooks-claude-code'
-      config:
-        configPath: C:/Users/Admin/.dsh/hooks/memory-session.json

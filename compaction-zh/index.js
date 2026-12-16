@@ -719,6 +719,14 @@ function declaredInstances(ctx, sharedTemplates, sharedActive) {
   return out
 }
 
+/** 同步间隔（毫秒）：默认 5 秒；测试调小它，避免等 5 秒。 */
+let syncIntervalMs = 5000
+
+/** 测试用：调小/恢复同步间隔。 */
+export function __setSyncIntervalForTest(ms) {
+  syncIntervalMs = typeof ms === 'number' && ms > 0 ? ms : 5000
+}
+
 /**
  * 顶层实例把纪要列表和「各预设用哪条模板」推给设置界面。
  *
@@ -730,70 +738,72 @@ function declaredInstances(ctx, sharedTemplates, sharedActive) {
  * @returns {ReturnType<typeof setInterval>} 定时器，调用方负责清。
  */
 function syncToSettings(ctx, settings) {
-  let lastMtime = -1
-  /** 上一次成功推上去的内容，用来跳过没变化的写。 */
-  let lastCollected = ''
-  let lastInstances = ''
+  /** 写失败后 30 秒内不再试：启动那几秒宿主也在写 profile，连着撞写锁只会刷日志。 */
+  let nextTryAt = 0
+  /** 上次成功推上去的内容：设置值偶发还没刷新时，靠它避免重复写。 */
+  let lastSentCollected = ''
+  let lastSentInstances = ''
 
-  /** 写进设置 namespace；失败只记一行日志，下一次 tick 会重试。 */
-  const push = (patch, reason) => {
-    Promise.resolve(settings.update(SHARED_NS, patch)).then(() => true).catch((error) => {
+  /** 一次 tick 里收集到的改动合并成一次写入；成功才记 lastSent。 */
+  const pushOnce = (patch) => {
+    if (Object.keys(patch).length === 0) return
+    Promise.resolve(settings.update(SHARED_NS, patch)).then(() => {
+      if (patch.collected !== undefined) lastSentCollected = JSON.stringify(patch.collected)
+      if (patch.instances !== undefined) lastSentInstances = JSON.stringify(patch.instances)
+    }).catch((error) => {
       const message = error instanceof Error ? error.message : String(error)
-      record({ time: new Date().toISOString(), mode: reason, reason: message })
-      return false
+      nextTryAt = Date.now() + 30000
+      record({ time: new Date().toISOString(), mode: 'settings-sync-failed', reason: message })
     })
   }
 
   const tick = () => {
+    if (Date.now() < nextTryAt) return
+    const shared = sharedConfig(ctx) ?? {}
+    const patch = {}
+
+    // 纪要：和设置里已有的那份比，一样就不写。
     try {
-      const mtime = statSync(SUMMARY_INDEX).mtimeMs
-      if (mtime !== lastMtime) {
-        const entries = JSON.parse(readFileSync(SUMMARY_INDEX, 'utf8'))
-        if (Array.isArray(entries)) {
-          const slim = entries.slice(0, COLLECT_MAX).map(item => ({
-            time: typeof item.time === 'string' ? item.time : '',
-            session: typeof item.session === 'string' ? item.session : '',
-            model: typeof item.model === 'string' ? item.model : '',
-            chars: typeof item.chars === 'number' ? item.chars : 0,
-            text: typeof item.text === 'string' ? item.text : '',
-          }))
-          const serialized = JSON.stringify(slim)
-          if (serialized !== lastCollected) {
-            push({ collected: slim }, 'collect-sync-failed').then((ok) => {
-              if (ok) { lastMtime = mtime; lastCollected = serialized }
-            })
-          } else {
-            lastMtime = mtime
-          }
-        }
+      const entries = JSON.parse(readFileSync(SUMMARY_INDEX, 'utf8'))
+      if (Array.isArray(entries)) {
+        const slim = entries.slice(0, COLLECT_MAX).map(item => ({
+          time: typeof item.time === 'string' ? item.time : '',
+          session: typeof item.session === 'string' ? item.session : '',
+          model: typeof item.model === 'string' ? item.model : '',
+          chars: typeof item.chars === 'number' ? item.chars : 0,
+          text: typeof item.text === 'string' ? item.text : '',
+        }))
+        const serialized = JSON.stringify(slim)
+        const stored = JSON.stringify(Array.isArray(shared.collected) ? shared.collected : [])
+        if (serialized !== stored && serialized !== lastSentCollected) patch.collected = slim
       }
     } catch {
-      // 还没有纪要文件，正常。
+      // 还没有纪要文件，不动设置里的旧值。
     }
 
+    // 各预设用哪条模板：同样只在和设置里不一样时才写。
     try {
-      const shared = sharedConfig(ctx) ?? {}
       const sharedTemplates = Array.isArray(shared.templates) ? shared.templates : []
       // activeTemplate 可能是空串（表示「没指定」），此时实际用的是模板库第一条 ——
-      // 这里必须换成真实的 id，否则界面拿它跟下拉里选中那条对不上。
+      // 必须换成真实的 id，否则界面拿它跟下拉里选中那条对不上。
       const sharedRaw = typeof shared.activeTemplate === 'string' ? shared.activeTemplate.trim() : ''
       const sharedActive = sharedRaw.length > 0
         ? sharedRaw
         : (typeof sharedTemplates[0]?.id === 'string' ? sharedTemplates[0].id : '')
       const rows = declaredInstances(ctx, sharedTemplates, sharedActive)
       const serialized = JSON.stringify(rows)
-      // 第一次一律同步一次：读不到时推空表，把上次留下的旧展示清掉。
-      if (serialized !== lastInstances) {
-        push({ instances: rows }, 'instance-sync-failed').then((ok) => {
-          if (ok) lastInstances = serialized
-        })
-      }
+      const stored = JSON.stringify(Array.isArray(shared.instances) ? shared.instances : [])
+      if (serialized !== stored && serialized !== lastSentInstances) patch.instances = rows
     } catch {
       // 读不到预设声明就保持上次的结果。
     }
+
+    pushOnce(patch)
   }
-  tick()
-  const timer = setInterval(tick, 5000)
+
+  // 启动时先不 tick：宿主启动那几秒自己也在写 profile，立刻写设置会撞写锁超时；
+  // 第一次推送留到 5 秒后，而且内容没变就不写。
+  const timer = setInterval(tick, syncIntervalMs)
   timer.unref?.()
   return timer
 }

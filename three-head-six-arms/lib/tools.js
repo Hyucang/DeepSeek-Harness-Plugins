@@ -31,7 +31,6 @@ const RESERVED_TOOL_NAMES = new Set(['run_code'])
 const STATE_VERSION = 1
 const TAG_INDEX_BUDGET_BYTES = 6_000_000
 const TAG_INDEX_TTL_MS = 10 * 60 * 1000
-const SECTION_INDEX_TTL_MS = 60_000
 
 const ROUTE_STATE = '/six-arms/tools'
 const ROUTE_TOGGLE = '/six-arms/tools/toggle'
@@ -269,17 +268,17 @@ export async function applyTools(ctx, hooks = {}) {
     const servers = sessionOffServers(agent)
     if (servers.length > 0) {
       const wanted = new Set(servers)
-      for (const definition of definitionsFor(agent)) {
+      for (const definition of definitionsFor(agent).values()) {
         const server = mcpServerOf(definition.name)
         if (server !== undefined && wanted.has(server)) names.add(definition.name)
       }
     }
-    // 会话要例外开着的，从影子名单里摘掉：影子不装，这个会话就回到全局真身。
+    // 会话要例外开着的，从限制名单里摘掉：不挡它，这个会话就回到全局真身。
     const forced = new Set(sessionOnTools(agent))
     const onServers = sessionOnServers(agent)
     if (onServers.length > 0) {
       const wanted = new Set(onServers)
-      for (const definition of definitionsFor(agent)) {
+      for (const definition of definitionsFor(agent).values()) {
         const server = mcpServerOf(definition.name)
         if (server !== undefined && wanted.has(server)) forced.add(definition.name)
       }
@@ -288,14 +287,15 @@ export async function applyTools(ctx, hooks = {}) {
     return names
   }
 
-  /** @type {Map<object, Map<string, () => void>>} */
-  const agents = new Map()
+  /** 每个会话当前挂着的限制：名单 + restrict 的 disposer。 */
+  /** @type {Map<object, { key: string, dispose: () => void }>} */
+  const gates = new Map()
+  /** 每个会话不加本插件限制时能看到的工具定义；面板要列全部工具，不能被自己的限制过滤掉。 */
+  /** @type {Map<object, Map<string, object>>} */
+  const rawAgentDefs = new Map()
   /** @type {Map<object, Set<string>>} */
   const leases = new Map()
-  /** @type {Map<string, string> | undefined} */
-  let sectionIndex
-  let sectionIndexBuiltAt = 0
-  /** @type {{ at: number, map: Map<string, string[]>, skills: number } | undefined} */
+  /** @type {{ at: number, map: Map<string, string[]>, skills: number } | undefined } */
   let tagIndex
   let reconcileTimer
   let internalChanges = 0
@@ -309,20 +309,38 @@ export async function applyTools(ctx, hooks = {}) {
     }
   }
 
-  const globalDefinitions = () => {
+  /**
+   * 宿主的工具注册表：新版是 getAll(scope)，旧版叫 definitions(scope)。
+   * 取不到就返回空表，别让页面因为版本差直接炸掉。
+   */
+  const listDefinitions = (scope) => {
     try {
-      return ctx.tools.definitions()
+      const registry = ctx.tools
+      if (typeof registry?.getAll === 'function') {
+        const list = scope === undefined ? registry.getAll() : registry.getAll(scope)
+        return Array.isArray(list) ? list : []
+      }
+      if (typeof registry?.definitions === 'function') {
+        const list = scope === undefined ? registry.definitions() : registry.definitions(scope)
+        return Array.isArray(list) ? list : []
+      }
+      return []
     } catch {
       return []
     }
   }
 
-  const definitionsFor = (agent) => {
-    try {
-      return agent === undefined ? [] : ctx.tools.definitions(agent)
-    } catch {
-      return []
+  const mapOf = (items) => {
+    const map = new Map()
+    for (const definition of Array.isArray(items) ? items : []) {
+      if (
+        definition !== null && typeof definition === 'object'
+        && typeof definition.name === 'string' && definition.name !== ''
+      ) {
+        map.set(definition.name, definition)
+      }
     }
+    return map
   }
 
   const liveAgents = () => {
@@ -336,13 +354,97 @@ export async function applyTools(ctx, hooks = {}) {
     }
   }
 
+  /**
+   * 某个会话当前要挂的限制名单：按开关算出来，再减去租约（用户消息点名）里的工具。
+   * 新版工具注册表把「关掉」实现成作用域上的 deny 掩码（restrict）：
+   * 被挡的工具不再出现在这个会话的上下文里，但注册还在。
+   */
+  const restrictedNamesFor = (agent) => {
+    const names = gatedNamesFor(agent)
+    for (const name of leases.get(agent) ?? []) names.delete(name)
+    return [...names].sort()
+  }
+
+  /** 挂 / 换 / 摘掉一个会话的限制。名单没变就不动，免得空发 tools/change。 */
+  const applyGate = (agent) => {
+    if (agent === null || agent === undefined) return
+    const desired = restrictedNamesFor(agent)
+    const key = desired.join('\n')
+    const current = gates.get(agent)
+    if (current !== undefined && current.key === key) return
+    if (current !== undefined) {
+      gates.delete(agent)
+      const dispose = current.dispose
+      if (typeof dispose === 'function') {
+        withInternalChanges(() => {
+          try {
+            dispose()
+          } catch {
+            /* 会话已经拆了也无妨 */
+          }
+        })
+      }
+    }
+    if (desired.length === 0) return
+    const restrict = agent?.ctx?.tools?.restrict
+    if (typeof restrict !== 'function') {
+      ctx.logger.warn('tool-manager: 宿主没有 tools.restrict()，没法在这个会话里关工具')
+      return
+    }
+    try {
+      const dispose = withInternalChanges(() => restrict.call(agent.ctx.tools, { deny: desired }))
+      gates.set(agent, { key, dispose })
+    } catch (error) {
+      ctx.logger.warn(`tool-manager: cannot restrict tools for one agent: ${String(error)}`)
+    }
+  }
+
+  const liftGate = (agent) => {
+    const current = gates.get(agent)
+    if (current === undefined) return
+    gates.delete(agent)
+    const dispose = current.dispose
+    if (typeof dispose === 'function') {
+      withInternalChanges(() => {
+        try {
+          dispose()
+        } catch {
+          /* 忽略 */
+        }
+      })
+    }
+  }
+
+  const withGateLifted = (agent, run) => {
+    liftGate(agent)
+    try {
+      return run()
+    } finally {
+      applyGate(agent)
+    }
+  }
+
+  /**
+   * 某个会话不加本插件限制时能看到的工具定义。
+   * 读之前先摘掉这个会话的限制，读完再挂回去；结果缓存在 rawAgentDefs，
+   * 外部工具注册变化时才刷新。
+   */
+  const definitionsFor = (agent) => {
+    if (agent === undefined || agent === null) return new Map()
+    const cached = rawAgentDefs.get(agent)
+    if (cached !== undefined) return cached
+    const map = mapOf(withGateLifted(agent, () => listDefinitions(agent)))
+    rawAgentDefs.set(agent, map)
+    return map
+  }
+
   /** Every tool name this profile can expose, keyed to one representative definition. */
   const catalogDefinitions = () => {
     const merged = new Map()
-    for (const definition of globalDefinitions()) merged.set(definition.name, definition)
+    for (const definition of listDefinitions()) merged.set(definition.name, definition)
     for (const agent of liveAgents()) {
-      for (const definition of definitionsFor(agent)) {
-        if (!merged.has(definition.name)) merged.set(definition.name, definition)
+      for (const [name, definition] of definitionsFor(agent)) {
+        if (!merged.has(name)) merged.set(name, definition)
       }
     }
     return merged
@@ -354,21 +456,13 @@ export async function applyTools(ctx, hooks = {}) {
    */
   const catalogDefinitionsFor = (agent) => {
     const merged = new Map()
-    for (const definition of globalDefinitions()) merged.set(definition.name, definition)
+    for (const definition of listDefinitions()) merged.set(definition.name, definition)
     if (agent !== undefined && agent !== null) {
-      for (const definition of definitionsFor(agent)) merged.set(definition.name, definition)
+      for (const [name, definition] of definitionsFor(agent)) merged.set(name, definition)
     } else {
       for (const [name, definition] of catalogDefinitions()) merged.set(name, definition)
     }
     return merged
-  }
-
-  const definitionFor = (toolName, agent) => {
-    try {
-      return ctx.tools.get(toolName, agent)
-    } catch {
-      return undefined
-    }
   }
 
   const remember = () => {
@@ -383,151 +477,28 @@ export async function applyTools(ctx, hooks = {}) {
   const leased = (agent, toolName) => leases.get(agent)?.has(toolName) === true
 
   /**
-   * Shadow one disabled tool inside one agent: same definition, activation only
-   * while the current turn's user message names it.
+   * 刷新所有活着的会话的原始工具清单，再按当前开关重挂限制。
+   * 外部工具注册表有变化（工具注册 / 注销、MCP 连上 / 断开）时走这里。
    */
-  const registerShadow = (agent, toolName, owned) => {
-    if (RESERVED_TOOL_NAMES.has(toolName)) return
-    const key = `tool:${toolName}`
-    if (owned.has(key)) return
-    const definition = definitionFor(toolName, agent)
-    if (definition === undefined) return
-    try {
-      const dispose = withInternalChanges(() => agent.ctx.tools.register(
-        { ...definition },
-        {
-          when: () => {
-            const active = leased(agent, toolName)
-            if (active) logTiming('host', 'lease-active', { tool: toolName })
-            return active
-          },
-        },
-      ))
-      owned.set(key, dispose)
-    } catch (error) {
-      ctx.logger.warn(`tool-manager: cannot gate "${toolName}" for one agent: ${String(error)}`)
-    }
-  }
-
-  const registerGuidanceGap = (agent, sectionName) => {
-    const systemPrompt = agent.ctx.get('systemPrompt')
-    if (systemPrompt === undefined) return undefined
-    try {
-      return systemPrompt.section({ name: sectionName, order: 0, text: '' })
-    } catch {
-      return undefined
-    }
-  }
-
-  const buildSectionIndex = async (agent) => {
-    const startedAt = Date.now()
-    const systemPrompt = ctx.get('systemPrompt')
-    if (systemPrompt === undefined) {
-      sectionIndex = new Map()
-      return sectionIndex
-    }
-    const map = new Map()
-    try {
-      const assembly = await systemPrompt.assemble({ scope: agent })
-      for (const section of assembly.sections) {
-        for (const [toolName] of catalogDefinitions()) {
-          if (
-            section.name === toolName
-            || section.name.endsWith(`:${toolName}`)
-            || section.name.endsWith(`/${toolName}`)
-            || section.name.endsWith(`.${toolName}`)
-            || section.name.includes(`:${toolName}:`)
-          ) {
-            map.set(toolName, section.name)
-          }
-        }
-      }
-    } catch (error) {
-      ctx.logger.warn(`tool-manager: cannot index prompt guidance: ${String(error)}`)
-    }
-    sectionIndex = map
-    sectionIndexBuiltAt = Date.now()
-    logTiming('host', 'section-index', { sections: map.size, ms: Date.now() - startedAt })
-    return map
-  }
-
-  const ensureSectionIndex = async (agent) => {
-    if (sectionIndex !== undefined && Date.now() - sectionIndexBuiltAt < SECTION_INDEX_TTL_MS) return sectionIndex
-    return buildSectionIndex(agent)
-  }
-
-  const syncGuidance = async (agent, owned) => {
-    const names = gatedNamesFor(agent)
-    // 没有要遮的工具就完全不必组装系统提示：assemble 很贵，启动和开会话时尤其明显。
-    if (names.size === 0) {
-      for (const [key, dispose] of [...owned]) {
-        if (!key.startsWith('section:')) continue
-        dispose()
-        owned.delete(key)
-      }
-      return
-    }
-    const sections = await ensureSectionIndex(agent)
-    for (const [key, dispose] of [...owned]) {
-      if (!key.startsWith('section:')) continue
-      dispose()
-      owned.delete(key)
-    }
-    for (const toolName of names) {
-      const sectionName = sections.get(toolName)
-      if (sectionName === undefined) continue
-      const gap = registerGuidanceGap(agent, sectionName)
-      if (gap !== undefined) owned.set(`section:${sectionName}`, gap)
-    }
-  }
-
-  /** Full re-sync; only safe at a quiescent boundary (creation, turn end, explicit toggle). */
-  const syncAgent = async (agent) => {
-    const startedAt = Date.now()
-    let owned = agents.get(agent)
-    if (owned === undefined) {
-      owned = new Map()
-      agents.set(agent, owned)
-    }
+  const refreshGates = () => {
+    const live = liveAgents()
     withInternalChanges(() => {
-      for (const [key, dispose] of [...owned]) {
-        if (!key.startsWith('tool:')) continue
-        dispose()
-        owned.delete(key)
+      for (const agent of live) {
+        liftGate(agent)
+        rawAgentDefs.set(agent, mapOf(listDefinitions(agent)))
       }
-      for (const toolName of gatedNamesFor(agent)) registerShadow(agent, toolName, owned)
+      const alive = new Set(live)
+      for (const agent of [...rawAgentDefs.keys()]) {
+        if (!alive.has(agent)) rawAgentDefs.delete(agent)
+      }
     })
-    await syncGuidance(agent, owned)
-    logTiming('host', 'sync-agent', {
-      agent: agent === null || agent === undefined ? '' : agent.id,
-      ms: Date.now() - startedAt,
-    })
+    for (const agent of live) applyGate(agent)
+    logTiming('host', 'sync-agents', { agents: live.length })
   }
 
-  const applyToLiveAgents = async () => {
-    for (const agent of liveAgents()) {
-      if (agents.has(agent)) continue
-      await syncAgent(agent)
-    }
-  }
-
-  /**
-   * Add gates for tools that appeared after an agent was prepared. Never
-   * replaces an existing gate: a step in flight holds the exact definition
-   * object its admission set recorded.
-   */
   const reconcile = () => {
     reconcileTimer = undefined
-    for (const [agent, owned] of agents) {
-      const names = gatedNamesFor(agent)
-      if (names.size === 0) continue
-      withInternalChanges(() => {
-        for (const toolName of names) {
-          if (owned.has(`tool:${toolName}`)) continue
-          registerShadow(agent, toolName, owned)
-        }
-      })
-    }
+    refreshGates()
   }
 
   const scheduleReconcile = () => {
@@ -538,7 +509,7 @@ export async function applyTools(ctx, hooks = {}) {
   }
 
   /**
-   * 一次改一组工具：同一个状态写盘、同一轮影子重装。
+   * 一次改一组工具：同一个状态写盘、同一轮重挂限制。
    * 单个开关也走这里（names 只有一条），行为与原来一致。
    */
   const setToolsEnabled = async (names, enabled) => {
@@ -550,24 +521,7 @@ export async function applyTools(ctx, hooks = {}) {
       changed.push(toolName)
     }
     if (changed.length === 0) return
-    // Touch only the affected tools; other gates keep their registration identity.
-    for (const [agent, owned] of agents) {
-      const gated = gatedNamesFor(agent)
-      withInternalChanges(() => {
-        for (const toolName of changed) {
-          const key = `tool:${toolName}`
-          const dispose = owned.get(key)
-          const needed = gated.has(toolName)
-          // 全局重新打开也要看这个会话自己有没有关掉它，别把会话级的影子一起拆了。
-          if (dispose !== undefined && !needed) {
-            dispose()
-            owned.delete(key)
-          }
-          if (needed) registerShadow(agent, toolName, owned)
-        }
-      })
-      await syncGuidance(agent, owned)
-    }
+    for (const agent of liveAgents()) applyGate(agent)
     remember()
   }
 
@@ -724,16 +678,21 @@ export async function applyTools(ctx, hooks = {}) {
     }
   }
 
-  ctx.effect(() => ctx.on('agent/created', async ({ agent }) => {
+  ctx.effect(() => ctx.on('agent/created', ({ agent }) => {
     try {
-      await syncAgent(agent)
+      // 先记下这个会话不被本插件限制时能看到的工具，再按开关挂限制。
+      withInternalChanges(() => {
+        rawAgentDefs.set(agent, mapOf(listDefinitions(agent)))
+      })
+      applyGate(agent)
     } catch (error) {
       ctx.logger.warn(`tool-manager: cannot prepare one agent: ${String(error)}`)
     }
   }), 'tool-manager: per-agent gating')
 
   ctx.effect(() => ctx.on('agent/disposed', ({ agent }) => {
-    agents.delete(agent)
+    liftGate(agent)
+    rawAgentDefs.delete(agent)
     leases.delete(agent)
   }), 'tool-manager: per-agent cleanup')
 
@@ -752,19 +711,16 @@ export async function applyTools(ctx, hooks = {}) {
     const current = leases.get(agent) ?? new Set()
     for (const name of found) current.add(name)
     leases.set(agent, current)
+    // 点名的工具先摘掉限制，这一轮模型才能看见它、按名字调。
+    applyGate(agent)
   }), '三头六臂·工具: claimed lease')
 
   ctx.effect(() => ctx.on('agent/turn-stopping', ({ agent }) => {
     leases.delete(agent)
-    if (gatedNamesFor(agent).size > 0) {
-      void syncAgent(agent).catch((error) => {
-        ctx.logger.warn(`tool-manager: cannot refresh one agent: ${String(error)}`)
-      })
-    }
+    applyGate(agent)
   }), 'tool-manager: lease and gate cleanup')
 
   ctx.effect(() => ctx.on('tools/change', () => {
-    sectionIndex = undefined
     scheduleReconcile()
   }), 'tool-manager: registry changes')
 
@@ -780,17 +736,9 @@ export async function applyTools(ctx, hooks = {}) {
     if (reconcileTimer !== undefined) clearTimeout(reconcileTimer)
     historyAbort.abort()
     stats.dispose()
-    for (const owned of agents.values()) {
-      for (const dispose of owned.values()) {
-        try {
-          dispose()
-        } catch {
-          /* agent teardown owns the rest */
-        }
-      }
-      owned.clear()
-    }
-    agents.clear()
+    for (const agent of [...gates.keys()]) liftGate(agent)
+    gates.clear()
+    rawAgentDefs.clear()
     leases.clear()
   }, '三头六臂·工具: teardown')
 
@@ -922,20 +870,18 @@ export async function applyTools(ctx, hooks = {}) {
     }, '三头六臂·工具: routes')
   })
 
-  await applyToLiveAgents()
+  refreshGates()
 
   /**
-   * MCP 页签改了「从会话拿掉」的名单之后，把每个活着的会话重装一遍影子。
-   * 只重算工具影子，技能那一层由技能模块自己管。
+   * MCP 页签改了「从会话拿掉」的名单之后，把每个活着的会话重算一遍限制。
+   * 只重算工具这一层，技能那一层由技能模块自己管。
    */
   return {
     async resyncGates() {
-      for (const agent of liveAgents()) {
-        try {
-          await syncAgent(agent)
-        } catch (error) {
-          ctx.logger.warn(`三头六臂·工具: cannot refresh one agent: ${String(error)}`)
-        }
+      try {
+        refreshGates()
+      } catch (error) {
+        ctx.logger.warn(`三头六臂·工具: cannot refresh agents: ${String(error)}`)
       }
     },
     /** 全局工具目录（会话面板要在它的基础上算会话级的开关状态）。 */

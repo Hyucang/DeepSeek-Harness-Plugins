@@ -25,7 +25,6 @@ delete process.env.DSH_HOME
 
 const handlers = new Map()
 const routes = new Map()
-const scopedTools = []
 const scopedSkills = []
 /** 全局「从会话拿掉」的名单（MCP 页签那份）。 */
 const hiddenMcpTools = []
@@ -55,12 +54,14 @@ const skillService = {
 
 const agentCtx = {
   get: () => undefined,
+  // 新版工具注册表用作用域级限制来表示「关掉」；这里记下当前挂的限制。
+  restrictedFilters: new Set(),
   tools: {
-    register(definition, options = {}) {
-      scopedTools.push({ name: definition.name, when: options.when })
+    restrict(filter = {}) {
+      const entry = { deny: new Set(Array.isArray(filter.deny) ? filter.deny : []) }
+      agentCtx.restrictedFilters.add(entry)
       return () => {
-        const at = scopedTools.findIndex((entry) => entry.name === definition.name)
-        if (at !== -1) scopedTools.splice(at, 1)
+        agentCtx.restrictedFilters.delete(entry)
       }
     },
   },
@@ -81,15 +82,14 @@ const agent = { id: 's1', session: { id: 's1', header: { cwd: 'C:/demo-workspace
  * 第二个会话：模拟「另一个预设」——它多挂了一个 delta 工具。
  * 用来验证会话面板只列本会话能看到的工具，而全局页仍按并集显示。
  */
-const otherScopedTools = []
 const otherAgent = {
   id: 's2',
   session: { id: 's2', header: { cwd: 'C:/demo-workspace' } },
   ctx: {
     get: () => undefined,
+    restrictedFilters: new Set(),
     tools: {
-      register(definition) {
-        otherScopedTools.push(definition.name)
+      restrict() {
         return () => {}
       },
     },
@@ -131,10 +131,17 @@ const ctx = {
     return () => {}
   },
   tools: {
-    // 传 agent 时返回「那个会话能看到的」：s2 多一个 delta，模拟另一个预设。
-    definitions: (value) => {
+    // 新版宿主接口是 getAll(scope)：传 agent 时返回「那个会话能看到的」。
+    // 作用域限制（restrict 的 deny）会把继承来的工具挡掉——跟真宿主一样。
+    getAll: (value) => {
       const base = [...globalToolDefs.values()]
-      return value === otherAgent ? [...base, { name: 'delta', description: 'Delta tool' }] : base
+      const list = value === otherAgent ? [...base, { name: 'delta', description: 'Delta tool' }] : base
+      const filters = value?.ctx?.restrictedFilters
+      if (filters === undefined || filters.size === 0) return list
+      return list.filter((definition) => {
+        for (const filter of filters) if (filter.deny.has(definition.name)) return false
+        return true
+      })
     },
     get: (name) => globalToolDefs.get(name),
   },
@@ -176,7 +183,14 @@ async function call(route, { method = 'GET', query = {}, body } = {}) {
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
-const shadowOf = (name) => scopedTools.find((entry) => entry.name === name)
+/** 某个会话当前被作用域限制挡掉的工具名（模型上下文里看不到的那些）。 */
+const gatedFor = (agentObj) => {
+  const names = new Set()
+  for (const filter of agentObj?.ctx?.restrictedFilters ?? []) {
+    for (const name of filter.deny) names.add(name)
+  }
+  return names
+}
 
 /* ─────────────────────────── 装配 ─────────────────────────── */
 
@@ -316,16 +330,15 @@ await call('/six-arms/session/policy', {
   body: { session: 's1', patch: { offTools: ['alpha'] } },
 })
 await tick()
-const alpha = shadowOf('alpha')
-assert.ok(alpha !== undefined, '会话关掉的工具要装影子')
-assert.equal(alpha.when(), false, '没点名时影子不生效')
+const alphaGated = gatedFor(agent)
+assert.ok(alphaGated.has('alpha'), '会话关掉的工具要挂限制（模型看不到）')
 
 // 用户消息里点名 → 租约放行
 emit('agent/inbox/claimed', { agent, message: { source: { kind: 'user' }, content: [{ type: 'text', text: '请用 alpha 跑一下' }] } })
-assert.equal(shadowOf('alpha').when(), true, '点名后这一轮可以调用')
+assert.equal(gatedFor(agent).has('alpha'), false, '点名后这一轮不挡它')
 emit('agent/turn-stopping', { agent })
 await tick()
-assert.equal(shadowOf('alpha').when(), false, '这一轮结束租约作废')
+assert.equal(gatedFor(agent).has('alpha'), true, '这一轮结束限制恢复')
 
 /* ─────────────────────────── 4. 会话关掉整台 MCP ─────────────────────────── */
 
@@ -334,7 +347,7 @@ await call('/six-arms/session/policy', {
   body: { session: 's1', patch: { offMcp: ['demo'] } },
 })
 await tick()
-assert.ok(shadowOf('mcp__demo__ping') !== undefined, '关掉服务器要把它的工具一起装影子')
+assert.ok(gatedFor(agent).has('mcp__demo__ping'), '关掉服务器要把它的工具一起挡住')
 
 // 服务器被关掉后，它下面的工具在面板里应该显示为「服务器已关」，不能再单点。
 const serverOff = await call('/six-arms/session/state', { query: { session: 's1' } })
@@ -379,24 +392,24 @@ disabledServers.length = 0
 
 await call('/six-arms/tools/toggle', { method: 'POST', body: { kind: 'tool', name: 'beta', enabled: false } })
 await tick()
-assert.ok(shadowOf('beta') !== undefined, '全局关掉的工具要装影子')
+assert.ok(gatedFor(agent).has('beta'), '全局关掉的工具要挡住')
 await call('/six-arms/tools/toggle', { method: 'POST', body: { kind: 'tool', name: 'beta', enabled: true } })
 await tick()
-assert.equal(shadowOf('beta'), undefined, '全局重开要拆掉全局影子')
-assert.ok(shadowOf('alpha') !== undefined, '全局重开不能误伤会话级影子')
+assert.equal(gatedFor(agent).has('beta'), false, '全局重开要解除限制')
+assert.ok(gatedFor(agent).has('alpha'), '全局重开不能误伤会话级限制')
 
 /* ─────────────────────────── 5.5 全局关掉的工具，会话可以单独打开 ─────────────────────────── */
 
 await call('/six-arms/tools/toggle', { method: 'POST', body: { kind: 'tool', name: 'beta', enabled: false } })
 await tick()
-assert.ok(shadowOf('beta') !== undefined, '全局关掉要先装影子')
+assert.ok(gatedFor(agent).has('beta'), '全局关掉要先挡住')
 
 const forcedWrite = await call('/six-arms/session/policy', {
   method: 'POST',
   body: { session: 's1', patch: { onTools: ['beta'] } },
 })
 await tick()
-assert.equal(shadowOf('beta'), undefined, '会话强开要把这条全局影子摘掉')
+assert.equal(gatedFor(agent).has('beta'), false, '会话强开要把这条限制摘掉')
 const betaView = forcedWrite.body.catalog.tools.find((tool) => tool.name === 'beta')
 assert.equal(betaView.globalHidden, true, '要能标出它是全局关的')
 assert.equal(betaView.forced, true, '要能标出是仅本会话打开')
@@ -406,7 +419,7 @@ assert.equal(betaView.enabled, true, '这个会话里它是可见的')
 await call('/six-arms/session/policy', { method: 'POST', body: { session: 's1', patch: { onTools: [] } } })
 await call('/six-arms/tools/toggle', { method: 'POST', body: { kind: 'tool', name: 'beta', enabled: true } })
 await tick()
-assert.ok(shadowOf('beta') === undefined, '复位后全局影子也撤了')
+assert.equal(gatedFor(agent).has('beta'), false, '复位后也不再挡 beta')
 
 /* ─────────────────────────── 6. 会话级技能影子 ─────────────────────────── */
 

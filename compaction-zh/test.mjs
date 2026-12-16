@@ -14,7 +14,10 @@ import { join } from 'node:path'
 // 自测绝不能写用户的真实目录（日志、收集到的纪要都在那儿）。先指到临时目录，再加载插件。
 const sandbox = mkdtempSync(join(tmpdir(), 'compaction-zh-test-'))
 process.env.COMPACTION_ZH_DIR = sandbox
-const { apply, applySessionEvent, __setSessionProjectionForTest, readSummaryBody, writeSummaryBody } = await import('./index.js')
+const { apply, applySessionEvent, __setSessionProjectionForTest, readSummaryBody, writeSummaryBody, __setSyncIntervalForTest } = await import('./index.js')
+// 同步默认 5 秒一次（启动时不立刻推）；测试把它调小，等几十毫秒就够。
+__setSyncIntervalForTest(10)
+const waitSync = () => new Promise(resolve => setTimeout(resolve, 50))
 
 let passed = 0
 let failed = 0
@@ -548,6 +551,7 @@ await test('界面显示「谁在用这个模板」：从预设声明读出中�
   const base = ctx.get
   ctx.get = name => (name === 'configEditor' ? fakeConfigEditor() : base(name))
   apply(ctx, { log: false })
+  await waitSync()
   const pushed = ctx.__updates.filter(item => item.ns === 'compaction-zh' && Array.isArray(item.patch.instances))
   assert.ok(pushed.length > 0, '应该向设置推过一次 instances')
   const rows = pushed.at(-1).patch.instances
@@ -565,10 +569,13 @@ await test('界面显示「谁在用这个模板」：从预设声明读出中�
 
 await test('预设声明读不到时推空表，把上次的旧展示清掉（不留过时信息）', async () => {
   const engine = fakeEngine(async () => ({ summary: [] }))
-  const { ctx } = presetCtx(engine, SHARED_LIBRARY, 'include:compaction-zh')
+  // 模拟上次留下的旧展示（设置里已有 instances），读不到声明要靠推空表清掉。
+  const shared = { ...SHARED_LIBRARY, instances: [{ templateId: 'old' }] }
+  const { ctx } = presetCtx(engine, shared, 'include:compaction-zh')
   const base = ctx.get
   ctx.get = name => (name === 'configEditor' ? { entries: () => [] } : base(name))
   apply(ctx, { log: false })
+  await waitSync()
   const pushed = ctx.__updates.filter(item => item.ns === 'compaction-zh' && Array.isArray(item.patch.instances))
   assert.equal(pushed.length, 1, '启动后应同步一次')
   assert.deepEqual(pushed[0].patch.instances, [], '读不到就推空表')
@@ -580,12 +587,25 @@ await test('共享配置的 activeTemplate 是空串时，按模板库第一条�
   const base = ctx.get
   ctx.get = name => (name === 'configEditor' ? fakeConfigEditor() : base(name))
   apply(ctx, { log: false })
+  await waitSync()
   const pushed = ctx.__updates.filter(item => item.ns === 'compaction-zh' && Array.isArray(item.patch.instances))
   assert.ok(pushed.length > 0, '应该推过 instances')
   const rows = pushed.at(-1).patch.instances
   const standard = rows.find(item => item.presetId === 'standard')
   assert.equal(standard.templateId, 'a', '空串要换成模板库第一条的真实 id')
   assert.equal(standard.templateName, '共享甲')
+})
+
+await test('内容没变就不写设置（启动不再每次抢写锁）', async () => {
+  const engine = fakeEngine(async () => ({ summary: [] }))
+  const shared = { ...SHARED_LIBRARY, instances: [] }
+  const { ctx } = presetCtx(engine, shared, 'include:compaction-zh')
+  const base = ctx.get
+  ctx.get = name => (name === 'configEditor' ? { entries: () => [] } : base(name))
+  apply(ctx, { log: false })
+  await waitSync()
+  const pushed = ctx.__updates.filter(item => item.ns === 'compaction-zh' && Array.isArray(item.patch.instances))
+  assert.equal(pushed.length, 0, '和设置里一样的内容不该重复写')
 })
 
 await test('预设里没声明 llm（读 ctx.llm 会抛错）时，改用 ctx.get 取服务，仍然用自定义模板', async () => {

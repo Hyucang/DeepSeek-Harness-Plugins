@@ -1,6 +1,6 @@
 {
   "name": "@local/attention-alert",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "description": "Plays a chime and raises a desktop notification when a task finishes or the agent needs you.",
@@ -26,7 +26,8 @@
       "platform": "web",
       "immediately": true,
       "inject": [
-        "@deepseek-ai/dsh-client-ui-session"
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-session-status"
       ]
     }
   }

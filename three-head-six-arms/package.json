@@ -1,6 +1,6 @@
 {
   "name": "@local/three-head-six-arms",
-  "version": "1.4.3",
+  "version": "1.4.4",
   "private": true,
   "type": "module",
   "description": "Three Heads Six Arms: MCP servers, skills and tools with one promise 鈥?switched-off things leave the context but stay callable by name. The sidebar entry is global; the composer entry applies the same switches to the current session only.",

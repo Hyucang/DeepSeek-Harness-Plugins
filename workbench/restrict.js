@@ -11,10 +11,13 @@ export const inject = ['tools']
 const DEFAULT_KEEP = ['list_sessions', 'search_sessions', 'dispatch_to_session', 'dispatch_items', 'new_session']
 
 function globalNames(tools) {
-  if (typeof tools.definitions !== 'function') return []
+  /* 新版把枚举接口换成了 getAll()（旧的 definitions() 已删除）；
+     两个都试，拿不到就返回空。 */
   let defs
   try {
-    defs = tools.definitions()
+    if (typeof tools.getAll === 'function') defs = tools.getAll()
+    else if (typeof tools.definitions === 'function') defs = tools.definitions()
+    else return []
   } catch {
     return []
   }

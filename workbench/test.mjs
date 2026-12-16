@@ -101,5 +101,9 @@ ok(/if \(archivedIds\.has\(String\(row\.id\)\)\) continue;/.test(clientSrc), '�
 /* 9. 右旁注入口：二十八宿悬停也变深 */
 ok(/\.gloss\.is-link:hover \.g-s\{ opacity: 1; color: color-mix/.test(disk), '旁注：二十八宿悬停同样变深');
 
+/* 10. 新版 DSH 接口：工具枚举与模型目录 */
+ok(/typeof tools\.getAll === 'function'/.test(read('restrict.js')), '屏蔽工具：兼容新版 getAll');
+ok(/service\('modelController'\)/.test(dispatch), '模型目录：改用 modelController.catalog()');
+
 console.log(failed ? ('\n' + failed + ' 项失败') : '\n全部通过');
 process.exit(failed ? 1 : 0);
