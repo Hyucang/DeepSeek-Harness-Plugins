@@ -37,6 +37,8 @@ window.__ModuleLoader__.load({
       setDefault: '设为默认',
       editTemplate: '编辑模板',
       summaryDialogTitle: '压缩纪要',
+      untitledTemplate: '未记录模板',
+      groupUnit: ' 条',
       summaryLoading: '正在读取全文…',
       summarySaved: '已保存',
       summaryRouteMissing: '接口还没加载上（HTTP 404），请重启一次 DSH 再试。',
@@ -111,6 +113,8 @@ window.__ModuleLoader__.load({
       setDefault: 'Set as default',
       editTemplate: 'Edit template',
       summaryDialogTitle: 'Compaction digest',
+      untitledTemplate: 'No template recorded',
+      groupUnit: ' items',
       summaryLoading: 'Loading full text…',
       summarySaved: 'Saved',
       summaryRouteMissing: 'The host endpoint is not loaded yet (HTTP 404); restart DSH and try again.',
@@ -598,22 +602,43 @@ window.__ModuleLoader__.load({
           onClick: () => deleteTemplate(templateMenu.id),
         }, t('deleteTemplate'))))
 
-      /* ── 收集页 ── */
+      /* ── 收集页：按模板名分组（组内按时间新到旧），旧纪要没记模板归「未记录模板」 ── */
+      const collectedGroups = (() => {
+        const map = new Map()
+        for (const item of collected) {
+          const name = item !== null && typeof item === 'object'
+            && typeof item.templateName === 'string' && item.templateName.trim().length > 0
+            ? item.templateName.trim()
+            : t('untitledTemplate')
+          if (!map.has(name)) map.set(name, [])
+          map.get(name).push(item)
+        }
+        return [...map.entries()].sort((left, right) => left[0].localeCompare(right[0], 'zh-Hans-CN'))
+      })()
+
+      const collectedGroupNodes = collectedGroups.map(([name, items]) => {
+        const rows = items.map((item, index) => {
+          const head = h('div', { className: 'czh-digestHead' },
+            h('span', { className: 'czh-digestMeta' },
+              `${formatTime(item.time)} · ${String(item.session ?? '').slice(-8) || '会话'}`),
+            h('span', { className: 'czh-note' }, `${String(item.chars ?? 0)} ${t('chars')}`))
+          return h('div', {
+            key: `${item.time}-${String(index)}`,
+            className: 'czh-digest',
+            title: t('digestItemTitle'),
+            onDoubleClick: () => openSummary(item.time),
+          }, head)
+        })
+        return h('div', { key: name, className: 'czh-section' },
+          h('div', { className: 'czh-sectionHead' }, `${name} · ${items.length}${t('groupUnit')}`),
+          h('div', { className: 'czh-card' }, rows))
+      })
+
       const collectedPage = h('div', { className: 'czh-section' },
         h('div', { className: 'czh-note' }, t('collectedPageHint')),
-        h('div', { className: 'czh-card' },
-          collected.length === 0
-            ? h('div', { className: 'czh-note' }, t('recentEmpty'))
-            : collected.map((item, index) => h('div', {
-              key: `${item.time}-${String(index)}`,
-              className: 'czh-digest',
-              title: t('digestItemTitle'),
-              onDoubleClick: () => openSummary(item.time),
-            },
-            h('div', { className: 'czh-digestHead' },
-              h('span', { className: 'czh-digestMeta' },
-                `${formatTime(item.time)} · ${String(item.session ?? '').slice(-8) || '会话'}`),
-              h('span', { className: 'czh-note' }, `${String(item.chars ?? 0)} ${t('chars')}`))))))
+        collectedGroups.length === 0
+          ? h('div', { className: 'czh-card' }, h('div', { className: 'czh-note' }, t('recentEmpty')))
+          : collectedGroupNodes)
 
       /* ── 设置页 ── */
       const settingsPage = h('div', { className: 'czh-section' },

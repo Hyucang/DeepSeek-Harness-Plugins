@@ -1,6 +1,6 @@
 {
   "name": "@local/compaction-zh",
-  "version": "0.6.1",
+  "version": "0.6.4",
   "private": true,
   "type": "module",
   "description": "用可配置的中文模板替换 DSH 压缩摘要指令，失败回退官方模板。",

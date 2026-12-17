@@ -90,8 +90,8 @@ export const Config = z.object({
   /** 'zh' 用中文模板；'en' 表示完全不接管，直接走官方实现。 */
   language: z.string().default('zh').volatile(),
   /**
-   * 模板库：每个模板有 id / 名字 / 正文。默认一条「通用对话纪要」，
-   * 正文取插件自带 templates/compact-zh.md 的内容。
+   * 模板库：每个模板有 id / 名字 / 正文。默认一条「记忆索引」，
+   * 正文取插件自带 templates/compact-zh.md 的内容；其他模板走界面「新建模板」。
    */
   templates: z.array(z.object({
     id: z.string().default(''),
@@ -110,13 +110,15 @@ export const Config = z.object({
   template: z.string().default('').volatile(),
   /** 每次压缩后把纪要正文收集起来（写文件，并同步到界面列表）。 */
   collect: z.boolean().default(true).volatile(),
-  /** 收集到的最近几条纪要，由插件自己写，界面只读。 */
+  /** 收集到的最近几条纪要，由插件自己写，界面只读。templateId/templateName = 产出它的模板。 */
   collected: z.array(z.object({
     time: z.string().default(''),
     session: z.string().default(''),
     model: z.string().default(''),
     chars: z.number().default(0),
     text: z.string().default(''),
+    templateId: z.string().default(''),
+    templateName: z.string().default(''),
   })).default([]).volatile(),
   /**
    * 各预设当前用哪条模板，由插件自己写，界面只读（用来显示「这个模板被哪个预设用」）。
@@ -226,6 +228,8 @@ function normalize(raw = {}) {
         model: typeof item.model === 'string' ? item.model : '',
         chars: typeof item.chars === 'number' ? item.chars : 0,
         text: typeof item.text === 'string' ? item.text : '',
+        templateId: typeof item.templateId === 'string' ? item.templateId : '',
+        templateName: typeof item.templateName === 'string' ? item.templateName : '',
       }))
   }
 
@@ -598,7 +602,7 @@ function pressureOverride(baseConfig, state) {
 /**
  * 收集一次压缩纪要：写一份 md，并更新 index.json 给界面读。
  * 任何失败都只是少一条纪要，绝不打断压缩。
- * @param {{session: string, model: string, text: string}} details - 这一条纪要的信息。
+ * @param {{session: string, model: string, text: string, templateId?: string, templateName?: string}} details - 这一条纪要的信息。
  */
 function recordSummary(details) {
   try {
@@ -608,11 +612,14 @@ function recordSummary(details) {
     const stamp = new Date().toISOString()
     const short = String(details.session ?? '').replace(/[^A-Za-z0-9]/g, '').slice(-8) || 'session'
     const file = join(SUMMARY_DIR, `${stamp.replace(/[:.]/g, '-')}-${short}.md`)
+    const templateId = typeof details.templateId === 'string' ? details.templateId : ''
+    const templateName = typeof details.templateName === 'string' ? details.templateName : ''
     const header = [
       `# 压缩纪要 ${stamp}`,
       '',
       `- 会话：${details.session ?? '未知'}`,
       `- 模型：${details.model ?? '未知'}`,
+      `- 模板：${templateName.length > 0 ? templateName : '未记录'}`,
       `- 摘要字数：${text.length}`,
       '',
       '---',
@@ -634,6 +641,8 @@ function recordSummary(details) {
       model: String(details.model ?? ''),
       chars: text.length,
       text: text.slice(0, COLLECT_TEXT_MAX),
+      templateId,
+      templateName,
     })
     writeFileSync(SUMMARY_INDEX, JSON.stringify(index.slice(0, COLLECT_MAX)), 'utf8')
   } catch {
@@ -772,6 +781,8 @@ function syncToSettings(ctx, settings) {
           model: typeof item.model === 'string' ? item.model : '',
           chars: typeof item.chars === 'number' ? item.chars : 0,
           text: typeof item.text === 'string' ? item.text : '',
+          templateId: typeof item.templateId === 'string' ? item.templateId : '',
+          templateName: typeof item.templateName === 'string' ? item.templateName : '',
         }))
         const serialized = JSON.stringify(slim)
         const stored = JSON.stringify(Array.isArray(shared.collected) ? shared.collected : [])
@@ -815,8 +826,11 @@ let appendPluginRecordImpl = null
 let appendModulePromise = null
 
 /**
- * 取官方 appendPluginRecord：外部插件写会话日志要走它（事件带 ignorable 标记，
- * 恢复时才被保留；裸追加未知事件类型会让会话下次启动拒绝恢复）。
+ * 取官方 appendPluginRecord：外部插件写会话日志必须走它 —— 它写的事件带
+ * `ignorable: true`，不认识的插件事件只有带这个标记才会被保留；裸追加未知事件
+ * 会让整条会话在下次启动时被拒载（storage-contract 的硬规则）。
+ *
+ * 官方这个函数在 `@deepseek-ai/dsh-session-store`（不是 dsh-session）。
  * @returns {Promise<Function|null>} 函数，拿不到是 null。
  */
 async function loadAppendPluginRecord() {
@@ -826,10 +840,10 @@ async function loadAppendPluginRecord() {
     const candidates = []
     const resources = typeof process.resourcesPath === 'string' ? process.resourcesPath : ''
     if (resources !== '') {
-      candidates.push(pathToFileURL(join(resources, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-session', 'lib', 'index.js')).href)
-      candidates.push(pathToFileURL(join(resources, 'app.asar.unpacked', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-session', 'lib', 'index.js')).href)
+      candidates.push(pathToFileURL(join(resources, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-session-store', 'lib', 'index.js')).href)
+      candidates.push(pathToFileURL(join(resources, 'app.asar.unpacked', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-session-store', 'lib', 'index.js')).href)
     }
-    candidates.push('@deepseek-ai/dsh-session')
+    candidates.push('@deepseek-ai/dsh-session-store')
     for (const spec of candidates) {
       try {
         const mod = await import(spec)
@@ -847,6 +861,48 @@ async function loadAppendPluginRecord() {
   return appendModulePromise
 }
 
+/** 测试用：注入假的 appendPluginRecord；传 null 清掉让加载器重新找。 */
+export function __setAppendPluginRecordForTest(fn) {
+  appendPluginRecordImpl = typeof fn === 'function' ? fn : null
+  appendModulePromise = null
+}
+
+/**
+ * 往会话日志追加一条会话级设置事件。
+ *
+ * 只认官方 appendPluginRecord：拿不到或它抛错时绝不裸追加（裸追加会让会话下次
+ * 启动被判坏），直接返回失败结果给路由回 503。
+ * @param {object} ctx - 插件上下文。
+ * @param {object} session - 会话对象。
+ * @param {object} data - 事件数据。
+ * @returns {Promise<{ok: boolean, seq?: number, status?: number, reason?: string}>} 结果。
+ */
+export async function appendSessionEvent(ctx, session, data) {
+  const sessionId = String(session?.id ?? '')
+  let appendFn = null
+  try {
+    appendFn = await loadAppendPluginRecord()
+  } catch {
+    appendFn = null
+  }
+  if (typeof appendFn !== 'function') {
+    const reason = '无法写入会话日志：找不到 appendPluginRecord（dsh-session-store）'
+    ctx.logger?.warn?.(`[compaction-zh] ${reason}`)
+    record({ time: new Date().toISOString(), mode: 'session-set-failed', sessionId, reason })
+    return { ok: false, status: 503, reason }
+  }
+  try {
+    const seq = appendFn(session, SESSION_EVENT_TYPE, data)
+    return { ok: true, seq }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    const reason = `无法写入会话日志：${message}`
+    ctx.logger?.warn?.(`[compaction-zh] ${reason}`)
+    record({ time: new Date().toISOString(), mode: 'session-set-failed', sessionId, reason })
+    return { ok: false, status: 503, reason }
+  }
+}
+
 /**
  * 给浏览器半侧用的会话接口：读当前会话的覆盖值 / 写一条覆盖事件。
  *
@@ -855,7 +911,6 @@ async function loadAppendPluginRecord() {
  */
 function registerSessionRoutes(ctx) {
   if (routesRegistered) return
-  void loadAppendPluginRecord()
   try {
     // 必须经 inject 声明依赖再取服务（直接 ctx.get 拿不到 webServer，实测 routes-unavailable）。
     ctx.inject(['webServer'], (scope) => {
@@ -929,6 +984,7 @@ export function writeSummaryBody(time, text) {
     '',
     `- 会话：${entry.session ?? '未知'}`,
     `- 模型：${entry.model ?? '未知'}`,
+    `- 模板：${typeof entry.templateName === 'string' && entry.templateName.length > 0 ? entry.templateName : '未记录'}`,
     `- 摘要字数：${text.length}`,
     '',
     '---',
@@ -1095,11 +1151,12 @@ function registerRoutesWith(ctx, webServer) {
         sendJson(res, 400, { ok: false, reason: `触发线 ${threshold} 必须大于保留线 ${retain}` })
         return
       }
-      let seq
-      const appendFn = await loadAppendPluginRecord()
-      if (typeof appendFn === 'function') seq = appendFn(session, SESSION_EVENT_TYPE, data)
-      else session.append(SESSION_EVENT_TYPE, data)
-      record({ time: new Date().toISOString(), mode: 'session-set', sessionId: String(session.id ?? ''), data, seq: seq ?? null })
+      const appended = await appendSessionEvent(ctx, session, data)
+      if (!appended.ok) {
+        sendJson(res, appended.status ?? 503, { ok: false, reason: appended.reason })
+        return
+      }
+      record({ time: new Date().toISOString(), mode: 'session-set', sessionId: String(session.id ?? ''), data, seq: appended.seq ?? null })
       sendJson(res, 200, { ok: true, session: after, effective: describeSession(session).effective })
     }),
   }))
@@ -1389,12 +1446,15 @@ async function summarizeWithTemplate(ctx, engine, cfg, input, agent, signal, llm
     })
   }
 
-  // 收集这一份纪要：写 md + 更新 index.json，供设置界面里查看。
+  // 收集这一份纪要：写 md + 更新 index.json，供设置界面里查看。带上实际用的模板名，收集页按模板分组。
   if (cfg.collect) {
+    const usedTemplate = activeTemplateOf(cfg)
     recordSummary({
       session: String(sessionId ?? ''),
       model: `${target.provider}/${target.model}`,
       text,
+      templateId: usedTemplate === undefined ? '' : usedTemplate.id,
+      templateName: usedTemplate === undefined ? '' : usedTemplate.name,
     })
   }
 

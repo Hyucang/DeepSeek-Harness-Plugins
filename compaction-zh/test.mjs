@@ -14,7 +14,7 @@ import { join } from 'node:path'
 // 自测绝不能写用户的真实目录（日志、收集到的纪要都在那儿）。先指到临时目录，再加载插件。
 const sandbox = mkdtempSync(join(tmpdir(), 'compaction-zh-test-'))
 process.env.COMPACTION_ZH_DIR = sandbox
-const { apply, applySessionEvent, __setSessionProjectionForTest, readSummaryBody, writeSummaryBody, __setSyncIntervalForTest } = await import('./index.js')
+const { apply, applySessionEvent, __setSessionProjectionForTest, readSummaryBody, writeSummaryBody, __setSyncIntervalForTest, appendSessionEvent, __setAppendPluginRecordForTest } = await import('./index.js')
 // 同步默认 5 秒一次（启动时不立刻推）；测试把它调小，等几十毫秒就够。
 __setSyncIntervalForTest(10)
 const waitSync = () => new Promise(resolve => setTimeout(resolve, 50))
@@ -85,6 +85,7 @@ function fakeCtx(streamFn) {
       if (name === 'compaction') return ctx.__engine
       // 插件走 ctx.get('llm') 拿服务（预设里没声明 llm，直接读 ctx.llm 会抛错）。
       if (name === 'llm') return ctx.__llm
+      if (name === 'sessions') return ctx.__sessions
       return undefined
     },
     inject(services, fn) {
@@ -105,6 +106,11 @@ function fakeCtx(streamFn) {
       if (services.includes('llm')) {
         // 插件正规声明 llm 依赖时，给一个带 llm 的作用域；__noInjectLlm 用来模拟「注入还没就绪」。
         fn(ctx.__noInjectLlm ? {} : { llm: ctx.__llm })
+        return
+      }
+      if (services.includes('webServer')) {
+        if (ctx.__webServer === undefined) return
+        fn({ get: name => (name === 'webServer' ? ctx.__webServer : undefined), effect })
         return
       }
       fn({ get: name => (name === 'compaction' ? ctx.__engine : undefined), effect })
@@ -770,6 +776,141 @@ await test('收集页：读一条不存在的纪要返回 404 错误信息，不
   const found = readSummaryBody('not-a-real-time')
   assert.equal(found.status, 404)
   assert.ok(typeof found.error === 'string' && found.error.length > 0)
+})
+
+await test('普通模板库里的第二条「固定任务」：选它就走存下来的正文（不按话题分段）', async () => {
+  let originCalled = 0
+  const engine = fakeEngine(async () => {
+    originCalled += 1
+    return { summary: [{ type: 'text', text: '官方' }] }
+  })
+  const { ctx, calls } = fakeCtx(() => fakeStream('摘要'))
+  ctx.__engine = engine
+  apply(ctx, {
+    log: false,
+    templates: [
+      { id: 'general', name: '记忆索引', text: '记忆索引正文' },
+      { id: 'fixed-task', name: '固定任务', text: '## 执行依据\n## 碰到的问题\n## 现场口径与例外\n## 产物与位置' },
+    ],
+    activeTemplate: 'fixed-task',
+  })
+  await engine.summarize(fakeInput, fakeAgent, undefined)
+  assert.equal(originCalled, 0, '不该回退官方')
+  const instruction = calls[0].messages.at(-1).content[0].text
+  assert.ok(instruction.includes('## 执行依据'))
+  assert.ok(instruction.includes('## 碰到的问题'))
+  assert.ok(instruction.includes('## 现场口径与例外'))
+  assert.ok(instruction.includes('## 产物与位置'))
+  assert.ok(!instruction.includes('### 段1 ·'), '固定任务模板不按话题分段')
+})
+
+await test('收集的纪要带上产出它的模板名（index、md 头部、改写后都保留）', async () => {
+  const engine = fakeEngine(async () => { throw new Error('不该走到官方') })
+  const { calls } = mount(engine, {
+    collect: true,
+    log: false,
+    templates: [
+      { id: 'general', name: '记忆索引', text: '甲正文' },
+      { id: 'fixed-task', name: '固定任务', text: '乙正文' },
+    ],
+    activeTemplate: 'fixed-task',
+  })
+  await engine.summarize(fakeInput, fakeAgent, undefined)
+  assert.equal(calls.length, 1)
+  const index = JSON.parse(readFileSync(join(sandbox, 'summaries', 'index.json'), 'utf8'))
+  const hit = index[0]
+  assert.equal(hit.templateId, 'fixed-task')
+  assert.equal(hit.templateName, '固定任务')
+  const found = readSummaryBody(hit.time)
+  assert.equal(found.error, undefined)
+  assert.ok(readFileSync(found.file, 'utf8').includes('- 模板：固定任务'), 'md 头部应写模板名')
+  const written = writeSummaryBody(hit.time, '改过正文')
+  assert.equal(written.error, undefined)
+  assert.ok(readFileSync(found.file, 'utf8').includes('- 模板：固定任务'), '改写正文后模板信息不能丢')
+  const after = JSON.parse(readFileSync(join(sandbox, 'summaries', 'index.json'), 'utf8'))[0]
+  assert.equal(after.templateName, '固定任务')
+})
+
+await test('会话日志事件只走 appendPluginRecord：事件带 ignorable、seq 正确', async () => {
+  const written = []
+  const session = { id: 'session-test', append() { throw new Error('不能裸追加') } }
+  __setAppendPluginRecordForTest((target, type, data) => {
+    const event = { type, data, ignorable: true, seq: 12 }
+    written.push(event)
+    return event.seq
+  })
+  try {
+    const engine = fakeEngine(async () => ({ summary: [] }))
+    const { ctx } = presetCtx(engine, SHARED_LIBRARY)
+    const result = await appendSessionEvent(ctx, session, { thresholdRatio: 0.5 })
+    assert.deepEqual(result, { ok: true, seq: 12 })
+    assert.equal(written.length, 1)
+    assert.equal(written[0].type, 'plugin:compaction-zh/session')
+    assert.equal(written[0].ignorable, true)
+    assert.deepEqual(written[0].data, { thresholdRatio: 0.5 })
+  } finally {
+    __setAppendPluginRecordForTest(null)
+  }
+})
+
+await test('拿不到 appendPluginRecord：不裸追加、返回 503 失败', async () => {
+  let appended = 0
+  const session = { id: 'session-test', append() { appended += 1 } }
+  __setAppendPluginRecordForTest(null)
+  const engine = fakeEngine(async () => ({ summary: [] }))
+  const { ctx } = presetCtx(engine, SHARED_LIBRARY)
+  const result = await appendSessionEvent(ctx, session, { thresholdRatio: 0.5 })
+  assert.equal(result.ok, false)
+  assert.equal(result.status, 503)
+  assert.equal(appended, 0, '绝不能裸追加 session.append')
+  assert.ok(String(result.reason).includes('无法写入会话日志'))
+})
+
+await test('appendPluginRecord 抛错：不裸追加、返回 503 并带原因', async () => {
+  let appended = 0
+  const session = { id: 'session-test', append() { appended += 1 } }
+  __setAppendPluginRecordForTest(() => { throw new Error('boom') })
+  try {
+    const engine = fakeEngine(async () => ({ summary: [] }))
+    const { ctx } = presetCtx(engine, SHARED_LIBRARY)
+    const result = await appendSessionEvent(ctx, session, { thresholdRatio: 0.5 })
+    assert.equal(result.ok, false)
+    assert.equal(result.status, 503)
+    assert.ok(String(result.reason).includes('无法写入会话日志：boom'))
+    assert.equal(appended, 0)
+  } finally {
+    __setAppendPluginRecordForTest(null)
+  }
+})
+
+await test('路由 /compaction-zh/session/set：写入失败返回 503 + ok:false，绝不裸写', async () => {
+  let appended = 0
+  const session = { id: 'session-test-route', append() { appended += 1 } }
+  const routes = []
+  const engine = fakeEngine(async () => ({ summary: [] }))
+  const { ctx } = presetCtx(engine, SHARED_LIBRARY, 'include:compaction-zh')
+  ctx.__webServer = { register(route) { routes.push(route); return () => {} } }
+  ctx.__sessions = { get: id => (id === 'session-test-route' || id === 'session-session-test-route' ? session : undefined) }
+  __setAppendPluginRecordForTest(null)
+  apply(ctx, { log: false })
+  const route = routes.find(item => item.path === '/compaction-zh/session/set')
+  assert.ok(route !== undefined, 'session/set 路由应已注册')
+  const res = {
+    status: 0,
+    body: '',
+    done: false,
+    writeHead(status) { this.status = status },
+    end(text) { this.body = text; this.done = true },
+  }
+  await route.handler({
+    headers: { host: '127.0.0.1:12345', 'x-dsh-client': '1' },
+    url: '/compaction-zh/session/set?id=session-test-route&thresholdRatio=0.5',
+  }, res)
+  assert.equal(res.status, 503)
+  const body = JSON.parse(res.body)
+  assert.equal(body.ok, false)
+  assert.ok(String(body.reason).includes('无法写入会话日志'))
+  assert.equal(appended, 0)
 })
 
 console.log(`\n通过 ${passed}，失败 ${failed}`)
