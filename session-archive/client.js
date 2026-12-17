@@ -805,7 +805,8 @@ window.__ModuleLoader__.load({
       if (!rec || !row) return;
       if (typeof opts.rename !== 'function'){ flash('这版还不支持改名'); return; }
       var pick = from === 'inbox' ? '.yp-rt' : '.yp-t';
-      var t = row.querySelector(pick);
+      /* 落一子传进来的是标题元素本身（.yp-rt），不是整行；先认自己再找下级 */
+      var t = row.matches && row.matches(pick) ? row : row.querySelector(pick);
       if (!t || t.tagName === 'INPUT') return;
       var input = document.createElement('input');
       input.className = 'yp-t-edit';
@@ -843,6 +844,9 @@ window.__ModuleLoader__.load({
         });
       }
       input.addEventListener('mousedown', function(e){ e.stopPropagation(); });
+      /* 行上的 click 会打开正文；点输入框只是落光标，不能再冒到行上 */
+      input.addEventListener('click', function(e){ e.stopPropagation(); });
+      input.addEventListener('contextmenu', function(e){ e.stopPropagation(); });
       input.addEventListener('keydown', function(e){
         if (e.key === 'Enter'){ e.preventDefault(); finish(true); }
         else if (e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); finish(false); }
@@ -1267,7 +1271,7 @@ window.__ModuleLoader__.load({
             'placeholder="新会话叫什么，留空就沿用交接书首行" /></div>' +
         '<div class="yp-pickrow"><span>工作区</span><select id="yp-ws"><option value="">' + wsTitle + '</option></select></div>' +
         '<div class="yp-pickrow"><span>预设</span><select id="yp-pre"><option value="">' +
-          (manual ? '用当前预设' : rec.preset ? '沿用原预设（' + esc(rec.preset) + '）' : '沿用原预设') + '</option></select></div>' +
+          (manual ? '用当前预设' : rec.preset ? '沿用原预设（' + esc(presetText({ id: rec.preset })) + '）' : '沿用原预设') + '</option></select></div>' +
         '<div class="yp-pickrow"><span>权限</span><select id="yp-perm"><option value="">读取中…</option></select></div>' +
         '<div class="yp-pick-col"><span>新需求</span>' +
           '<textarea id="yp-note" rows="4" placeholder="这次接着做什么？留空就只发交接书"></textarea>' +
@@ -1295,6 +1299,16 @@ window.__ModuleLoader__.load({
         wsSel.options[0].textContent = manual
           ? '用当前工作区'
           : name !== '' ? '沿用原工作区（' + name + '）' : '沿用原工作区';
+
+        // 预设名字回填：存档记的是 id，内置预设查中文表，自定义预设按 id 在列表里找
+        if (!manual && rec.preset){
+          var hitP = null;
+          for (var pi = 0; pi < presets.length; pi++){
+            if (String(presets[pi].id) === String(rec.preset)){ hitP = presets[pi]; break; }
+          }
+          preSel.options[0].textContent = '沿用原预设（' +
+            (hitP ? presetText(hitP) : presetText({ id: rec.preset })) + '）';
+        }
 
         workspaces.forEach(function(w){
           var o = document.createElement('option');
