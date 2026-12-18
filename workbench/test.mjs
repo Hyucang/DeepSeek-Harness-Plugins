@@ -21,18 +21,12 @@ for (const f of ['view/disk.js', 'client.js']){
   catch (error) { ok(false, 'syntax ' + f + ' :: ' + error.message); }
 }
 
-/* 2. 十二生肖入口卡的关键约束 */
+/* 2. 功能入口卡的关键约束 */
 const disk = read('view/disk.js');
-ok(/function zjSpot\(event\)/.test(disk), '入口卡：zjSpot 存在');
 ok(/function zjOpen\(\)/.test(disk), '入口卡：zjOpen 存在');
 ok(/function zjClose\(\)/.test(disk), '入口卡：zjClose 存在');
-ok(disk.indexOf('if (zjSpot(event) >= 0)') > -1 &&
-   disk.indexOf('if (zjSpot(event) >= 0)') < disk.indexOf('if (inDisk(event)) return;'),
-   '入口卡：双击判定先于 inDisk');
-ok(/closest\('\[data-zseat\]'\)/.test(disk), '入口卡：按落点认位，不靠几何算距离');
-ok(/closest\('\.zodiac-ring'\)/.test(disk), '入口卡：地支环里都算');
-ok(/LAST_ZHI\[zi\] && LAST_ZHI\[zi\]\.id != null\) return -1/.test(disk),
-   '入口卡：已挂功能的位不触发');
+ok(/if \(hitOf\(event\.target\)\) return;\s*\n\s*if \(inDisk\(event\)\)\{ zjOpen\(\); return; \}/.test(disk),
+   '入口卡：盘内空白弹入口卡，盘外留白弹搜会话');
 ok(/#disk,#disk \*\{-webkit-user-select:none/.test(disk), '盘面文字不可选中');
 ok(/kind: 'entry', id: id/.test(disk), '入口卡：点击走 entry 出口（与单击已挂支一致）');
 ok(/if \(zjIsOpen\(\)\)\{ zjClose\(\); return; \}/.test(disk), '入口卡：Esc 可关');
@@ -88,7 +82,7 @@ ok(/function kickRing\(id\)/.test(disk), '设置盘：踢下八卦位入口存�
 ok(/data-zkick=/.test(disk), '设置盘：踢位按钮挂在经卦区');
 ok(/clearInterval\(scanTimer\)/.test(disk), '卸载：扫描定时器已清理');
 ok(/if \(destroyed\) return DATA\.sessions;/.test(disk), '卸载：不再重画');
-ok(/entries\.slice\(0, 12\)/.test(clientSrc), '入口：十二支取满十二个');
+ok(/entries\.slice\(0, 28\)/.test(clientSrc), '入口：二十八宿取满二十八个');
 ok(/function fallSpot\(event\)/.test(disk), '设置盘：点歪也按落点认最近的支/格');
 ok(/getAnimations \? olds\[oi\]\.getAnimations\(\)/.test(disk), '重画：换 DOM 前读走每圈实际相位');
 ok(/times\.push\(ct - dms\)/.test(disk), '重画：相位 = currentTime − 旧延迟（不丢账）');
@@ -104,6 +98,18 @@ ok(/\.gloss\.is-link:hover \.g-s\{ opacity: 1; color: color-mix/.test(disk), '�
 /* 10. 新版 DSH 接口：工具枚举与模型目录 */
 ok(/typeof tools\.getAll === 'function'/.test(read('restrict.js')), '屏蔽工具：兼容新版 getAll');
 ok(/service\('modelController'\)/.test(dispatch), '模型目录：改用 modelController.catalog()');
+
+ok(/data-findgroup=/.test(disk), '搜会话：按工作区分组');
+ok(/FIND_FOLD\[fkey\]/.test(disk), '搜会话：组标题可点折叠');
+ok(/wsOrder: ws && order\.has\(ws\.id\)/.test(clientSrc), '搜会话：组序跟侧边栏');
+ok(/function xiuSlots\(/.test(disk), '宿位入口：xiuSlots 存在');
+ok(/data-xslotsel=/.test(disk), '宿位入口：设置盘用下拉框选功能');
+ok(/class="xs-hit"/.test(disk), '宿位入口：星图中心有放大热区');
+ok(/\.xiu \.xs\.entry \.star\{ filter: drop-shadow/.test(disk), '宿位入口：挂上的宿有辉光');
+ok(/function zhiEntryMap\(/.test(disk) && /var ZHI_ENTRY_ON = false/.test(disk),
+   '十二支：入口机制保留，落点单独一份');
+ok(/data-zzhi="/.test(disk), '十二支：入口清单仍在（开关关着时只读）');
+ok(/var ZHI_ENTRY_ON = false;/.test(disk), '十二支：暂时不放入口（机制保留）');
 
 console.log(failed ? ('\n' + failed + ' 项失败') : '\n全部通过');
 process.exit(failed ? 1 : 0);

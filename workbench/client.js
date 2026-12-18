@@ -1976,10 +1976,23 @@ window.__ModuleLoader__.load({
         return mapped.slice(0, 64).map(({ id, status, task, meta, unread, sx, pin, ws, at }) => ({ id, status, task, meta, unread, sx, pin, ws, at }));
       }, [visibleRows, activity, rankOf, degraded, t, isDoneUnread, workspaceBySession, pinnedIds, slowTick]);
 
-      /* 搜会话要「全部」：盘上只摆得下 64 席，搜索不能跟着截断。 */
+      /* 搜会话要「全部」：盘上只摆得下 64 席，搜索不能跟着截断。
+         每条带上所属工作区与它在侧边栏里的次序，弹窗里按工作区分组用。 */
       const searchRows = useMemo(
-        () => visibleRows.map((row) => ({ id: String(row.id), title: displayTitle(row) })),
-        [visibleRows],
+        () => {
+          const order = new Map(workspaces.map((one, index) => [one.id, index]));
+          return visibleRows.map((row) => {
+            const ws = workspaceBySession.get(row.id);
+            return {
+              id: String(row.id),
+              title: displayTitle(row),
+              ws: ws ? ws.name : '',
+              wsId: ws ? ws.id : '',
+              wsOrder: ws && order.has(ws.id) ? order.get(ws.id) : 999,
+            };
+          });
+        },
+        [visibleRows, workspaceBySession, workspaces],
       );
 
       /** 面板入口：先全部挂到朱雀七宿（调度台走太极，不占宿位）。 */
@@ -1992,11 +2005,10 @@ window.__ModuleLoader__.load({
         [panelList],
       );
 
-      /* 十二支入口：一次给满 12 个。原先只取前 7 个，是挂在二十八宿
-         「朱雀七宿」时的遗留 —— 那时一区七宿只能挂七个。搬到十二支后
-         十二个位子都该有入口可坐；数组下标即默认支序（0 子 … 11 亥）。 */
+      /* 功能入口挂在二十八宿上（一宿一个，共 28 个宿位）：
+         取侧边栏入口的前 28 个，第一次落位由盘里的宿位记忆固定。 */
       const tools = useMemo(
-        () => entries.slice(0, 12).map((item) => ({ kind: '', name: item.label, id: item.id })),
+        () => entries.slice(0, 28).map((item) => ({ kind: '', name: item.label, id: item.id })),
         [entries],
       );
 
