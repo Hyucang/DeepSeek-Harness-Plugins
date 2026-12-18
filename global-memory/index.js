@@ -32,8 +32,9 @@ import { join } from 'node:path'
 /** 段名。固定值：重复注册同名段会在同一层直接抛错（layers.sections.insert 去重）。 */
 const SECTION_NAME = 'global-memory'
 
-/** 设置页的数据入口。宿主 webServer 只收 GET，返回「此时此刻会注入什么」。 */
+/** 设置页的数据入口：GET 取预览、POST 切目录。宿主 webServer 由 handler 自己看 req.method。 */
 const PREVIEW_ROUTE = '/global-memory/preview'
+const DIR_ROUTE = '/global-memory/dir'
 
 /** 递归深度兜底。防的是符号链接成环导致的无限下钻。 */
 const MAX_DEPTH = 8
@@ -101,9 +102,11 @@ function compareOb(a, b) {
   return pa.length - pb.length
 }
 
-/** 状态文件目录，用来离线验证插件到底有没有工作。 */
-const STATE_DIR = join(homedir(), '.dsh', 'global-memory')
+/** 状态文件目录，用来离线验证插件到底有没有工作。测试可用 GLOBAL_MEMORY_STATE_DIR 改到临时目录。 */
+const STATE_DIR = process.env.GLOBAL_MEMORY_STATE_DIR || join(homedir(), '.dsh', 'global-memory')
 const STATE_FILE = join(STATE_DIR, 'state.json')
+/** 设置页「选文件夹」写下的目录覆盖；有它时优先于配置里的 dir。 */
+const CONFIG_FILE = join(STATE_DIR, 'config.json')
 const STATE_FLUSH_MS = 5000
 const NO_PERSIST = process.env.GLOBAL_MEMORY_NO_PERSIST === '1'
 
@@ -124,6 +127,102 @@ function sendJson(res, status, body) {
   } catch {
     /* 连接已经断了，什么都不用做 */
   }
+}
+
+/** 读设置页选过的目录覆盖；没有或读坏了返回 null（退回配置里的 dir）。 */
+function readDirOverride() {
+  try {
+    const parsed = JSON.parse(readFileSync(CONFIG_FILE, 'utf8'))
+    const dir = parsed && typeof parsed.dir === 'string' ? parsed.dir.trim() : ''
+    return dir === '' ? null : dir
+  } catch {
+    return null
+  }
+}
+
+/** 写目录覆盖；传 null / '' 表示清除，回到配置里的 dir。 */
+function writeDirOverride(dir) {
+  mkdirSync(STATE_DIR, { recursive: true })
+  const payload = typeof dir === 'string' && dir.trim() !== '' ? { dir: dir.trim() } : {}
+  writeFileSync(CONFIG_FILE, JSON.stringify(payload, null, 2), 'utf8')
+}
+
+function isExistingDir(path) {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/** 读 POST 的 JSON body（小体量，够设置页用）。 */
+function readJsonBody(req, limitBytes = 65536) {
+  return new Promise((resolve, reject) => {
+    let size = 0
+    const chunks = []
+    req.on('data', (chunk) => {
+      size += chunk.length
+      if (size > limitBytes) {
+        reject(new Error('请求体过大'))
+        try {
+          req.destroy()
+        } catch {
+          /* 已经断了 */
+        }
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8').trim()
+      if (raw === '') {
+        resolve({})
+        return
+      }
+      try {
+        resolve(JSON.parse(raw))
+      } catch {
+        reject(new Error('请求体不是 JSON'))
+      }
+    })
+    req.on('error', (error) => reject(error))
+  })
+}
+
+/** 只在子目录里找 .md（不碰根目录）；recursive 关掉时用来发现没读到的文件。 */
+function findMdInSubdirs(rootDir) {
+  const scan = (absDir, relDir, depth) => {
+    if (depth > MAX_DEPTH) return null
+    let entries
+    try {
+      entries = readdirSync(absDir, { withFileTypes: true })
+    } catch {
+      return null
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.') || CONFLICT_RE.test(entry.name)) continue
+      const rel = relDir === '' ? entry.name : `${relDir}/${entry.name}`
+      if (entry.isDirectory()) {
+        const nested = scan(join(absDir, entry.name), rel, depth + 1)
+        if (nested !== null) return nested
+      } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) {
+        return rel
+      }
+    }
+    return null
+  }
+  let entries
+  try {
+    entries = readdirSync(rootDir, { withFileTypes: true })
+  } catch {
+    return null
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith('.') || CONFLICT_RE.test(entry.name)) continue
+    const hit = scan(join(rootDir, entry.name), entry.name, 1)
+    if (hit !== null) return hit
+  }
+  return null
 }
 
 /** 按字符边界截断，保证不把多字节汉字切一半（Buffer.slice 会切出乱码）。 */
@@ -414,15 +513,23 @@ export function apply(ctx, config) {
   }
 
   const warned = new Set()
+  /** 给设置页看的最近警告，和运行日志同一批，去重过一次。 */
+  const warnings = []
   const warnOnce = (message) => {
     if (warned.has(message)) return
     warned.add(message)
+    if (warnings.length >= 50) warnings.shift()
+    warnings.push(message)
     log.warn(`global-memory: ${message}`)
   }
+
+  /** 设置页「选文件夹」写下的覆盖目录优先；没有就用配置里的 dir。 */
+  const activeDir = () => readDirOverride() ?? cfg.dir
 
   /** 缓存状态。text 是同步函数，所有可变状态只能挂在这个闭包里。 */
   const state = {
     text: '',
+    dir: null,
     signature: null,
     builtAt: 0,
     lastProbe: 0,
@@ -432,18 +539,34 @@ export function apply(ctx, config) {
     stats: { files: 0, bytes: 0, truncated: false, dropped: 0 },
   }
 
-  const missingOnce = `记忆目录不存在：${cfg.dir}`
-
   const probe = () => {
-    if (!existsSync(cfg.dir)) {
-      warnOnce(`${missingOnce}（目录建好后会自动开始读取，不用重启）`)
-      return { files: [], missing: true }
+    const dir = activeDir()
+    if (!existsSync(dir)) {
+      warnOnce(`记忆目录不存在：${dir}（目录建好后会自动开始读取，不用重启）`)
+      return { files: [], missing: true, dir }
     }
-    return { files: collectFiles(cfg.dir, cfg.recursive, warnOnce, cfg.sort), missing: false }
+    const files = collectFiles(dir, cfg.recursive, warnOnce, cfg.sort)
+    // recursive 关掉时，子目录里有 md 也读不到；以前只在根目录一个文件都没有时才警告，
+    // 根目录恰好有 1 个 md 就会静默漏掉整个子目录，这里改成只要子目录有 md 就提醒。
+    if (cfg.recursive !== true) {
+      const nested = findMdInSubdirs(dir)
+      if (nested !== null) {
+        warnOnce(`子目录里还有 .md 文件（例如 ${nested}），当前 recursive=false 没读到；要读子目录请把配置里的 recursive 改成 true`)
+      }
+    }
+    return { files, missing: false, dir }
   }
 
-  const rebuild = (files) => {
+  /** 清掉上一轮目录留下的警告和签名，切目录时用。 */
+  const resetWarnings = () => {
+    warned.clear()
+    warnings.length = 0
+    state.signature = null
+  }
+
+  const rebuild = (files, dir) => {
     const result = buildText(files, cfg, warnOnce)
+    state.dir = dir
     state.text = result.text
     state.builtAt = Date.now()
     state.rebuilt += 1
@@ -452,10 +575,6 @@ export function apply(ctx, config) {
       bytes: result.bytes,
       truncated: result.truncated,
       dropped: result.dropped,
-    }
-    // 递归关掉却一个文件都没读到，是最容易静默踩的坑：文件都在子目录里。
-    if (cfg.recursive === false && result.files === 0) {
-      warnOnce(`目录下没有直接的 .md 文件（${cfg.dir}）。如果记忆放在子目录里，配置要加 recursive: true`)
     }
     flushState(true)
   }
@@ -472,7 +591,7 @@ export function apply(ctx, config) {
         JSON.stringify(
           {
             at: new Date(now).toISOString(),
-            dir: cfg.dir,
+            dir: state.dir ?? activeDir(),
             recursive: cfg.recursive,
             order: cfg.order,
             sort: cfg.sort,
@@ -500,6 +619,9 @@ export function apply(ctx, config) {
   const renderSection = () => {
     state.assembles += 1
     try {
+      const dir = activeDir()
+      const dirChanged = dir !== state.dir
+      if (dirChanged) resetWarnings()
       const now = Date.now()
       const probeDue = now - state.lastProbe >= cfg.probeMs
       if (probeDue) {
@@ -507,10 +629,10 @@ export function apply(ctx, config) {
         const map = probe()
         const signature = signatureOf(map.files)
         const expired = now - state.builtAt >= cfg.ttlMs
-        if (signature !== state.signature || expired) {
+        if (dirChanged || signature !== state.signature || expired) {
           const before = state.signature
           state.signature = signature
-          rebuild(map.files)
+          rebuild(map.files, map.dir)
           if (cfg.debug) {
             log.debug(
               `global-memory: rebuild files=${state.stats.files} bytes=${state.stats.bytes}`
@@ -564,7 +686,7 @@ export function apply(ctx, config) {
   try {
     const map = probe()
     state.signature = signatureOf(map.files)
-    rebuild(map.files)
+    rebuild(map.files, map.dir)
     log.info(
       `global-memory: 已注入 ${state.stats.files} 个文件 / ${state.stats.bytes} 字节`
         + `${state.stats.truncated ? `（已截断 ${state.stats.dropped} 个）` : ''}`
@@ -586,7 +708,10 @@ export function apply(ctx, config) {
     return {
       ok: true,
       at: new Date().toISOString(),
-      dir: cfg.dir,
+      dir: map.dir,
+      configuredDir: cfg.dir,
+      usingOverride: readDirOverride() !== null,
+      warnings: [...warnings],
       recursive: cfg.recursive,
       order: cfg.order,
       sort: cfg.sort,
@@ -613,7 +738,7 @@ export function apply(ctx, config) {
       return
     }
     scope.effect(() => {
-      const dispose = webServer.register({
+      const disposePreview = webServer.register({
         kind: 'exact',
         path: PREVIEW_ROUTE,
         handler: async (req, res) => {
@@ -624,9 +749,51 @@ export function apply(ctx, config) {
           }
         },
       })
+      const disposeDir = webServer.register({
+        kind: 'exact',
+        path: DIR_ROUTE,
+        handler: async (req, res) => {
+          try {
+            if (req.method !== 'POST') {
+              sendJson(res, 405, { ok: false, reason: '只支持 POST' })
+              return
+            }
+            const body = await readJsonBody(req)
+            const reset = body !== null && typeof body === 'object' && body.reset === true
+            const rawDir = body !== null && typeof body === 'object' && typeof body.dir === 'string'
+              ? body.dir.trim()
+              : ''
+            if (!reset && rawDir === '') {
+              sendJson(res, 400, { ok: false, reason: '缺少 dir（或 reset: true）' })
+              return
+            }
+            if (!reset && !isExistingDir(rawDir)) {
+              sendJson(res, 400, { ok: false, reason: `目录不存在或不是文件夹：${rawDir}` })
+              return
+            }
+            writeDirOverride(reset ? null : rawDir)
+            resetWarnings()
+            try {
+              const map = probe()
+              state.signature = signatureOf(map.files)
+              rebuild(map.files, map.dir)
+            } catch (error) {
+              log.warn(`global-memory: 切目录后重建失败: ${String(error && error.message)}`)
+            }
+            sendJson(res, 200, {
+              ok: true,
+              dir: activeDir(),
+              usingOverride: readDirOverride() !== null,
+            })
+          } catch (error) {
+            sendJson(res, 500, { ok: false, reason: String((error && error.message) || error) })
+          }
+        },
+      })
       return () => {
-        if (typeof dispose === 'function') dispose()
+        if (typeof disposePreview === 'function') disposePreview()
+        if (typeof disposeDir === 'function') disposeDir()
       }
-    }, 'global-memory: preview route')
+    }, 'global-memory: routes')
   })
 }

@@ -13,6 +13,11 @@ process.env.GLOBAL_MEMORY_NO_PERSIST = '1'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { EventEmitter } from 'node:events'
+
+// 测试不要碰真实的 ~/.dsh/global-memory（尤其是目录覆盖文件）。
+const TEST_STATE_DIR = mkdtempSync(join(tmpdir(), 'global-memory-state-'))
+process.env.GLOBAL_MEMORY_STATE_DIR = TEST_STATE_DIR
 
 const { apply } = await import('./index.js')
 
@@ -406,10 +411,10 @@ console.log('\n[16] 设置页数据路由 /global-memory/preview')
   writeFileSync(join(dir, 'b.md'), '内容乙', 'utf8')
   const { ctx, section } = mount({ dir, recursive: true })
 
-  check('注册了一条路由', ctx.routes.length === 1, String(ctx.routes.length))
-  const route = ctx.routes[0]
-  check('精确匹配、路径正确', route.kind === 'exact' && route.path === '/global-memory/preview',
-    JSON.stringify({ kind: route.kind, path: route.path }))
+  check('注册了预览与目录两条路由', ctx.routes.length === 2, String(ctx.routes.length))
+  const route = ctx.routes.find((item) => item.path === '/global-memory/preview')
+  check('预览路由精确匹配、路径正确', route !== undefined && route.kind === 'exact' && route.path === '/global-memory/preview',
+    JSON.stringify(ctx.routes.map((item) => item.path)))
 
   const call = async (target) => {
     const res = {
@@ -445,7 +450,7 @@ console.log('\n[16] 设置页数据路由 /global-memory/preview')
   writeFileSync(join(dir, 'b.md'), '乙'.repeat(120), 'utf8')
   const { ctx } = mount({ dir, recursive: true, maxBytes: 512 })
   const res = { statusCode: 0, headers: {}, setHeader() {}, end(body) { this.body = body } }
-  await ctx.routes[0].handler({ url: '/global-memory/preview' }, res)
+  await ctx.routes.find((item) => item.path === '/global-memory/preview').handler({ url: '/global-memory/preview' }, res)
   const body = JSON.parse(res.body)
   check('超预算时 truncated 为真', body.truncated === true, JSON.stringify({ bytes: body.bytes, dropped: body.dropped }))
   check('没进段的文件被标成 included=false', body.files.some((file) => file.included === false),
@@ -454,7 +459,74 @@ console.log('\n[16] 设置页数据路由 /global-memory/preview')
   rmSync(dir, { recursive: true, force: true })
 }
 
+// ---------------------------------------------------------------- 17 选目录与警告可见
+
+console.log('\n[17] 设置页目录选择与警告可见')
+{
+  const dirA = tempDir()
+  const dirB = tempDir()
+  writeFileSync(join(dirA, 'a.md'), '甲目录', 'utf8')
+  writeFileSync(join(dirB, 'b.md'), '乙目录内容', 'utf8')
+  const { ctx } = mount({ dir: dirA, recursive: true })
+  const previewRoute = ctx.routes.find((item) => item.path === '/global-memory/preview')
+  const dirRoute = ctx.routes.find((item) => item.path === '/global-memory/dir')
+  check('目录路由已注册', dirRoute !== undefined && dirRoute.kind === 'exact' && dirRoute.path === '/global-memory/dir')
+
+  const call = async (route, payload, method = 'GET') => {
+    const res = { statusCode: 0, headers: {}, setHeader(k, v) { this.headers[k] = v }, end(body) { this.body = body } }
+    let req
+    if (method === 'POST') {
+      req = new EventEmitter()
+      req.method = 'POST'
+      req.url = '/global-memory/dir'
+      queueMicrotask(() => {
+        req.emit('data', Buffer.from(JSON.stringify(payload), 'utf8'))
+        req.emit('end')
+      })
+    } else {
+      req = { method: 'GET', url: '/global-memory/preview', headers: {} }
+    }
+    await route.handler(req, res)
+    return { status: res.statusCode, body: res.body === undefined ? null : JSON.parse(res.body) }
+  }
+
+  const before = await call(previewRoute)
+  check('预览带 warnings 数组', Array.isArray(before.body.warnings), JSON.stringify(before.body).slice(0, 120))
+  check('初始没有用覆盖目录', before.body.usingOverride === false && before.body.dir === dirA)
+
+  const changed = await call(dirRoute, { dir: dirB }, 'POST')
+  check('POST 选目录成功', changed.status === 200 && changed.body.ok === true && changed.body.dir === dirB, JSON.stringify(changed))
+  const after = await call(previewRoute)
+  check('不用重启就切到新目录', after.body.dir === dirB && after.body.text.includes('乙目录内容'), JSON.stringify({ dir: after.body.dir, text: after.body.text }))
+  check('usingOverride 标为真', after.body.usingOverride === true)
+
+  const reset = await call(dirRoute, { reset: true }, 'POST')
+  check('可清除覆盖回到配置目录', reset.body.ok === true && reset.body.dir === dirA, JSON.stringify(reset))
+  const back = await call(previewRoute)
+  check('清除后回到原目录', back.body.dir === dirA && back.body.text.includes('甲目录'), JSON.stringify(back.body.text))
+
+  const bad = await call(dirRoute, { dir: join(tempDir(), '不存在') }, 'POST')
+  check('不存在的目录被拒绝', bad.status === 400 && bad.body.ok === false, JSON.stringify(bad))
+
+  // 非递归 + 根目录有 1 个 md、子目录也有 md：新警告要出现在预览里
+  const mixed = tempDir()
+  writeFileSync(join(mixed, 'root.md'), '根内容', 'utf8')
+  mkdirSync(join(mixed, 'Agent'), { recursive: true })
+  writeFileSync(join(mixed, 'Agent', '规则.md'), '子目录内容', 'utf8')
+  const flat = mount({ dir: mixed, recursive: false })
+  const flatPreviewRoute = flat.ctx.routes.find((item) => item.path === '/global-memory/preview')
+  const flatPreview = await call(flatPreviewRoute)
+  check('根目录有 1 个 md 时也会警告漏读子目录',
+    flatPreview.body.warnings.some((m) => m.includes('recursive')), JSON.stringify(flatPreview.body.warnings))
+  check('非递归时根目录内容照常注入', flatPreview.body.text.includes('根内容') && !flatPreview.body.text.includes('子目录内容'))
+
+  rmSync(dirA, { recursive: true, force: true })
+  rmSync(dirB, { recursive: true, force: true })
+  rmSync(mixed, { recursive: true, force: true })
+}
+
 await sleep(50)
+rmSync(TEST_STATE_DIR, { recursive: true, force: true })
 
 console.log(`\n${failed === 0 ? '全部通过' : '有失败'}：${passed} ok / ${failed} failed`)
 process.exit(failed === 0 ? 0 : 1)

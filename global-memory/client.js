@@ -17,10 +17,13 @@ window.__ModuleLoader__.load({
 
     /** 设置页里的文案命名空间。 */
     const NS = 'settings.globalMemory'
-    /** 宿主侧的数据路由，只支持 GET。 */
+    /** 宿主侧的数据路由：GET 取预览，POST 切目录。 */
     const PREVIEW_ROUTE = '/global-memory/preview'
+    const DIR_ROUTE = '/global-memory/dir'
     /** 轮询间隔。记忆文件改动是秒级生效，2 秒足够，也不必更勤。 */
     const POLL_MS = 2000
+    /** 浏览器侧服务，apply 时填上。 */
+    const services = { uiWorkspace: undefined }
 
     const zh = {
       title: '全局记忆',
@@ -42,6 +45,11 @@ window.__ModuleLoader__.load({
       updated: '更新于',
       order: '段位置',
       dir: '目录',
+      chooseDir: '选择文件夹',
+      dirBusy: '切换中…',
+      resetDir: '用回配置里的目录',
+      dirHint: '点「选择文件夹」可以换目录，选完立即生效，不用重启；这里选过的目录会记住，优先于配置文件里的目录。',
+      noPicker: '当前环境不支持选择文件夹，请在配置文件里改目录。',
       content: '注入内容',
       loading: '正在读取…',
       chars: '字',
@@ -68,6 +76,11 @@ window.__ModuleLoader__.load({
       updated: 'updated',
       order: 'order',
       dir: 'folder',
+      chooseDir: 'Choose folder',
+      dirBusy: 'Switching…',
+      resetDir: 'Use configured folder',
+      dirHint: 'Use Choose folder to switch directories; it takes effect immediately without a restart and is remembered, overriding the configured folder.',
+      noPicker: 'Folder picking is not available here; change the folder in the config file.',
       content: 'Injected text',
       loading: 'Reading…',
       chars: 'chars',
@@ -109,6 +122,8 @@ window.__ModuleLoader__.load({
       const [error, setError] = useState('')
       const [busy, setBusy] = useState(false)
       const [auto, setAuto] = useState(true)
+      const [dirBusy, setDirBusy] = useState(false)
+      const [dirError, setDirError] = useState('')
 
       const load = useCallback(async () => {
         setBusy(true)
@@ -130,6 +145,52 @@ window.__ModuleLoader__.load({
         }
       }, [])
 
+      const saveDir = useCallback(async (payload) => {
+        setDirBusy(true)
+        setDirError('')
+        try {
+          const response = await fetch(DIR_ROUTE, {
+            method: 'POST',
+            headers: { accept: 'application/json', 'content-type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify(payload),
+          })
+          const body = await response.json().catch(() => null)
+          if (!response.ok || (body && body.ok === false)) {
+            throw new Error(body && body.reason ? String(body.reason) : `HTTP ${response.status}`)
+          }
+          await load()
+        } catch (failure) {
+          setDirError(String((failure && failure.message) || failure))
+        } finally {
+          setDirBusy(false)
+        }
+      }, [load])
+
+      const chooseDir = async () => {
+        // 桌面端优先走预加载脚本直接暴露的桥：它由主进程把系统选择框挂到当前窗口上
+        // （先 show + focus 再弹窗），不会像宿主侧选择器那样弹在窗口后面。
+        // 只有浏览器端（没有这个桥）才退回 uiWorkspace.pickDirectory()。
+        const desktop = typeof globalThis !== 'undefined' ? globalThis.__DSH_DIRECTORY_PICKER__ : undefined
+        const workspace = services.uiWorkspace
+        const pick = desktop !== undefined && desktop !== null && typeof desktop.pick === 'function'
+          ? () => desktop.pick()
+          : workspace !== undefined && typeof workspace.pickDirectory === 'function'
+            ? () => workspace.pickDirectory()
+            : null
+        if (pick === null) {
+          setDirError(t('noPicker'))
+          return
+        }
+        try {
+          const chosen = await pick()
+          if (typeof chosen !== 'string' || chosen.trim() === '') return
+          await saveDir({ dir: chosen })
+        } catch (failure) {
+          setDirError(String((failure && failure.message) || failure))
+        }
+      }
+
       useEffect(() => {
         load()
       }, [load])
@@ -141,10 +202,23 @@ window.__ModuleLoader__.load({
       }, [auto, load])
 
       const files = (data && Array.isArray(data.files)) ? data.files : []
+      const warnings = (data && Array.isArray(data.warnings)) ? data.warnings : []
       const maxBytes = data ? data.maxBytes : 0
       const used = data ? data.bytes : 0
       const percent = maxBytes > 0 ? Math.min(100, Math.round((used / maxBytes) * 100)) : 0
       const text = data && typeof data.text === 'string' ? data.text : ''
+
+      const smallButtonStyle = {
+        padding: '4px 12px',
+        borderRadius: 6,
+        border: '1px solid rgba(128,128,128,.4)',
+        background: 'transparent',
+        color: 'inherit',
+        fontSize: 12,
+        lineHeight: '18px',
+        cursor: dirBusy ? 'default' : 'pointer',
+        opacity: dirBusy ? 0.6 : 1,
+      }
 
       const header = h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
         h('div', { style: { display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' } },
@@ -280,16 +354,48 @@ window.__ModuleLoader__.load({
             lineHeight: '18px',
           },
         }, `${t('failed')}${error}`) : null,
+        warnings.length > 0 ? h('div', {
+          style: {
+            ...boxStyle,
+            borderColor: 'rgba(230,150,60,.6)',
+            color: 'rgb(214,138,45)',
+            fontSize: 12,
+            lineHeight: '18px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 4,
+          },
+        }, warnings.map((warning, at) => h('div', { key: at }, String(warning)))) : null,
         h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
           h('div', { style: labelStyle }, t('content')),
           body),
-        h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
-          h('div', { style: labelStyle }, data ? `${t('dir')}：${data.dir}` : t('dir')),
+        h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+            h('div', { style: labelStyle }, data ? `${t('dir')}：${data.dir}` : t('dir')),
+            h('button', {
+              type: 'button',
+              onClick: chooseDir,
+              disabled: dirBusy,
+              style: smallButtonStyle,
+            }, dirBusy ? t('dirBusy') : t('chooseDir')),
+            data && data.usingOverride
+              ? h('button', {
+                type: 'button',
+                onClick: () => saveDir({ reset: true }),
+                disabled: dirBusy,
+                style: smallButtonStyle,
+              }, t('resetDir'))
+              : null),
+          dirError !== '' ? h('div', {
+            style: { ...hintStyle, color: 'rgb(214,100,80)' },
+          }, `${t('failed')}${dirError}`) : null,
+          h('div', { style: hintStyle }, t('dirHint')),
           fileList,
           h('div', { style: hintStyle }, t('hint'))))
     }
 
     function apply(ctx) {
+      services.uiWorkspace = ctx.uiWorkspace
       ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'global-memory: dictionaries')
       const t = ctx.locale.bind(NS)
 
@@ -303,6 +409,6 @@ window.__ModuleLoader__.load({
       }, GlobalMemoryPanel))
     }
 
-    return { inject: ['slots', 'locale'], apply }
+    return { inject: ['slots', 'locale', 'uiWorkspace'], apply }
   },
 })
