@@ -922,11 +922,18 @@ window.__ModuleLoader__.load({
       const sessionId = typeof props.sessionId === 'string'
         ? props.sessionId
         : (props.session?.id !== undefined ? String(props.session.id) : '')
+      /** 当前会话 id（每次渲染更新）：异步返回时用来丢弃别的会话的结果。 */
+      const sessionRef = React.useRef(sessionId)
+      sessionRef.current = sessionId
+      /** 请求序号：只认最后一次请求的返回。 */
+      const loadSeq = React.useRef(0)
+      /** 还没等宿主加载完会话时的短重试定时器。 */
+      const retryTimers = React.useRef(new Set())
 
       /** 把接口返回的信息同时写进状态和草稿。 */
-      const applyInfo = (next) => {
-        if (!alive.current) return
-        setInfo(next)
+      const applyInfo = (next, wanted) => {
+        if (!alive.current || wanted !== sessionRef.current) return
+        setInfo({ ...next, __for: wanted })
         const state = next?.session ?? {}
         const inherited = typeof next?.effective?.templateId === 'string' ? next.effective.templateId : ''
         setDraft({
@@ -937,14 +944,32 @@ window.__ModuleLoader__.load({
         })
       }
 
-      const load = React.useCallback(() => {
+      const load = React.useCallback((attempt = 0) => {
         if (sessionId === '') return Promise.resolve()
-        return sessionApi(SESSION_API, { id: sessionId }).then(applyInfo).catch(() => {})
+        const seq = ++loadSeq.current
+        const wanted = sessionId
+        return sessionApi(SESSION_API, { id: wanted }).then((next) => {
+          // 迟到的旧请求 / 已经被新请求顶掉的返回，一律丢弃。
+          if (!alive.current || wanted !== sessionRef.current || seq !== loadSeq.current) return
+          // 宿主那边会话还没加载完：别把「全局默认模板」当这个会话的结果显示；隔一下再问。
+          if (next === null || typeof next !== 'object' || next.sessionFound === false) {
+            if (attempt < 8) {
+              const timer = setTimeout(() => {
+                retryTimers.current.delete(timer)
+                if (wanted === sessionRef.current) void load(attempt + 1)
+              }, 250)
+              retryTimers.current.add(timer)
+            }
+            return
+          }
+          applyInfo(next, wanted)
+        }).catch(() => {})
       }, [sessionId])
 
       React.useEffect(() => {
         alive.current = true
         setInfo(null)
+        setDraft({ templateId: '', thresholdRatio: '', retainRatio: '' })
         setNote('')
         void load()
         const onFocus = () => { if (document.visibilityState === 'visible') void load() }
@@ -952,12 +977,16 @@ window.__ModuleLoader__.load({
         return () => {
           alive.current = false
           window.removeEventListener('focus', onFocus)
+          for (const timer of retryTimers.current) clearTimeout(timer)
+          retryTimers.current.clear()
         }
       }, [load])
 
-      const effective = info?.effective ?? {}
-      const defaults = info?.defaults ?? {}
-      const templates = Array.isArray(info?.templates) ? info.templates : []
+      // 只认「就是这个会话」的数据；切换会话的瞬间不拿上个会话的模板冒充。
+      const shown = info !== null && info.__for === sessionId ? info : null
+      const effective = shown?.effective ?? {}
+      const defaults = shown?.defaults ?? {}
+      const templates = Array.isArray(shown?.templates) ? shown.templates : []
       const chipTemplate = typeof effective.templateName === 'string' && effective.templateName.length > 0
         ? effective.templateName
         : t('sessionChip')
@@ -1023,7 +1052,7 @@ window.__ModuleLoader__.load({
         setBusy(true)
         setNote('')
         // 会话没单独选过模板、下拉又停在当前生效那条上：不额外写覆盖（保持「跟预设/全局走」）。
-        const hadOverride = typeof info?.session?.templateId === 'string' && info.session.templateId.length > 0
+        const hadOverride = typeof shown?.session?.templateId === 'string' && shown.session.templateId.length > 0
         const inherited = typeof effective.templateId === 'string' ? effective.templateId : ''
         const templateIdToSend = !hadOverride && draft.templateId === inherited ? '' : draft.templateId
         sessionApi(SESSION_SET_API, {
@@ -1032,7 +1061,7 @@ window.__ModuleLoader__.load({
           thresholdRatio: threshold.value,
           retainRatio: retain.value,
         }, true).then((res) => {
-          if (!alive.current) return
+          if (!alive.current || sessionId !== sessionRef.current) return
           setBusy(false)
           const state = res?.session ?? {}
           const effectiveAfter = res?.effective ?? {}
@@ -1045,6 +1074,7 @@ window.__ModuleLoader__.load({
           })
           setInfo(prev => ({
             ...(prev ?? {}),
+            __for: sessionId,
             session: state,
             ...(res?.effective === undefined ? {} : { effective: res.effective }),
           }))
@@ -1062,7 +1092,7 @@ window.__ModuleLoader__.load({
         setBusy(true)
         setNote('')
         sessionApi(SESSION_SET_API, { id: sessionId, reset: 1 }, true).then((res) => {
-          if (!alive.current) return
+          if (!alive.current || sessionId !== sessionRef.current) return
           setBusy(false)
           const effectiveAfter = res?.effective ?? {}
           setDraft({
@@ -1072,6 +1102,7 @@ window.__ModuleLoader__.load({
           })
           setInfo(prev => ({
             ...(prev ?? {}),
+            __for: sessionId,
             session: { templateId: null, thresholdRatio: null, retainRatio: null },
             ...(res?.effective === undefined ? {} : { effective: res.effective }),
           }))
