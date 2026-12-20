@@ -464,6 +464,36 @@ check('插件注册了界面接口', host.routes.has('/persona-library/library')
   check('验收：选到不存在的人格不抛错并回落默认', badAssembled.prefix.includes('你是 {{model}}'))
   check('验收：选到不存在的人格有警告日志', h.warnings.length > warnedBefore && h.warnings.some(line => line.includes('不存在')))
 
+  // 共用的「执行过程优化描述」与每个人格的小开关
+  const libExec = loadLibrary()
+  check('库里有共用的执行优化描述', libExec.executionRules.includes('一条消息里发多个互不依赖的调用'))
+  check('默认人格默认带上执行优化描述', resolvePersona(libExec, { presetDefault: '通用' }).persona.includeExecutionRules === true)
+  addPersona('exec-on', '带执行优化', 'P-ON', 'S-ON', { includeExecutionRules: true })
+  addPersona('exec-off', '不带执行优化', 'P-OFF', 'S-OFF', { includeExecutionRules: false })
+  const sOn = new FakeSession('session-exec-on')
+  const sOff = new FakeSession('session-exec-off')
+  sessions.push(sOn, sOff)
+  await h.callRoute('/persona-library/select', { id: 'session-exec-on', persona: 'exec-on' }, { write: true })
+  await h.callRoute('/persona-library/select', { id: 'session-exec-off', persona: 'exec-off' }, { write: true })
+  const onA = await h.assemble(sOn)
+  const offA = await h.assemble(sOff)
+  check('开关打开：执行优化描述加到后缀末尾', onA.suffix === `S-ON\n\n${libExec.executionRules.trim()}`)
+  check('开关关闭：不加执行优化描述', offA.suffix === 'S-OFF')
+
+  const savedExec = await h.callRoute('/persona-library/save-execution', { text: '共用规则-新版：一次只做一件事。' }, { write: true })
+  check('可以保存共用执行优化描述', savedExec.status === 200 && savedExec.body?.library?.executionRules === '共用规则-新版：一次只做一件事。')
+  const onB = await h.assemble(sOn)
+  check('改共用描述后下一次组装生效', onB.suffix === 'S-ON\n\n共用规则-新版：一次只做一件事。')
+  const execNoAuth = await h.callRoute('/persona-library/save-execution', { text: 'x' })
+  check('保存执行优化描述需要客户端头', execNoAuth.status === 400)
+
+  const saveToggle = await h.callRoute('/persona-library/save', {
+    id: 'exec-on', name: '带执行优化', prefix: 'P-ON', suffix: 'S-ON', complete: '0', includeExecutionRules: '0',
+  }, { write: true })
+  check('保存人格时可以关掉执行优化开关', saveToggle.status === 200 && findPersona(saveToggle.body.library, 'exec-on')?.includeExecutionRules === false)
+  const onC = await h.assemble(sOn)
+  check('关掉开关后下一次组装不再带执行优化描述', onC.suffix === 'S-ON')
+
 }
 
 /* ───────────── 人格库文件损坏恢复 ───────────── */

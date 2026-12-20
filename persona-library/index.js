@@ -28,26 +28,30 @@ export const PROJECTION_KEY = 'persona'
 
 const LOG_PREFIX = '[persona-library] '
 
-/** 首次运行时写入的「通用」人格：原预设 office 里的人格正文。 */
-const SEED_PERSONA = {
-  id: 'general',
-  name: '通用',
-  prefix: `你是 {{model}}，全能工作助理，杂活和插件开发都接；准确、利落，不写废话。
-
-做 DSH 插件、改 DSH 配置这类活时，先读本机已安装的包与源码，再看文档，最后才问用户——不要凭印象讲 DSH 的能力。
-
-一条消息里发多个互不依赖的调用。判据：后一个不需要前一个的结果。典型场景：读多个文件、查多处信息、改同一文件的多处。
+/** 所有人格共用的「大模型执行过程优化」规则：人格打开对应开关时追加到后缀末尾。 */
+export const DEFAULT_EXECUTION_RULES = `一条消息里发多个互不依赖的调用。判据：后一个不需要前一个的结果。典型场景：读多个文件、查多处信息、改同一文件的多处。
 
 读写文件用 read / edit / glob / grep。禁止用 pwsh 的 Get-Content、Set-Content、Select-String 读写文件内容。
 
 一轮里连续 20 次调用还没有结论时，先停下来汇总一次：已知什么、还差什么、下一步做哪件。
 
-要读很多文件、查很多方向才有结论（彼此独立、能并行）就派子代理，主会话只收结论；写代码、改同一批文件、有先后依赖的活自己做，不要拆。`,
-  suffix: `超过三步的活，先 todo_write 列 3–7 条，只留一条进行中；做完一步就更新，清空即交付。
+要读很多文件、查很多方向才有结论（彼此独立、能并行）就派子代理，主会话只收结论；写代码、改同一批文件、有先后依赖的活自己做，不要拆。
+
+超过三步的活，先 todo_write 列 3–7 条，只留一条进行中；做完一步就更新，清空即交付。
 问答、解释、闲聊不需要清单，直接回答。
-同一件事连续两次失败，换办法或问我，不要第三次硬试。`,
+同一件事连续两次失败，换办法或问我，不要第三次硬试。`
+
+/** 首次运行时写入的「通用」人格：原预设 office 里的人格正文（执行优化规则另存共用块）。 */
+const SEED_PERSONA = {
+  id: 'general',
+  name: '通用',
+  prefix: `你是 {{model}}，全能工作助理，杂活和插件开发都接；准确、利落，不写废话。
+
+做 DSH 插件、改 DSH 配置这类活时，先读本机已安装的包与源码，再看文档，最后才问用户——不要凭印象讲 DSH 的能力。`,
+  suffix: '',
   complete: false,
   includeRuntimeContext: true,
+  includeExecutionRules: true,
 }
 
 /** 人格库目录：允许用环境变量覆盖，测试用。 */
@@ -66,6 +70,7 @@ export function defaultLibrary() {
   return {
     version: 1,
     defaultPersona: SEED_PERSONA.id,
+    executionRules: DEFAULT_EXECUTION_RULES,
     personas: [{ ...SEED_PERSONA }],
   }
 }
@@ -98,6 +103,7 @@ export function normalizeLibrary(raw) {
       suffix: cleanText(item.suffix),
       complete: item.complete === true,
       includeRuntimeContext: item.includeRuntimeContext !== false,
+      includeExecutionRules: item.includeExecutionRules === true,
     })
   })
   if (list.length === 0) return defaultLibrary()
@@ -106,6 +112,9 @@ export function normalizeLibrary(raw) {
   return {
     version: 1,
     defaultPersona: defaultHit !== undefined ? defaultHit.id : list[0].id,
+    executionRules: typeof raw?.executionRules === 'string'
+      ? cleanText(raw.executionRules)
+      : DEFAULT_EXECUTION_RULES,
     personas: list,
   }
 }
@@ -499,11 +508,14 @@ async function start(ctx, config) {
     }
     const selectedId = selectedIdOf(session)
     const sessionLabel = session?.id !== undefined ? String(session.id) : 'unknown'
-    return resolvePersona(lib, {
-      presetDefault,
-      selectedId,
-      onWarn: (message) => warnThrottled(`${sessionLabel}:${selectedId}:${message}`, logger, `会话 ${sessionLabel}：${message}`),
-    })
+    return {
+      ...resolvePersona(lib, {
+        presetDefault,
+        selectedId,
+        onWarn: (message) => warnThrottled(`${sessionLabel}:${selectedId}:${message}`, logger, `会话 ${sessionLabel}：${message}`),
+      }),
+      library: lib,
+    }
   }
 
   const sectionText = (which) => (context) => {
@@ -512,7 +524,14 @@ async function start(ctx, config) {
       const resolved = personaFor(session)
       const persona = resolved.persona
       if (persona === undefined) return ''
-      return which === 'prefix' ? persona.prefix : persona.suffix
+      if (which === 'prefix') return persona.prefix
+      const parts = []
+      if (persona.suffix !== '') parts.push(persona.suffix)
+      if (persona.includeExecutionRules === true) {
+        const shared = typeof resolved.library?.executionRules === 'string' ? resolved.library.executionRules.trim() : ''
+        if (shared !== '') parts.push(shared)
+      }
+      return parts.join('\n\n')
     } catch (error) {
       warnThrottled('section-text', logger, `组装人格段落失败，使用空文本：${errorMessage(error)}`)
       return ''
@@ -745,6 +764,7 @@ async function start(ctx, config) {
               suffix: cleanText(params.get('suffix') ?? existing?.suffix ?? ''),
               complete: parseBool(params.get('complete'), existing?.complete ?? false),
               includeRuntimeContext: parseBool(params.get('includeRuntimeContext'), existing?.includeRuntimeContext ?? true),
+              includeExecutionRules: parseBool(params.get('includeExecutionRules'), existing?.includeExecutionRules ?? false),
             }
             const personas = existing !== undefined
               ? lib.personas.map(persona => persona.id === existing.id ? nextPersona : persona)
@@ -752,6 +772,26 @@ async function start(ctx, config) {
             const saved = saveLibrary({ ...lib, personas })
             logLine(logger, `保存人格 ${saved.personas.find(p => p.id === id)?.name ?? id}（id=${id}）`)
             sendJson(res, 200, { ok: true, id, library: saved })
+          })
+        }),
+      }))
+
+      /* 保存共用的大模型执行过程优化描述 */
+      disposers.push(webServer.register({
+        kind: 'exact',
+        path: '/persona-library/save-execution',
+        handler: wrap(async (req, res) => {
+          if (!guard(req, res, { write: true })) return
+          const rawText = queryOf(req).get('text')
+          if (rawText === null) {
+            sendJson(res, 400, { ok: false, reason: '缺少 text' })
+            return
+          }
+          await withLibraryLock(async () => {
+            const lib = readForWarning((message) => logLine(logger, message))
+            const saved = saveLibrary({ ...lib, executionRules: cleanText(rawText) })
+            logLine(logger, `保存执行过程优化描述（${saved.executionRules.length} 字）`)
+            sendJson(res, 200, { ok: true, library: saved })
           })
         }),
       }))

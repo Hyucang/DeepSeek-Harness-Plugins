@@ -63,7 +63,8 @@
 ## 界面入口
 
 - 输入框右侧（`conversation.input.right`）：显示当前会话人格名，点开选择，再点一下切换。
-- 左侧栏「人格库」（`sidebar.panellist` + `main`）：新建、编辑、删除、设为默认。
+- 左侧栏「人格库」（`sidebar.panellist` + `main`）：顶部是所有人格共用的「执行过程优化描述」（可编辑）；下面是人格列表，新建、编辑、删除、设为默认。每个人格编辑窗口里有「带上执行优化描述」小开关。
+- 数据字段：`library.json` 顶层 `executionRules` 存共用执行优化描述；每个人格用 `includeExecutionRules` 控制是否附加。
 - 命令：`/persona 名称`（按编号或名称匹配），不带参数列出全部人格。
 
 ## 诊断日志（宿主日志里搜 `[persona-library]`）

@@ -29,6 +29,13 @@ window.__ModuleLoader__.load({
       pageTitle: '人格库',
       pageHint: '这里管所有预设共用的人格正文；改完下一次组装提示词生效。',
       path: '文件：{path}',
+      execTitle: '执行过程优化描述',
+      execHint: '这里是所有人格共用的一段规则；某套人格打开「带上执行优化描述」时，会把这整段加到它的提示词末尾。',
+      execPlaceholder: '写通用的大模型执行规则……',
+      execSharedTag: '共用',
+      execMeta: '共 {n} 字 · 所有人格按开关决定是否附加',
+      execRowHint: '双击阅读和编辑',
+      execTag: '执行优化',
       newPersona: '新建人格',
       edit: '编辑',
       setDefault: '设为默认',
@@ -46,6 +53,8 @@ window.__ModuleLoader__.load({
       suffixHint: '放在提示词末尾；留空就不加后缀。',
       complete: '仅保留前缀',
       completeHint: '打开后，前缀成为唯一的系统提示词段落（其余段落都不带）。',
+      includeExecutionRules: '带上执行优化描述',
+      includeExecutionRulesHint: '打开后，把上方「执行过程优化描述」的整段内容加到这套人格的提示词末尾；关掉就不加。',
       save: '保存',
       cancel: '取消',
       saving: '保存中…',
@@ -59,6 +68,7 @@ window.__ModuleLoader__.load({
       noSuffix: '（后缀空）',
       switchFailed: '切换失败：',
       rowHint: '双击编辑，右键可设为默认或删除',
+      rowHoverHint: '双击编辑',
       dialogEdit: '编辑人格',
       dialogNew: '新建人格',
     }
@@ -73,6 +83,13 @@ window.__ModuleLoader__.load({
       pageTitle: 'Persona Library',
       pageHint: 'Shared persona texts for every preset; changes apply on the next prompt assembly.',
       path: 'File: {path}',
+      execTitle: 'Execution optimization',
+      execHint: 'Shared by all personas; when a persona turns on "Include execution optimization", this whole text is appended to its prompt.',
+      execPlaceholder: 'Write shared model execution rules…',
+      execSharedTag: 'Shared',
+      execMeta: '{n} chars · appended to personas whose switch is on',
+      execRowHint: 'Double-click to view and edit',
+      execTag: 'Execution',
       newPersona: 'New persona',
       edit: 'Edit',
       setDefault: 'Set default',
@@ -90,6 +107,8 @@ window.__ModuleLoader__.load({
       suffixHint: 'Placed at the end of the prompt; leave empty for none.',
       complete: 'Prefix only',
       completeHint: 'When on, the prefix becomes the sole system prompt section.',
+      includeExecutionRules: 'Include execution optimization',
+      includeExecutionRulesHint: 'When on, the shared execution-optimization text above is appended to this persona\'s prompt; when off, it is omitted.',
       save: 'Save',
       cancel: 'Cancel',
       saving: 'Saving…',
@@ -103,6 +122,7 @@ window.__ModuleLoader__.load({
       noSuffix: '(empty suffix)',
       switchFailed: 'Switch failed: ',
       rowHint: 'Double-click to edit; right-click for default or delete',
+      rowHoverHint: 'Double-click to edit',
       dialogEdit: 'Edit persona',
       dialogNew: 'New persona',
     }
@@ -146,6 +166,20 @@ window.__ModuleLoader__.load({
       setDefault: '/persona-library/default',
       session: '/persona-library/session',
       select: '/persona-library/select',
+      saveExecution: '/persona-library/save-execution',
+    }
+
+    /** 会话人格信息按会话缓存：切换会话时先用缓存显示正确人格，避免残留上一个会话的名字。 */
+    const sessionInfoCache = new Map()
+    function putSessionInfo(id, data) {
+      const value = { ...data, requestedId: id }
+      sessionInfoCache.delete(id)
+      sessionInfoCache.set(id, value)
+      if (sessionInfoCache.size > 100) {
+        const oldest = sessionInfoCache.keys().next().value
+        if (oldest !== undefined) sessionInfoCache.delete(oldest)
+      }
+      return value
     }
 
     async function apiGet(path, params, write = false) {
@@ -219,6 +253,7 @@ window.__ModuleLoader__.load({
       '.pl-head{display:flex;flex-direction:column;gap:4px}',
       '.pl-title{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.01em}',
       '.pl-hint{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);word-break:break-all}',
+      '.pl-path{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);opacity:.65;word-break:break-all}',
       '.pl-sectionHead{display:flex;align-items:center;justify-content:space-between;gap:8px}',
       '.pl-sectionTitle{font-size:13px;line-height:20px;font-weight:600}',
       '.pl-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:28px;padding:0 8px;border:0;' +
@@ -229,15 +264,27 @@ window.__ModuleLoader__.load({
       '.pl-btn:disabled{opacity:.45;cursor:default;background:transparent}',
       '.pl-btn[data-emph="true"]{color:var(--dsw-alias-brand-primary);font-weight:600}',
 
-      '.pl-list{display:flex;flex-direction:column;gap:8px}',
-      '.pl-persona{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border-radius:var(--dsw-radius-md);' +
-        'background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l1);cursor:default;transition:background .12s ease}',
-      '.pl-persona:hover{background:var(--dsw-alias-interactive-bg-hover)}',
-      '.pl-persona:focus-visible{outline:none;border-color:var(--dsw-alias-brand-primary)}',
-      '.pl-personaMain{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}',
-      '.pl-personaName{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:600;font-size:13px;line-height:20px}',
-      '.pl-personaMeta{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
-      '.pl-personaActions{display:flex;align-items:center;gap:2px;flex:none;flex-wrap:wrap;justify-content:flex-end}',
+      '.pl-panel{display:flex;flex-direction:column;border-radius:var(--dsw-radius-lg);background:var(--dsw-alias-bg-layer-1);' +
+        'border:1px solid var(--dsw-alias-border-l1);overflow:hidden}',
+      '.pl-row{display:flex;align-items:center;gap:10px;padding:11px 14px;cursor:default;transition:background .12s ease}',
+      '.pl-row+.pl-row{border-top:1px solid var(--dsw-alias-border-l1)}',
+      '.pl-row:hover{background:var(--dsw-alias-interactive-bg-hover)}',
+      '.pl-row:focus-visible{outline:none;box-shadow:inset 0 0 0 1px var(--dsw-alias-brand-primary)}',
+      '.pl-rowMain{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}',
+      '.pl-rowName{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:600;font-size:13px;line-height:20px}',
+      '.pl-rowMeta{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.pl-rowHint{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);opacity:0;transition:opacity .12s ease;white-space:nowrap}',
+      '.pl-row:hover .pl-rowHint,.pl-row:focus-visible .pl-rowHint{opacity:1}',
+      '.pl-rowTools{display:flex;align-items:center;gap:8px;flex:none}',
+      '.pl-switchLabel{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}',
+      '.pl-switch{position:relative;width:28px;height:16px;padding:0;border:0;border-radius:999px;' +
+        'background:var(--dsw-alias-bg-layer-3);cursor:pointer;flex:none;transition:background .12s ease}',
+      '.pl-switch::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;' +
+        'background:var(--dsw-alias-bg-base);transition:transform .12s ease}',
+      '.pl-switch[data-on="true"]{background:var(--dsw-alias-brand-primary)}',
+      '.pl-switch[data-on="true"]::after{transform:translateX(12px)}',
+      '.pl-switch:focus-visible{outline:none;box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary))}',
+      '.pl-switch:disabled{opacity:.45;cursor:default}',
 
       '.pl-overlay{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.42)}',
       '.pl-dialog{width:min(860px,calc(100vw - 64px));height:min(90vh,900px);max-height:calc(100vh - 32px);box-sizing:border-box;' +
@@ -263,16 +310,13 @@ window.__ModuleLoader__.load({
       '.pl-input:focus,.pl-area:focus{border-color:var(--dsw-alias-brand-primary);box-shadow:none}',
       '.pl-area{min-height:120px;resize:vertical;white-space:pre-wrap}',
       '.pl-dialog .pl-areaPrefix{min-height:280px}',
+      '.pl-dialog .pl-areaExec{min-height:420px}',
       '.pl-check{display:flex;align-items:flex-start;gap:8px;padding:2px 0;cursor:pointer}',
       '.pl-check input{width:15px;height:15px;margin:2px 0 0;flex:none;accent-color:var(--dsw-alias-brand-primary)}',
       '.pl-checkText{display:flex;flex-direction:column;gap:1px;min-width:0}',
       '.pl-note{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}',
       '.pl-note[data-kind="error"]{color:var(--dsw-alias-label-primary);font-weight:600}',
-      '.pl-empty{padding:16px 12px;text-align:center;font-size:12px;color:var(--dsw-alias-label-tertiary)}',
-      '.pl-sessions{display:flex;flex-direction:column;gap:4px;padding:10px 12px;border-radius:var(--dsw-radius-md);' +
-        'background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l1)}',
-      '.pl-sessionRow{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;line-height:18px}',
-      '.pl-sessionId{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary)}',
+      '.pl-empty{padding:22px 12px;text-align:center;font-size:12px;color:var(--dsw-alias-label-tertiary)}',
     ].join('')
 
     function IconPeople(props) {
@@ -316,29 +360,60 @@ window.__ModuleLoader__.load({
         ? props.sessionId
         : (props.session?.id !== undefined ? String(props.session.id) : '')
       const t = runtime.t
-      const [info, setInfo] = React.useState(null)
+      const [info, setInfo] = React.useState(() => (sessionId !== '' ? sessionInfoCache.get(sessionId) ?? null : null))
       const [open, setOpen] = React.useState(false)
       const [busy, setBusy] = React.useState(false)
       const [error, setError] = React.useState('')
       const wrapRef = React.useRef(null)
       const aliveRef = React.useRef(true)
+      const sessionIdRef = React.useRef(sessionId)
+      const retryRef = React.useRef(null)
+      const retryAttemptsRef = React.useRef(0)
+      // 渲染期同步当前会话号，旧会话的延迟响应回来时能被识别并丢弃。
+      sessionIdRef.current = sessionId
 
       const load = React.useCallback(() => {
-        if (sessionId === '') return Promise.resolve()
-        return apiGet(API.session, { id: sessionId })
+        const requestedId = sessionId
+        if (requestedId === '') return Promise.resolve()
+        return apiGet(API.session, { id: requestedId })
           .then((data) => {
-            if (!aliveRef.current) return
-            setInfo(data)
+            if (!aliveRef.current || sessionIdRef.current !== requestedId) return
+            if (data === null || data === undefined || data.sessionFound === false) {
+              // 宿主还没把会话加载进内存时，不要用默认人格冒充当前人格；稍后重试，界面保持加载态。
+              if (retryAttemptsRef.current < 20 && retryRef.current === null) {
+                retryAttemptsRef.current += 1
+                retryRef.current = window.setTimeout(() => {
+                  retryRef.current = null
+                  if (aliveRef.current && sessionIdRef.current === requestedId) void load()
+                }, 600)
+              }
+              return
+            }
+            retryAttemptsRef.current = 0
+            setInfo(putSessionInfo(requestedId, data))
+            setError('')
           })
           .catch((cause) => {
-            if (!aliveRef.current) return
+            if (!aliveRef.current || sessionIdRef.current !== requestedId) return
             setError(cause?.message !== undefined ? String(cause.message) : String(cause))
           })
       }, [sessionId])
 
       React.useEffect(() => {
         aliveRef.current = true
-        if (sessionId === '') return undefined
+        sessionIdRef.current = sessionId
+        if (retryRef.current !== null) {
+          window.clearTimeout(retryRef.current)
+          retryRef.current = null
+        }
+        retryAttemptsRef.current = 0
+        if (sessionId === '') {
+          setInfo(null)
+          return undefined
+        }
+        // 先切到当前会话的缓存（没有就清空旧会话的名字），再异步拉最新值。
+        setInfo(sessionInfoCache.get(sessionId) ?? null)
+        setError('')
         void load()
         const timer = window.setInterval(() => { void load() }, 4000)
         const onFocus = () => { void load() }
@@ -347,6 +422,10 @@ window.__ModuleLoader__.load({
         window.addEventListener(CHANGED_EVENT, onChanged)
         return () => {
           aliveRef.current = false
+          if (retryRef.current !== null) {
+            window.clearTimeout(retryRef.current)
+            retryRef.current = null
+          }
           window.clearInterval(timer)
           window.removeEventListener('focus', onFocus)
           window.removeEventListener(CHANGED_EVENT, onChanged)
@@ -372,9 +451,12 @@ window.__ModuleLoader__.load({
 
       if (sessionId === '') return null
 
-      const personas = Array.isArray(info?.personas) ? info.personas : []
-      const currentId = info?.personaId ?? ''
-      const displayName = info?.personaName !== undefined && info.personaName !== '' ? info.personaName : t('loading')
+      const matched = info !== null && info.requestedId === sessionId
+        ? info
+        : (sessionInfoCache.get(sessionId) ?? null)
+      const personas = Array.isArray(matched?.personas) ? matched.personas : []
+      const currentId = matched?.personaId ?? ''
+      const displayName = matched?.personaName !== undefined && matched.personaName !== '' ? matched.personaName : t('loading')
 
       const switchTo = (persona) => {
         if (busy) return
@@ -382,15 +464,20 @@ window.__ModuleLoader__.load({
         setError('')
         apiGet(API.select, { id: sessionId, persona: persona.id }, true)
           .then(() => {
-            if (!aliveRef.current) return
-            setInfo((prev) => prev === null
-              ? prev
-              : { ...prev, personaId: persona.id, personaName: persona.name, selectedId: persona.id, fellBack: false })
+            if (!aliveRef.current || sessionIdRef.current !== sessionId) return
+            const next = putSessionInfo(sessionId, {
+              ...(matched ?? {}),
+              personaId: persona.id,
+              personaName: persona.name,
+              selectedId: persona.id,
+              fellBack: false,
+            })
+            setInfo(next)
             setOpen(false)
             emitChanged()
           })
           .catch((cause) => {
-            if (!aliveRef.current) return
+            if (!aliveRef.current || sessionIdRef.current !== sessionId) return
             setError(`${t('switchFailed')}${cause?.message !== undefined ? String(cause.message) : String(cause)}`)
           })
           .finally(() => {
@@ -423,7 +510,7 @@ window.__ModuleLoader__.load({
           ? h('div', { className: 'pl-menu', role: 'menu', 'aria-label': t('menuHead') },
               h('div', { className: 'pl-menuHead' }, t('menuHead')),
               personas.length === 0
-                ? h('div', { className: 'pl-menuNote' }, t('empty'))
+                ? h('div', { className: 'pl-menuNote' }, matched === null ? t('loading') : t('empty'))
                 : personas.map((persona) => h('button', {
                     key: persona.id,
                     type: 'button',
@@ -435,7 +522,7 @@ window.__ModuleLoader__.load({
                     onClick: () => switchTo(persona),
                   },
                   h('span', { className: 'pl-itemName' }, persona.name),
-                  persona.id === info?.defaultId ? h('span', { className: 'pl-tag' }, t('defaultTag')) : null,
+                  persona.id === matched?.defaultId ? h('span', { className: 'pl-tag' }, t('defaultTag')) : null,
                   persona.id === currentId ? h('span', { className: 'pl-tag' }, t('currentTag')) : null)),
               error !== '' ? h('div', { className: 'pl-menuNote' }, error) : null)
           : null)
@@ -443,8 +530,129 @@ window.__ModuleLoader__.load({
 
     /* ───────────────────── 侧边栏整页 ───────────────────── */
 
+    function ExecutionEditor(props) {
+      const t = props.t
+      const [open, setOpen] = React.useState(false)
+      const [draft, setDraft] = React.useState('')
+      const [busy, setBusy] = React.useState(false)
+      const [note, setNote] = React.useState('')
+      const aliveRef = React.useRef(true)
+      const serverText = props.serverText ?? ''
+
+      React.useEffect(() => {
+        aliveRef.current = true
+        return () => { aliveRef.current = false }
+      }, [])
+
+      const openDialog = () => {
+        setDraft(props.serverText ?? '')
+        setNote('')
+        setOpen(true)
+      }
+      const closeDialog = () => {
+        if (busy) return
+        setOpen(false)
+        setNote('')
+      }
+
+      React.useEffect(() => {
+        if (!open) return undefined
+        const onKey = (event) => {
+          if (event.key === 'Escape' && !busy) {
+            setOpen(false)
+            setNote('')
+          }
+        }
+        document.addEventListener('keydown', onKey)
+        return () => document.removeEventListener('keydown', onKey)
+      }, [open, busy])
+
+      const save = () => {
+        if (busy) return
+        setBusy(true)
+        setNote('')
+        apiGet(API.saveExecution, { text: draft }, true)
+          .then((data) => {
+            if (!aliveRef.current) return
+            setOpen(false)
+            props.onSaved?.(data)
+          })
+          .catch((cause) => {
+            if (!aliveRef.current) return
+            setNote(`${t('errorPrefix')}${cause?.message !== undefined ? String(cause.message) : String(cause)}`)
+          })
+          .finally(() => {
+            if (aliveRef.current) setBusy(false)
+          })
+      }
+
+      return h(React.Fragment, null,
+        h('div', { className: 'pl-panel' },
+          h('div', {
+            className: 'pl-row',
+            tabIndex: 0,
+            role: 'button',
+            title: t('execRowHint'),
+            onDoubleClick: openDialog,
+            onKeyDown: (event) => {
+              if (event.key === 'Enter' || event.key === 'F2') {
+                event.preventDefault()
+                openDialog()
+              }
+            },
+          },
+          h('div', { className: 'pl-rowMain' },
+            h('div', { className: 'pl-rowName' },
+              h('span', null, t('execTitle')),
+              h('span', { className: 'pl-tag' }, t('execSharedTag'))),
+            h('div', { className: 'pl-rowMeta' }, t('execMeta', { n: serverText.length }))),
+          h('span', { className: 'pl-rowHint' }, t('execRowHint')))),
+        open
+          ? h('div', {
+              className: 'pl-overlay',
+              onClick: (event) => {
+                if (event.target === event.currentTarget && !busy) closeDialog()
+              },
+            },
+            h('div', { className: 'pl-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('execTitle') },
+              h('div', { className: 'pl-dialogHead' },
+                h('span', null, t('execTitle')),
+                h('button', {
+                  type: 'button',
+                  className: 'pl-dialogClose',
+                  'aria-label': t('cancel'),
+                  disabled: busy,
+                  onClick: closeDialog,
+                }, '×')),
+              h('div', { className: 'pl-dialogBody' },
+                h('div', { className: 'pl-hint' }, t('execHint')),
+                h('textarea', {
+                  className: 'pl-area pl-areaExec',
+                  value: draft,
+                  autoFocus: true,
+                  spellCheck: false,
+                  autoCorrect: 'off',
+                  placeholder: t('execPlaceholder'),
+                  onChange: (event) => {
+                    setDraft(event.target.value)
+                    setNote('')
+                  },
+                }),
+                note !== '' ? h('div', { className: 'pl-note', 'data-kind': 'error' }, note) : null),
+              h('div', { className: 'pl-dialogActions' },
+                h('button', { type: 'button', className: 'pl-btn', disabled: busy, onClick: closeDialog }, t('cancel')),
+                h('button', {
+                  type: 'button',
+                  className: 'pl-btn',
+                  'data-emph': 'true',
+                  disabled: busy,
+                  onClick: save,
+                }, busy ? t('saving') : t('save')))))
+          : null)
+    }
+
     function emptyEditor() {
-      return { id: '', name: '', prefix: '', suffix: '', complete: false, includeRuntimeContext: true, fresh: true }
+      return { id: '', name: '', prefix: '', suffix: '', complete: false, includeExecutionRules: true, fresh: true }
     }
 
     function PersonaPage() {
@@ -526,7 +734,7 @@ window.__ModuleLoader__.load({
           prefix: persona.prefix,
           suffix: persona.suffix,
           complete: persona.complete === true,
-          includeRuntimeContext: persona.includeRuntimeContext !== false,
+          includeExecutionRules: persona.includeExecutionRules === true,
           fresh: false,
         })
       }
@@ -549,6 +757,7 @@ window.__ModuleLoader__.load({
           prefix: editing.prefix,
           suffix: editing.suffix,
           complete: editing.complete ? '1' : '0',
+          includeExecutionRules: editing.includeExecutionRules === true ? '1' : '0',
         }
         if (editing.fresh !== true && editing.id !== '') params.id = editing.id
         apiGet(API.save, params, true)
@@ -600,6 +809,33 @@ window.__ModuleLoader__.load({
           })
       }
 
+      const toggleExecutionRules = (persona) => {
+        if (busy) return
+        const next = persona.includeExecutionRules !== true
+        setBusy(true)
+        setNote({ text: '', error: false })
+        apiGet(API.save, {
+          id: persona.id,
+          name: persona.name,
+          prefix: persona.prefix,
+          suffix: persona.suffix,
+          complete: persona.complete === true ? '1' : '0',
+          includeExecutionRules: next ? '1' : '0',
+        }, true)
+          .then(() => {
+            if (!aliveRef.current) return
+            emitChanged()
+            return loadAll()
+          })
+          .catch((cause) => {
+            if (!aliveRef.current) return
+            setNote({ text: `${t('errorPrefix')}${cause?.message !== undefined ? String(cause.message) : String(cause)}`, error: true })
+          })
+          .finally(() => {
+            if (aliveRef.current) setBusy(false)
+          })
+      }
+
       const makeDefault = (persona) => {
         setMenu(null)
         if (busy) return
@@ -625,7 +861,7 @@ window.__ModuleLoader__.load({
         h('h1', { className: 'pl-title' }, t('pageTitle')),
         h('div', { className: 'pl-hint' }, t('pageHint')),
         typeof data?.path === 'string' && data.path !== ''
-          ? h('div', { className: 'pl-hint' }, t('path', { path: data.path }))
+          ? h('div', { className: 'pl-path' }, t('path', { path: data.path }))
           : null)
 
       const noteLine = note.text !== ''
@@ -644,13 +880,15 @@ window.__ModuleLoader__.load({
         }, t('newPersona')))
 
       const rows = personas.length === 0
-        ? h('div', { className: 'pl-empty' }, t('empty'))
-        : h('div', { className: 'pl-list' }, personas.map((persona) => {
+        ? h('div', { className: 'pl-panel' }, h('div', { className: 'pl-empty' }, t('empty')))
+        : h('div', { className: 'pl-panel' }, personas.map((persona) => {
             const isLibraryDefault = persona.id === libraryDefault
             const isPresetDefault = persona.id === data?.defaultPersona && (presetDefault !== '' || !isLibraryDefault)
+            const meta = `${t('countPrefix', { n: persona.prefix.length })} · ${t('countSuffix', { n: persona.suffix.length })}` +
+              (persona.complete === true ? ` · ${t('complete')}` : '')
             return h('div', {
               key: persona.id,
-              className: 'pl-persona',
+              className: 'pl-row',
               title: t('rowHint'),
               tabIndex: 0,
               onDoubleClick: () => beginEdit(persona),
@@ -662,16 +900,29 @@ window.__ModuleLoader__.load({
                 }
               },
             },
-            h('div', { className: 'pl-personaMain' },
-              h('div', { className: 'pl-personaName' },
+            h('div', { className: 'pl-rowMain' },
+              h('div', { className: 'pl-rowName' },
                 h('span', null, persona.name),
                 isLibraryDefault ? h('span', { className: 'pl-tag' }, t('defaultMark')) : null,
                 presetDefault !== '' && isPresetDefault ? h('span', { className: 'pl-tag' }, t('presetDefaultMark')) : null),
-              h('div', { className: 'pl-personaMeta' },
-                `${t('countPrefix', { n: persona.prefix.length })} · ${t('countSuffix', { n: persona.suffix.length })}`),
-              persona.complete === true
-                ? h('div', { className: 'pl-personaMeta' }, t('complete'))
-                : null))
+              h('div', { className: 'pl-rowMeta' }, meta)),
+            h('div', { className: 'pl-rowTools' },
+              h('span', { className: 'pl-switchLabel' }, t('execTag')),
+              h('button', {
+                type: 'button',
+                className: 'pl-switch',
+                role: 'switch',
+                'aria-checked': persona.includeExecutionRules === true ? 'true' : 'false',
+                'aria-label': t('includeExecutionRules'),
+                title: t('includeExecutionRulesHint'),
+                'data-on': persona.includeExecutionRules === true ? 'true' : 'false',
+                disabled: busy,
+                onClick: (event) => {
+                  event.stopPropagation()
+                  toggleExecutionRules(persona)
+                },
+                onDoubleClick: (event) => event.stopPropagation(),
+              })))
           }))
 
       const editor = editing === null
@@ -737,7 +988,16 @@ window.__ModuleLoader__.load({
                 }),
                 h('span', { className: 'pl-checkText' },
                   h('span', { className: 'pl-label' }, t('complete')),
-                  h('span', { className: 'pl-hint' }, t('completeHint'))))),
+                  h('span', { className: 'pl-hint' }, t('completeHint')))),
+              h('label', { className: 'pl-check' },
+                h('input', {
+                  type: 'checkbox',
+                  checked: editing.includeExecutionRules === true,
+                  onChange: (event) => updateField('includeExecutionRules', event.target.checked),
+                }),
+                h('span', { className: 'pl-checkText' },
+                  h('span', { className: 'pl-label' }, t('includeExecutionRules')),
+                  h('span', { className: 'pl-hint' }, t('includeExecutionRulesHint'))))),
             h('div', { className: 'pl-dialogActions' },
               h('button', { type: 'button', className: 'pl-btn', disabled: busy, onClick: () => setEditing(null) }, t('cancel')),
               h('button', { type: 'button', className: 'pl-btn', 'data-emph': 'true', disabled: busy, onClick: save },
@@ -780,6 +1040,16 @@ window.__ModuleLoader__.load({
           h('div', { className: 'pl-shell' },
             head,
             noteLine,
+            data !== null
+              ? h(ExecutionEditor, {
+                  t,
+                  serverText: data?.library?.executionRules ?? '',
+                  onSaved: () => {
+                    emitChanged()
+                    void loadAll()
+                  },
+                })
+              : null,
             sectionHead,
             rows)),
         editor,
