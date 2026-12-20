@@ -109,6 +109,8 @@ ok(/\.xiu \.xs\.entry \.star\{ filter: drop-shadow/.test(disk), '宿位入口：
 ok(/function zhiEntryMap\(/.test(disk) && /var ZHI_ENTRY_ON = false/.test(disk),
    '十二支：入口机制保留，落点单独一份');
 ok(/data-zzhi="/.test(disk), '十二支：入口清单仍在（开关关着时只读）');
+ok(/inject: \['slots', 'locale', 'layout', 'uiWorkspace', 'sessions', 'shortcuts'\]/.test(clientSrc) && /ctx\.shortcuts\.register\(/.test(clientSrc) && /id: 'workbench\.open'/.test(clientSrc), '快捷键：同素材架写法注册回八卦盘');
+ok(/'desktop:windows': \{ code: 'ArrowUp', modifiers: \['alt'\] \}/.test(clientSrc), '快捷键：Windows 桌面版默认 Alt+↑');
 ok(/var ZHI_ENTRY_ON = false;/.test(disk), '十二支：暂时不放入口（机制保留）');
 
 console.log(failed ? ('\n' + failed + ' 项失败') : '\n全部通过');

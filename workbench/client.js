@@ -30,6 +30,7 @@ window.__ModuleLoader__.load({
       noDispatcher: '派发接口没起来，盘心暂时派不出去',
       crashed: '盘裂了',
       panel: '八卦盘',
+      shortcutShow: '回到八卦盘',
       running: '正在运行',
       waiting: '等待你回复',
       workspace: '工作区',
@@ -108,6 +109,7 @@ window.__ModuleLoader__.load({
       noDispatcher: 'The dispatch route is not up, so the centre cannot dispatch right now',
       crashed: 'The disk broke',
       panel: 'Bagua Disk',
+      shortcutShow: 'Back to the Bagua disk',
       running: 'Running',
       waiting: 'Waiting for you',
       workspace: 'Workspace',
@@ -3139,6 +3141,45 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
           console.error('workbench: could not select the panel', error);
         }
       };
+
+      /* 快捷键：在哪儿按都能回八卦盘（默认 Alt+↑）。
+         与素材架（media-shelf）同一种写法：exports.inject 里带 shortcuts，
+         apply 里直接 ctx.shortcuts.register；注册成败各记一行到 _idle.jsonl。 */
+      ctx.effect(() => {
+        const note = (body) => {
+          try {
+            fetch('/workbench/log', {
+              method: 'POST', headers: { 'content-type': 'application/json' }, keepalive: true,
+              body: JSON.stringify({ kind: 'shortcut', ...body }),
+            }).catch(() => {});
+          } catch (error) { /* 写日志失败不影响 */ }
+        };
+        try {
+          const off = ctx.shortcuts.register({
+            id: 'workbench.open',
+            label: () => translate('shortcutShow'),
+            aliases: ['八卦盘', 'workbench', '回八卦盘'],
+            /* 桌面版 Windows / macOS 的默认用 Alt+↑；桌面 Linux 和网页版的检查把
+               方向键列为保留键，改用 Ctrl+Shift+G 兜底（要 Alt+↑ 可直接在设置里改）。 */
+            defaults: {
+              'desktop:macos': { code: 'ArrowUp', modifiers: ['alt'] },
+              'desktop:windows': { code: 'ArrowUp', modifiers: ['alt'] },
+              'desktop:linux': { code: 'KeyG', modifiers: ['primary', 'shift'] },
+              'web:macos': { code: 'KeyG', modifiers: ['primary', 'shift'] },
+              'web:windows': { code: 'KeyG', modifiers: ['primary', 'shift'] },
+            },
+            regions: ['page', 'editable'],
+            modals: [],
+            resolve: () => ({ status: 'handled', run: () => openWorkbench() }),
+          });
+          note({ note: 'registered' });
+          return off;
+        } catch (error) {
+          note({ note: 'failed', message: String(error && error.message ? error.message : error) });
+          console.warn('workbench: shortcut registration failed', error);
+          return undefined;
+        }
+      }, 'workbench: shortcut');
       /* ── 停手一会儿，自己走回盘上 ──
          不是打断什么，是把「没人管」的那段时间收回来：会话跑它的，
          你人不在，盘替你守着。动一下鼠标、敲一下键，就重新计时。
@@ -3921,7 +3962,7 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
     }
 
     return {
-      inject: ['slots', 'locale', 'layout', 'uiWorkspace', 'sessions'],
+      inject: ['slots', 'locale', 'layout', 'uiWorkspace', 'sessions', 'shortcuts'],
       apply,
     };
   },
