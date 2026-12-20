@@ -113,5 +113,12 @@ ok(/inject: \['slots', 'locale', 'layout', 'uiWorkspace', 'sessions', 'shortcuts
 ok(/'desktop:windows': \{ code: 'ArrowUp', modifiers: \['alt'\] \}/.test(clientSrc), '快捷键：Windows 桌面版默认 Alt+↑');
 ok(/var ZHI_ENTRY_ON = false;/.test(disk), '十二支：暂时不放入口（机制保留）');
 
+/* 11. 子代理运行态：父会话卦位与状态栏都跟着侧边栏算运行中 */
+ok(/function runningSubagentCount\(id, projections, byId, statuses\)/.test(clientSrc), '子代理：按父会话的子代理目录计数');
+ok(/values\.subagentCatalog/.test(clientSrc), '子代理：读侧边栏同款 subagentCatalog');
+ok(/useSessions\(\(state\) => state\.projectionsBySession\)/.test(clientSrc), '子代理：订阅会话投影');
+ok(/runningSubagentCount\(row\.id, projections, byId, statuses\) > 0\) live \+= 1/.test(clientSrc), '状态栏：子代理在跑计入运行中');
+ok(/isLive\(row, statuses, projections, byId\)/.test(clientSrc), '卦盘：子代理在跑算运行态');
+
 console.log(failed ? ('\n' + failed + ' 项失败') : '\n全部通过');
 process.exit(failed ? 1 : 0);

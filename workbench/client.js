@@ -223,11 +223,34 @@ window.__ModuleLoader__.load({
       return statuses.get(id);
     }
 
-    function isLive(row, statuses) {
+    /* 子代理在跑，父会话也算运行中 —— 与侧边栏同口径：
+       数父会话 subagentCatalog 里仍在跑的直系子代理；子代理自己的状态优先，
+       还没进状态表时退回会话行上的 running。 */
+    function runningSubagentCount(id, projections, byId, statuses) {
+      const snap = projections && typeof projections === 'object' ? projections[id] : undefined;
+      const catalog = snap && snap.values && Array.isArray(snap.values.subagentCatalog)
+        ? snap.values.subagentCatalog
+        : null;
+      if (!catalog) return 0;
+      let count = 0;
+      for (const child of catalog) {
+        const childId = child && child.id;
+        if (childId === undefined || childId === null) continue;
+        const childStatus = statusOf(statuses, childId);
+        const running = childStatus && childStatus.running !== undefined
+          ? childStatus.running
+          : (byId && byId[childId] ? byId[childId].running : undefined);
+        if (running === true) count += 1;
+      }
+      return count;
+    }
+
+    function isLive(row, statuses, projections, byId) {
       if (!row) return false;
       if (row.running) return true;
       const status = statusOf(statuses, row.id);
-      return Boolean(status && status.running);
+      if (status && status.running) return true;
+      return runningSubagentCount(row.id, projections, byId, statuses) > 0;
     }
 
     function isWaiting(row, statuses) {
@@ -352,6 +375,7 @@ window.__ModuleLoader__.load({
         : undefined;
       const ids = typeof useSessions === 'function' ? useSessions((state) => state.ids) : EMPTY_IDS;
       const byId = typeof useSessions === 'function' ? useSessions((state) => state.byId) : EMPTY_ROWS;
+      const projections = typeof useSessions === 'function' ? useSessions((state) => state.projectionsBySession) : undefined;
       const statuses = typeof useSessionStatus === 'function' ? useSessionStatus((snapshot) => snapshot) : undefined;
 
       /* 归档的会话仍留在会话列表里（归档只往 archivedSessionIds 记一笔，
@@ -378,7 +402,7 @@ window.__ModuleLoader__.load({
         total += 1;
         const status = statusOf(statuses, id);
         if (status && status.pendingInteraction) waiting += 1;
-        else if (row.running || (status && status.running)) live += 1;
+        else if (row.running || (status && status.running) || runningSubagentCount(row.id, projections, byId, statuses) > 0) live += 1;
       }
 
       const panels = typeof props.listPanels === 'function' ? props.listPanels() : [];
@@ -1838,6 +1862,7 @@ window.__ModuleLoader__.load({
 
       const ids = useSessions((state) => state.ids);
       const byId = useSessions((state) => state.byId);
+      const projections = useSessions((state) => state.projectionsBySession);
       const statuses = useSessionStatus((snapshot) => snapshot);
       const workspaceState = typeof useWorkspaces === 'function' ? useWorkspaces((snapshot) => snapshot) : null;
 
@@ -1933,9 +1958,9 @@ window.__ModuleLoader__.load({
 
       const rankOf = useCallback((row) => {
         if (isWaiting(row, statuses)) return 0;
-        if (isLive(row, statuses)) return 1;
+        if (isLive(row, statuses, projections, byId)) return 1;
         return 2;
-      }, [statuses]);
+      }, [statuses, projections, byId]);
 
       /* 未读：不再自己算，直接用宿主发的那一个标记。
          侧边栏那个小绿点读的就是「这条会话跑完了、而你没在看它」，宿主已经把结果
@@ -1946,8 +1971,8 @@ window.__ModuleLoader__.load({
       }, [statuses]);
 
       const hasRunning = useMemo(
-        () => rows.some((row) => isLive(row, statuses) || isWaiting(row, statuses)),
-        [rows, statuses],
+        () => rows.some((row) => isLive(row, statuses, projections, byId) || isWaiting(row, statuses)),
+        [rows, statuses, projections, byId],
       );
       const activityState = useActivity(hasRunning);
       const activity = activityState.map;
@@ -2078,7 +2103,7 @@ window.__ModuleLoader__.load({
             y: point.y,
             title: displayTitle(row),
             workspace: (workspaceBySession.get(payload.id) || {}).name || basename(row.cwd) || '',
-            status: isWaiting(row, statuses) ? t('actWaiting') : isLive(row, statuses) ? t('actRunning') : t('actIdle'),
+            status: isWaiting(row, statuses) ? t('actWaiting') : isLive(row, statuses, projections, byId) ? t('actRunning') : t('actIdle'),
           });
           return;
         }
@@ -2098,7 +2123,7 @@ window.__ModuleLoader__.load({
             y: point.y,
             title: displayTitle(head),
             workspace: (workspaceBySession.get(head.id) || {}).name || basename(head.cwd) || '',
-            status: isWaiting(head, statuses) ? t('actWaiting') : isLive(head, statuses) ? t('actRunning') : t('actIdle'),
+            status: isWaiting(head, statuses) ? t('actWaiting') : isLive(head, statuses, projections, byId) ? t('actRunning') : t('actIdle'),
             count: members.length,
             names: members.slice(1, 3).map((row) => displayTitle(row)),
           });
@@ -2111,7 +2136,7 @@ window.__ModuleLoader__.load({
           return;
         }
         setTip(null);
-      }, [byId, workspaceBySession, statuses, visibleRows, t, wsOfQuadrant]);
+      }, [byId, workspaceBySession, statuses, projections, visibleRows, t, wsOfQuadrant]);
 
       const onLeave = useCallback(() => setTip(null), []);
 
