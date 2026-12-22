@@ -2,7 +2,7 @@
  * 一次派发期间暂存的图片。
  *
  * 面板把图片的 base64 交给 Host，Host 把它们放进这里并给调度台一张「清单」（img-1、img-2…）。
- * 调度台只需要在 dispatch_to_session / new_session 里写 attachments: ['img-1']，
+ * 调度台只需要在 dispatch_to_session / dispatch_items 里写 attachments: ['img-1']，
  * 真正的字节从这里取，不用让模型复述 base64。
  *
  * 并行派发时用 token 隔离：每次派发有自己的那一份，img-1 不会互相覆盖。

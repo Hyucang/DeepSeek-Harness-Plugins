@@ -1,5 +1,5 @@
 /**
- * 把派发用的预设收紧到「只剩自己那四个工具」。
+ * 把派发用的预设收紧到「只剩派发用的那几个工具」。
  *
  * `ctx.tools.restrict()` 只能点名 **全局** 工具（`view().restrictableNames` 不含本作用域
  * 自己注册的），而且限制只作用于从上层继承来的工具。所以这里反过来做：先算出全局
@@ -8,7 +8,7 @@
 export const name = 'workbench-restrict'
 export const inject = ['tools']
 
-const DEFAULT_KEEP = ['list_sessions', 'search_sessions', 'dispatch_to_session', 'dispatch_items', 'new_session']
+const DEFAULT_KEEP = ['list_sessions', 'search_sessions', 'dispatch_to_session', 'dispatch_items']
 
 function globalNames(tools) {
   /* 新版把枚举接口换成了 getAll()（旧的 definitions() 已删除）；

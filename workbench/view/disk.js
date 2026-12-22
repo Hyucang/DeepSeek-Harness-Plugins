@@ -2203,7 +2203,11 @@ var CX = 520, CY = 420;
       if (zent) return { kind: 'entry', id: zent, name: el.getAttribute('data-zname') || '', ids: [zent] };
       return null;
     }
-    if (el.getAttribute('data-zhi')) return { kind: 'zhi', id: 'zhi', name: '地支', ids: [] };
+    if (el.getAttribute('data-zhi')){
+      /* 主盘上这圈环带没有单击动作（十二支入口已冻结），别让它把双击功能入口卡挡掉；
+         设置盘仍要靠它 + fallSpot 认位置。 */
+      return opts.settingsMode ? { kind: 'zhi', id: 'zhi', name: '地支', ids: [] } : null;
+    }
     if (el.getAttribute('data-scale')) return { kind: 'scale', id: 'scale', name: '刻度盘', ids: [] };
     if (el.getAttribute('data-slot') != null) return { kind: 'slot', id: el.getAttribute('data-slot'), name: el.getAttribute('data-xiu') || '', ids: [] };
     var ws = el.getAttribute('data-workspace');

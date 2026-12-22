@@ -47,7 +47,11 @@ try {
 const dispatch = read('dispatch.js');
 ok(/async function ensureDispatched\(result, text, images, token, rows, keep\)/.test(dispatch), '派发：模型回复先过回执校验');
 ok(/const result = await ensureDispatched\(ran, rest, images, token, rows, keep\)/.test(dispatch), '派发：校验接在 runOnce 之后');
-ok(/async function createWithText\(text, images, token\)/.test(dispatch), '派发：新建会话兜底存在');
+ok(!/async function createWithText/.test(dispatch), '派发：兜底新建已移除');
+ok(/DISPATCH_REPLY = \/\^\(已派给\|找不到匹配的会话\)\//.test(dispatch), '派发：模型只认已派给或找不到');
+ok(/绝不新建会话/.test(dispatch) && /派发规矩里要求新建的条目以本条为准/.test(dispatch), '派发：重试硬规写死不新建');
+ok(/notFound: result\.notFound === true && targets\.length === 0/.test(dispatch), '派发：接口返回未找到标记');
+ok(!/__dpRound/.test(dispatch), '派发：新建会话的选项全局变量已移除');
 ok(/function historicalRoute\(rows, text\)/.test(dispatch), '派发：历史固定词路由存在');
 ok(/const past = historicalRoute\(rows, block\)/.test(dispatch), '派发：历史路由接在确定性路由之后');
 ok(/function phrasesOf\(snapshot\)/.test(dispatch), '派发：从会话内容自动学固定词');
@@ -119,6 +123,24 @@ ok(/values\.subagentCatalog/.test(clientSrc), '子代理：读侧边栏同款 su
 ok(/useSessions\(\(state\) => state\.projectionsBySession\)/.test(clientSrc), '子代理：订阅会话投影');
 ok(/runningSubagentCount\(row\.id, projections, byId, statuses\) > 0\) live \+= 1/.test(clientSrc), '状态栏：子代理在跑计入运行中');
 ok(/isLive\(row, statuses, projections, byId\)/.test(clientSrc), '卦盘：子代理在跑算运行态');
+
+/* 12. 派发只投已有会话：不新建；成功/找不到顶部居中弹窗；输入框选项去掉 */
+const toolsSrc = read('tools.js');
+ok(!/name: 'new_session'/.test(toolsSrc), '派发工具：new_session 已移除');
+ok(/dispatch_to_session/.test(toolsSrc) && /dispatch_items/.test(toolsSrc), '派发工具：投递工具保留');
+ok(!/new_session/.test(preset.split('preset-distiller')[0].split('keep:')[1] || ''), '派发预设：不保留 new_session');
+ok(/NEVER create a new session/.test(preset) && /找不到匹配的会话/.test(preset), '派发预设：只派已有会话，找不到就回话');
+ok(/【硬规】/.test(dispatch) && /任何「新建 \/ 新开」的条目都以此条为准/.test(dispatch), '派发提示：硬规压过规矩里的新建条');
+ok(!/presetHint|permissionHint|modelHint|effortHint|dsh-wb-cz-pill/.test(clientSrc), '派发框：模式/权限/模型/思考选择项已移除');
+ok(!/\/dispatcher\/options/.test(clientSrc), '派发框：不再拉选择项目录');
+ok(/const showNotice = useCallback/.test(clientSrc) && /className: 'dsh-wb-notice is-'/.test(clientSrc), '派发弹窗：顶部结果提示存在');
+ok(/top: 46px;\s*\n\s*left: 50%;/.test(clientSrc), '派发弹窗：窗口顶部横轴居中');
+ok(/onNotice: showNotice/.test(clientSrc), '派发弹窗：派发与确认两条路都接通知');
+ok(/const notFound = body\.notFound === true \|\| targets\.length === 0;/.test(clientSrc), '派发弹窗：找不到会话给提醒');
+ok(/body\.needConfirm === true/.test(clientSrc), '派发框：多候选确认仍保留');
+
+/* 13. 双击十二生肖区：主盘整圈环带不再当成可点物拦下双击 */
+ok(/return opts\.settingsMode \? \{ kind: 'zhi', id: 'zhi', name: '地支', ids: \[\] \} : null;/.test(disk), '十二生肖：主盘环带不挡双击功能入口卡');
 
 console.log(failed ? ('\n' + failed + ' 项失败') : '\n全部通过');
 process.exit(failed ? 1 : 0);

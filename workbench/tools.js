@@ -3,8 +3,8 @@
  *
  * 只做三件事，全部走宿主已有服务，不改会话日志、不写文件：
  *   list_sessions     全机所有工作区的会话台账（带标题、最后活动、运行状态）
- *   dispatch_to_session  把一句话投给指定会话，等价于你切过去按回车
- *   new_session       在指定工作区新建一个会话，可选顺带投第一句话
+ *   dispatch_to_session  把一句话投给指定的已有会话，等价于你切过去按回车
+ *   dispatch_items    一条消息里有多件事时，一次把「第几件 → 派给谁」交上来
  *
  * 台账里不列 subagent 派生出来的子会话，那些由父会话自动带着走。
  */
@@ -477,69 +477,8 @@ export function apply(ctx, config) {
     const known = triggers.length > 0 ? `已知触发词：${triggers.join('、')}。` : ''
     throw new Error(
       `没有任何会话对得上「${raw || message}」。${known}`
-      + '可以用「工作区/标题」指定；确实找不到时，用 new_session 在工作区里开一个。',
+      + '可以用「工作区/标题」指定；确实找不到已有会话时，如实回复「找不到匹配的会话」，不要新建会话。',
     )
-  }
-
-  /** 解析工作区：标题或路径片段，唯一命中才行。 */
-  function resolveWorkspace(workspaces, target) {
-    const needle = normalize(target || '')
-    if (needle === '') throw new Error('缺少 workspace 参数：用工作区标题或路径片段。')
-    const byTitle = workspaces.filter((workspace) => normalize(workspace.title) === needle)
-    if (byTitle.length === 1) return byTitle[0]
-    const loose = workspaces.filter(
-      (workspace) => normalize(workspace.title).includes(needle) || normalize(workspace.path).includes(needle),
-    )
-    if (loose.length === 1) return loose[0]
-    if (loose.length === 0) {
-      throw new Error(`没有找到工作区「${target}」。现有工作区：${workspaces.map((w) => w.title).join('、')}`)
-    }
-    throw new Error(`工作区「${target}」匹配到多个：${loose.map((w) => w.title).join('、')}，请写全名。`)
-  }
-
-  /** 调度台自己所在的工作区：用会话的 cwd 去匹配工作区路径。 */
-  function ownWorkspace(workspaces, exec) {
-    let cwd = ''
-    try {
-      const workingDirectory = pick('workingDirectory')
-      const session = exec && exec.agent && exec.agent.session
-      if (workingDirectory !== undefined && typeof workingDirectory.get === 'function' && session !== undefined) {
-        cwd = workingDirectory.get(session)
-      } else if (session !== undefined && typeof session.cwd === 'string') {
-        cwd = session.cwd
-      }
-    } catch {
-      cwd = ''
-    }
-    const target = String(cwd || '').replace(/[\\/]+$/, '').toLowerCase()
-    const hit = workspaces.find((workspace) => {
-      const dir = String(workspace.path || '').replace(/[\\/]+$/, '').toLowerCase()
-      return dir !== '' && target !== ''
-        && (target === dir || target.startsWith(dir + '\\') || target.startsWith(dir + '/'))
-    })
-    if (hit !== undefined) return hit
-    if (workspaces.length > 0) return workspaces[0]
-    throw new Error('没有任何工作区，无法新建会话')
-  }
-
-  /** 没有指定工作区时的落点：优先最近有活动、且不是调度台自己的工作区。 */
-  function pickFallbackWorkspace(workspaces, rows, exec) {
-    let own
-    try {
-      own = ownWorkspace(workspaces, exec)
-    } catch {
-      own = undefined
-    }
-    const candidates = rows
-      .filter((row) => own === undefined || row.workspacePath !== own.path)
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-    for (const row of candidates) {
-      const hit = workspaces.find((workspace) => workspace.path === row.workspacePath)
-      if (hit !== undefined) return hit
-    }
-    if (own !== undefined) return own
-    if (workspaces.length > 0) return workspaces[0]
-    throw new Error('没有任何工作区，无法新建会话')
   }
 
   /** 「img-1, img-2」→ ['img-1','img-2'] */
@@ -694,11 +633,6 @@ export function apply(ctx, config) {
         type: 'string',
         description: '要一起带过去的图片 id（来自【附件】清单，如 img-1；多张用逗号分隔）。没贴图就别填。',
       },
-      preset: {
-        type: 'string',
-        description: '新会话的运行模式（预设 id）。省略就用默认的标准模式（standard）；'
-          + '创造模式写 cordis。只在新会话上用，改不了已经存在的会话。',
-      },
     },
     output: {
       schema: { type: 'string' },
@@ -808,115 +742,6 @@ export function apply(ctx, config) {
       if (missing > 0 && failed.length === 0) lines.push('（还有 ' + missing + ' 件没派：plan 里少了 item）')
       if (lines.length === 0) throw new Error('一件都没派出去，看看目标名字对不对')
       return lines.join('\n')
-    },
-  }))
-  ctx.tools.register(defineTool({
-    name: 'new_session',
-    description: '在一个工作区里新建会话，可选把第一句话一起投进去。'
-      + '用于开新活：新插件、新任务。会话标题会由它的第一句话自动生成。',
-    parameters: {
-      workspace: {
-        type: 'string',
-        description: '工作区标题或路径片段，如“插件”。省略则用调度台自己所在的工作区。',
-      },
-      message: {
-        type: 'string',
-        description: '新会话的第一句话。省略则建一个空会话。',
-      },
-      attachments: {
-        type: 'string',
-        description: '要一起带过去的图片 id（来自【附件】清单，如 img-1；多张用逗号分隔）。没贴图就别填。',
-      },
-      preset: {
-        type: 'string',
-        description: '新会话的运行模式（预设 id）。省略就用默认的标准模式（standard）；'
-          + '创造模式写 cordis。只在新会话上用，改不了已经存在的会话。',
-      },
-    },
-    output: {
-      schema: { type: 'string' },
-      render: (_args, value) => [{ type: 'text', text: value }],
-    },
-    async execute(args, exec) {
-      const token = tokenOf(exec)
-      const registry = pick('workspaceRegistry')
-      const controller = pick('sessionController')
-      if (registry === undefined || controller === undefined) throw new Error('会话服务不可用')
-      let workspaces = []
-      try {
-        workspaces = registry.list() || []
-      } catch (error) {
-        throw new Error(`读取工作区失败：${error && error.message ? error.message : error}`)
-      }
-      const workspace = (typeof args.workspace === 'string' && args.workspace.trim() !== '')
-        ? resolveWorkspace(workspaces, args.workspace)
-        : pickFallbackWorkspace(workspaces, await readLedger({ includeEmpty: true }), exec)
-      const presetId = (function(){
-        /* 面板上那两个下拉只对「新建出来的会话」有效（见 dispatch.js send 路由）。
-           用户自己点的模式压过模型猜的：他在输入框里选的就是他的意思。 */
-        const round = (typeof globalThis !== 'undefined' && globalThis.__dpRound) || null
-        const picked = round && typeof round.preset === 'string' ? round.preset.trim() : ''
-        if (picked !== '') return picked
-        return typeof args.preset === 'string' ? args.preset.trim() : ''
-      })()
-      const created = await controller.create(presetId === ''
-        ? { workspaceId: workspace.id }
-        : { workspaceId: workspace.id, agentPreset: presetId })
-      const sessionId = created && (created.sessionId || created.id)
-      if (typeof sessionId !== 'string') throw new Error('创建会话失败：宿主没有返回 sessionId')
-      /* 模型与思考强度：面板上选的，同样只落在这次新建出来的会话上。
-         必须在第一轮开跑之前选，晚一步就只是改设置、不影响这一轮。 */
-      try {
-        const round = (typeof globalThis !== 'undefined' && globalThis.__dpRound) || null
-        const wanted = round && round.model && typeof round.model === 'object' ? round.model : null
-        if (wanted && typeof wanted.provider === 'string' && wanted.provider !== ''
-          && typeof wanted.model === 'string' && wanted.model !== '') {
-          const agents = pick('agents')
-          const agent = agents && typeof agents.get === 'function' ? agents.get(sessionId) : undefined
-          const selector = agent && agent.model && typeof agent.model.select === 'function' ? agent.model : null
-          if (selector !== null) {
-            const choice = { provider: wanted.provider, model: wanted.model }
-            if (typeof wanted.effort === 'string' && wanted.effort !== '') choice.reasoningEffort = wanted.effort
-            await selector.select(choice)
-          } else {
-            console.warn('[workbench] 模型没选上：拿不到 agent.model')
-          }
-        }
-      } catch (error) {
-        console.warn('[workbench] 模型没选上：', error && error.message ? error.message : error)
-      }
-      /* 权限档位：同样只落在新会话上。拿不到 session 对象就跳过 ——
-         宁可这条会话用默认档位，也不要因为设权限失败把整个新建给搞砸。 */
-      try {
-        const round = (typeof globalThis !== 'undefined' && globalThis.__dpRound) || null
-        const wanted = round && typeof round.permission === 'string' ? round.permission.trim() : ''
-        if (wanted !== '') {
-          const permissions = pick('permissionPresets')
-          const agents = pick('agents')
-          const agent = agents && typeof agents.get === 'function' ? agents.get(sessionId) : undefined
-          const session = agent && agent.session
-          if (permissions && typeof permissions.set === 'function' && session) {
-            await permissions.set(session, wanted)
-          } else {
-            console.warn('[workbench] 权限档位没设上：拿不到 session 或 permissionPresets')
-          }
-        }
-      } catch (error) {
-        console.warn('[workbench] 权限档位没设上：', error && error.message ? error.message : error)
-      }
-      const original = await readOwnRequest(exec)
-      const outgoing = original !== '' ? original : String(args.message || '')
-      const said = outgoing.trim()
-      if (said !== '') {
-        await deliver(sessionId, outgoing, 'queue', new AbortController().signal, splitIds(args.attachments))
-      }
-      try {
-        globalThis.__dpDispatch = { workspace: workspace.title, title: said.slice(0, 24), id: sessionId, at: Date.now() }
-      } catch {
-        /* 环境不允许就算了 */
-      }
-      return `已在「${workspace.title}」新建会话（id=${shortId(sessionId)}）`
-        + (args.message ? '，并把第一句话投了进去。' : '。')
     },
   }))
 }

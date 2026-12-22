@@ -204,7 +204,8 @@ DSH 的布局是「刷新即重置」的：`activePanelId` 只在内存里、初
 `rules.md` / `panel-log.json` / `rules.compact.json`），换成这里管之后内容照旧。
 调度员与精炼员两个预设也在本插件的 `cordis.patch.yml` 里（`dispatcher` / `distiller`），
 工具是 `tools.js`（`list_sessions` / `search_sessions` / `dispatch_to_session` /
-`dispatch_items` / `new_session`），`restrict.js` 把其余全局工具挡掉。
+`dispatch_items`），`restrict.js` 把其余全局工具挡掉。派发只投给已有会话，不新建会话；
+找不到匹配会话时顶部弹窗提醒，成功也弹窗告诉派给了哪条。
 
 ## 路由（本插件自己的）
 

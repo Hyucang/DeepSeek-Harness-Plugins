@@ -54,12 +54,9 @@ window.__ModuleLoader__.load({
       dispatchKeyHint: '回车派发，Shift+回车换行；图片可直接粘贴或拖入',
       confirmTitle: '派给谁',
       confirmSend: '确认派出',
-      presetPill: '模式',
-      presetAuto: '跟随默认',
-      presetHint: '只对本次新建的会话生效；派给已有会话时忽略',
-      permissionPill: '权限',
-      permissionAuto: '跟随默认',
-      permissionHint: '只对本次新建的会话生效；派给已有会话时忽略',
+      noticeSent: '已派发',
+      noticeNotFound: '找不到匹配的会话，没有派发',
+      noticeClose: '点一下收起',
       imgPick: '图片',
       imgDrop: '松手就贴上',
       imgType: '这个格式看不了，只收 PNG / JPG / WebP / GIF。',
@@ -70,13 +67,6 @@ window.__ModuleLoader__.load({
       imgOpen: '看原图',
       imgPreview: '原图',
       imgClosePreview: '关闭原图',
-      modelPill: '模型',
-      modelAuto: '跟随默认',
-      modelHint: '只对本次新建的会话生效；派给已有会话时忽略',
-      effortPill: '思考',
-      effortAuto: '跟随默认',
-      effortHint: '只对本次新建的会话生效；不选就用模型自己的默认',
-      menuEmpty: '这一项拿不到候选',
       send: '发送',
       sending: '正在发送…',
       cancel: '取消',
@@ -133,12 +123,9 @@ window.__ModuleLoader__.load({
       dispatchKeyHint: 'Enter to dispatch, Shift+Enter for a new line; paste or drop images',
       confirmTitle: 'Where should it go',
       confirmSend: 'Send it',
-      presetPill: 'Preset',
-      presetAuto: 'Follow default',
-      presetHint: 'New sessions only; ignored when sending to an existing session',
-      permissionPill: 'Access',
-      permissionAuto: 'Follow default',
-      permissionHint: 'New sessions only; ignored when sending to an existing session',
+      noticeSent: 'Dispatched',
+      noticeNotFound: 'No matching session found; nothing was sent',
+      noticeClose: 'Click to dismiss',
       imgPick: 'Image',
       imgDrop: 'Drop to attach',
       imgType: 'That format is not readable — PNG / JPG / WebP / GIF only.',
@@ -149,13 +136,6 @@ window.__ModuleLoader__.load({
       imgOpen: 'View original',
       imgPreview: 'Original',
       imgClosePreview: 'Close preview',
-      modelPill: 'Model',
-      modelAuto: 'Follow default',
-      modelHint: 'New sessions only; ignored when sending to an existing session',
-      effortPill: 'Thinking',
-      effortAuto: 'Follow default',
-      effortHint: 'New sessions only; the model default applies when unset',
-      menuEmpty: 'No choices available',
       send: 'Dispatch',
       sending: 'Dispatching…',
       cancel: 'Cancel',
@@ -777,34 +757,6 @@ window.__ModuleLoader__.load({
       return limits;
     }
 
-    /* 名字一律照官方界面写（宿主 locale 里的 presetStandardName / permission 标签），
-       对不上的（模型型号、自己建的档位）原样留着。
-       官方：标准模式 / PTC 模式 / 极简模式 / 创造模式；
-             仅可查看 / 工作区内修改 / 完全权限 / 自动审查（带 EXP）。 */
-    const TERMS_ZH = {
-      standard: '标准模式', minimal: '极简模式', ptc: 'PTC 模式', cordis: '创造模式',
-      dispatcher: '调度台', distiller: '要求精炼', default: '默认',
-      auto: '自动审查', custom: '自定义', manual: '手动', ask: '每次询问',
-      'read-only': '仅可查看', readonly: '仅可查看', plan: '只做计划',
-      'workspace-write': '工作区内修改', workspacewrite: '工作区内修改',
-      'danger-full-access': '完全权限', dangerfullaccess: '完全权限', fullaccess: '完全权限',
-      bypass: '跳过确认', 'bypass-permissions': '跳过确认', bypasspermissions: '跳过确认',
-      'full-access': '完全权限', accept: '自动接受', askeach: '每次询问',
-      none: '不思考', low: '低', medium: '中', high: '高', max: '最高', xhigh: '很高',
-      off: '关', on: '开',
-    };
-    function zhTerm(id, name) {
-      const key = String(id || '').trim().toLowerCase();
-      if (TERMS_ZH[key] !== undefined) return TERMS_ZH[key];
-      const text = String(name || '').trim();
-      if (text === '') return key;
-      const lowered = text.toLowerCase();
-      if (TERMS_ZH[lowered] !== undefined) return TERMS_ZH[lowered];
-      const squeezed = lowered.replace(/[\s_-]+/g, '');
-      if (TERMS_ZH[squeezed] !== undefined) return TERMS_ZH[squeezed];
-      return text;
-    }
-
     function DispatcherDialog(props) {
       const t = typeof props.t === 'function' ? props.t : (key) => key;
       /* 上一回派发失败时留下的原文与原因：框被叫回来时，字还在 */
@@ -814,85 +766,21 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false);
       const [error, setError] = useState(restore && restore.error ? String(restore.error) : '');
       const [over, setOver] = useState(false);
-      /* 两个只对「新建会话」生效的选择：预设（标准/创造…）与权限档位。
-         派给已有会话时后端一律不读，所以这里不必管目标是不是旧的。 */
-      const [options, setOptions] = useState({ presets: [], permissions: [], models: [], why: [] });
-      /* 上一回选的三样（模式 / 权限 / 模型）存着：派发框是常用入口，
-         每次重开都从「跟随默认」开始，等于每回都要再点一遍。 */
-      const [savedPicks] = useState(() => {
-        try { return JSON.parse(window.localStorage.getItem('dsh-wb-dispatch-picks-v1') || 'null'); }
-        catch { return null; }
-      });
-      const keepPick = (key) => (savedPicks && typeof savedPicks[key] === 'string' ? savedPicks[key] : '');
-      const [preset, setPreset] = useState(keepPick('preset'));
-      const [permission, setPermission] = useState(keepPick('permission'));
-      /* 模型用「在 options.models 里的下标」记：选项 value 是字符串，下标最不容易出歧义 */
-      const [modelIndex, setModelIndex] = useState('');
-      const [effort, setEffort] = useState(keepPick('effort'));
       const [zoom, setZoom] = useState('');
-      /* 自绘下拉：kind 表示哪一枚开着，pos 是它贴在屏幕上的位置。
-         原生 select 的弹出层归系统画，深浅色、圆角、高亮都改不动 —— 干脆自己画。 */
-      const [menu, setMenu] = useState('');
-      const [menuPos, setMenuPos] = useState(null);
       const areaRef = useRef(null);
       const fileRef = useRef(null);
-      const menuRef = useRef('');
-      menuRef.current = menu;
       const limits = useImageLimits();
-
-      useEffect(() => {
-        let alive = true;
-        fetch('/dispatcher/options', { headers: { 'x-dsh-client': '1' }, cache: 'no-store' })
-          .then((response) => (response.ok ? response.json() : null))
-          .then((body) => {
-            if (!alive || !body || body.ok !== true) return;
-            const models = Array.isArray(body.models) ? body.models : [];
-            setOptions({
-              presets: Array.isArray(body.presets) ? body.presets : [],
-              permissions: Array.isArray(body.permissions) ? body.permissions : [],
-              models,
-              /* 空表时宿主给的原因码，挂在下拉的悬停提示上，便于当场看清是哪一步没拿到 */
-              why: Array.isArray(body.why) ? body.why : [],
-            });
-            /* 上次选的模型按 provider+model 找回来：下标会随列表变，名字不会 */
-            const last = savedPicks && savedPicks.model;
-            if (last && typeof last.provider === 'string' && typeof last.model === 'string') {
-              const at = models.findIndex((one) => one && one.provider === last.provider && one.model === last.model);
-              if (at >= 0) setModelIndex(String(at));
-            }
-          })
-          .catch(() => {
-            /* 拿不到就只留「默认」——派发本身不受影响 */
-          });
-        return () => { alive = false; };
-      }, []);
 
       useEffect(() => {
         if (areaRef.current && typeof areaRef.current.focus === 'function') areaRef.current.focus();
         fitArea();
       }, []);
-      /* 选了就记住：下次打开派发框还原上一次的三个胶囊 */
-      useEffect(() => {
-        const picked = modelIndex === '' ? null : (options.models[Number(modelIndex)] || null);
-        try {
-          window.localStorage.setItem('dsh-wb-dispatch-picks-v1', JSON.stringify({
-            preset,
-            permission,
-            model: picked ? { provider: picked.provider, model: picked.model } : null,
-            effort,
-          }));
-        } catch {
-          /* 存不了就算了，不影响派发 */
-        }
-      }, [preset, permission, modelIndex, effort, options.models]);
       /* onClose 走 ref：依赖写成 [props] 会让这个监听每次渲染都拆挂一遍 */
       const closeRef = useRef(props.onClose);
       closeRef.current = props.onClose;
       useEffect(() => {
         const onKey = (event) => {
           if (event.key !== 'Escape') return;
-          /* 先收下拉，再收整张框：一下 Esc 不该把写着的话一起关掉 */
-          if (menuRef.current !== '') { setMenu(''); return; }
           const close = closeRef.current;
           if (typeof close === 'function') close();
         };
@@ -902,23 +790,6 @@ window.__ModuleLoader__.load({
 
       /* 调度台如今是面板，没有常驻会话 —— 只要它在，就能发。 */
       const ready = true;
-      /* 空表时把原因码挂到悬停提示上：看得见是哪一步没拿到，不用翻宿主日志 */
-      const whyOf = (prefix) => options.why.filter((one) => String(one).indexOf(prefix) === 0).join(' ');
-      /* 选中的模型（含它的思考强度候选）。按 provider 分组成 optgroup，和官方那栏一样。 */
-      const pickedModel = modelIndex === '' ? null : (options.models[Number(modelIndex)] || null);
-      const modelGroups = (() => {
-        const order = [];
-        const grouped = new Map();
-        options.models.forEach((one, index) => {
-          const key = one.group || one.provider || t('modelPill');
-          if (!grouped.has(key)) {
-            grouped.set(key, []);
-            order.push(key);
-          }
-          grouped.get(key).push({ index: String(index), name: one.name || one.model });
-        });
-        return order.map((name) => ({ name, items: grouped.get(name) }));
-      })();
       /* 输入框跟着字长高，封顶四成屏高 */
       const fitArea = () => {
         const area = areaRef.current;
@@ -926,96 +797,6 @@ window.__ModuleLoader__.load({
         area.style.height = 'auto';
         const cap = Math.round((window.innerHeight || 800) * 0.4);
         area.style.height = Math.min(area.scrollHeight, cap) + 'px';
-      };
-
-      /* ── 自绘下拉 ──
-         菜单挂在遮罩层里（position: fixed），位置按被点的胶囊算：
-         下面放得下就往下开，放不下往上翻，两边都按 6px 留白。 */
-      const menuRows = (kind) => {
-        const rows = [];
-        if (kind === 'preset') {
-          rows.push({ id: '', label: t('presetAuto'), muted: true });
-          options.presets.forEach((one) => rows.push({ id: one.id, label: zhTerm(one.id, one.name) }));
-          return rows;
-        }
-        if (kind === 'permission') {
-          rows.push({ id: '', label: t('permissionAuto'), muted: true });
-          options.permissions.forEach((one) => rows.push({
-            id: one.id,
-            label: zhTerm(one.id, one.name),
-            /* 官方的「自动审查」挂 EXP 小标 */
-            badge: String(one.id).toLowerCase() === 'auto' ? 'EXP' : '',
-          }));
-          return rows;
-        }
-        if (kind === 'effort') {
-          rows.push({ id: '', label: t('effortAuto'), muted: true });
-          (pickedModel ? pickedModel.efforts : []).forEach((one) => rows.push({ id: one.id, label: zhTerm(one.id, one.name) }));
-          return rows;
-        }
-        if (kind === 'model') {
-          rows.push({ id: '', label: t('modelAuto'), muted: true });
-          modelGroups.forEach((group) => {
-            rows.push({ id: null, label: group.name, group: true });
-            group.items.forEach((item) => rows.push({ id: item.index, label: item.name }));
-          });
-          return rows;
-        }
-        return rows;
-      };
-      const currentOf = (kind) => (kind === 'preset' ? preset
-        : kind === 'permission' ? permission
-          : kind === 'model' ? modelIndex : effort);
-      /* 候选拿不到时，菜单里写一行原因码 —— 比一个空壳有用 */
-      const rowsFor = (kind) => {
-        const rows = menuRows(kind);
-        const usable = rows.some((row) => row.group !== true && row.muted !== true);
-        if (!usable && kind !== 'effort') {
-          const prefix = kind === 'preset' ? 'presets' : kind === 'permission' ? 'permissions' : 'models';
-          rows.push({ note: whyOf(prefix) || t('menuEmpty') });
-        }
-        return rows;
-      };
-      const openMenu = (kind, anchor) => {
-        if (menu === kind) { setMenu(''); return; }
-        const rect = anchor.getBoundingClientRect();
-        const width = kind === 'model' ? 264 : 208;
-        const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
-        const below = window.innerHeight - rect.bottom - 12;
-        const above = rect.top - 12;
-        const up = below < 240 && above > below;
-        setMenuPos(up
-          ? { left, width, bottom: window.innerHeight - rect.top + 6, maxHeight: Math.max(120, above - 6) }
-          : { left, width, top: rect.bottom + 6, maxHeight: Math.max(120, below - 6) });
-        setMenu(kind);
-      };
-      const choose = (kind, id) => {
-        if (kind === 'preset') setPreset(id);
-        else if (kind === 'permission') setPermission(id);
-        else if (kind === 'model') { setModelIndex(id); setEffort(''); }
-        else setEffort(id);
-        setMenu('');
-      };
-      /* 胶囊上写什么：没选就写「模式 / 权限 / 模型 / 思考」，选了就写选中的那个 */
-      const pillLabel = (kind) => {
-        if (kind === 'preset') {
-          if (preset === '') return t('presetPill');
-          const one = options.presets.find((item) => item.id === preset);
-          return zhTerm(preset, one ? one.name : '');
-        }
-        if (kind === 'permission') {
-          if (permission === '') return t('permissionPill');
-          const one = options.permissions.find((item) => item.id === permission);
-          return zhTerm(permission, one ? one.name : '');
-        }
-        if (kind === 'model') {
-          if (modelIndex === '') return t('modelPill');
-          const one = options.models[Number(modelIndex)];
-          return one ? (one.name || one.model) : t('modelPill');
-        }
-        if (effort === '') return t('effortPill');
-        const one = pickedModel ? pickedModel.efforts.find((item) => item.id === effort) : null;
-        return zhTerm(effort, one ? one.name : '');
       };
 
       const bytesOf = (data) => Math.floor((data.length * 3) / 4);
@@ -1075,12 +856,6 @@ window.__ModuleLoader__.load({
           /* 派完删不删：盘设置那一格说了算。说「保留」时这一次不删，
              派完仍是「保留」—— 它现在是一条设置，不再是一次性的开关。 */
           keep: props.dropAfter === false,
-          /* 只在本次新建会话时生效；派给已有会话，后端直接忽略 */
-          preset: preset,
-          permission: permission,
-          model: pickedModel === null
-            ? null
-            : { provider: pickedModel.provider, model: pickedModel.model, effort: effort },
         };
         if (typeof props.onDispatchStart === 'function') props.onDispatchStart();
         /* 框立刻收起、盘上开扫：发给调度台要等它那边有空，框杵在眼前
@@ -1106,8 +881,19 @@ window.__ModuleLoader__.load({
             }
             return;
           }
-          /* 真派给了哪几条会话：盘上要拿它演「找到了」 */
+          /* 真派给了哪几条会话：盘上要拿它演「找到了」。找不到就弹窗提醒，不硬派。 */
           const targets = Array.isArray(body.targets) ? body.targets : [];
+          const notFound = body.notFound === true || targets.length === 0;
+          if (notFound) {
+            if (typeof props.onNotice === 'function') {
+              props.onNotice('warn', String(body.reply || t('noticeNotFound')));
+            }
+            if (typeof props.onDispatchEnd === 'function') props.onDispatchEnd(false, [], true);
+            return;
+          }
+          if (typeof props.onNotice === 'function') {
+            props.onNotice('ok', String(body.reply || t('noticeSent')));
+          }
           if (typeof props.onDispatchEnd === 'function') props.onDispatchEnd(true, targets);
         } catch (cause) {
           const raw = String(cause && cause.message ? cause.message : cause);
@@ -1133,8 +919,6 @@ window.__ModuleLoader__.load({
         className: over ? 'dsh-wb-mask is-over' : 'dsh-wb-mask',
         onClick: (event) => {
           if (event.target !== event.currentTarget) return;
-          /* 开着下拉时，点空白只收下拉；再点一次才收框 */
-          if (menu !== '') { setMenu(''); return; }
           props.onClose();
         },
         onDragOver: (event) => {
@@ -1151,7 +935,7 @@ window.__ModuleLoader__.load({
         },
       },
         h('div', { className: 'dsh-wb-dlg is-composer', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('dispatchTitle') },
-          /* 一张卡：上面写字，下面一排胶囊控件 —— 和官方新建会话的输入框一个形状。
+          /* 一张卡：上面写字，下面加图与发送 —— 只派给已有会话，没有新建会话的选项。
              没有标题、没有「取消」按钮：点空白处或按 Esc 就收起来。 */
           h('div', { className: 'dsh-wb-cz' },
             h('textarea', {
@@ -1161,7 +945,6 @@ window.__ModuleLoader__.load({
               title: t('dispatchKeyHint'),
               placeholder: over ? t('imgDrop') : t('dispatchPlaceholder'),
               value: text,
-              onMouseDown: () => { if (menu !== '') setMenu(''); },
               onChange: (event) => { setText(event.target.value); fitArea(); },
               onPaste: (event) => {
                 const items = event.clipboardData && event.clipboardData.items;
@@ -1229,71 +1012,6 @@ window.__ModuleLoader__.load({
                   event.target.value = '';
                 },
               }),
-              /* 下面这几样都只对新建会话生效：默认「不改」，选了才带上。 */
-              h('button', {
-                type: 'button',
-                className: 'dsh-wb-cz-pill' + (preset === '' ? '' : ' is-set'),
-                title: t('presetHint'),
-                onClick: (event) => openMenu('preset', event.currentTarget),
-              },
-                h('svg', {
-                  className: 'dsh-wb-cz-ic', width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none',
-                  stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
-                }, h('path', { d: 'M12 3.2l8.2 4.4-8.2 4.4L3.8 7.6zM3.8 12.4l8.2 4.4 8.2-4.4M3.8 16.8l8.2 4.4 8.2-4.4' })),
-                h('span', { className: 'dsh-wb-cz-pv' }, pillLabel('preset')),
-                h('svg', {
-                  className: 'dsh-wb-cz-caret', width: 10, height: 10, viewBox: '0 0 24 24', fill: 'none',
-                  stroke: 'currentColor', strokeWidth: 2.6, strokeLinecap: 'round', strokeLinejoin: 'round',
-                }, h('path', { d: 'M6 9.5l6 6 6-6' })),
-              ),
-              h('button', {
-                type: 'button',
-                className: 'dsh-wb-cz-pill' + (permission === '' ? '' : ' is-set'),
-                title: t('permissionHint'),
-                onClick: (event) => openMenu('permission', event.currentTarget),
-              },
-                h('svg', {
-                  className: 'dsh-wb-cz-ic', width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none',
-                  stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
-                }, h('path', { d: 'M12 3.5l7 2.6v5.4c0 4.2-2.9 7.1-7 8.5-4.1-1.4-7-4.3-7-8.5V6.1l7-2.6z' })),
-                h('span', { className: 'dsh-wb-cz-pv' }, pillLabel('permission')),
-                h('svg', {
-                  className: 'dsh-wb-cz-caret', width: 10, height: 10, viewBox: '0 0 24 24', fill: 'none',
-                  stroke: 'currentColor', strokeWidth: 2.6, strokeLinecap: 'round', strokeLinejoin: 'round',
-                }, h('path', { d: 'M6 9.5l6 6 6-6' })),
-              ),
-              h('button', {
-                type: 'button',
-                className: 'dsh-wb-cz-pill is-model' + (modelIndex === '' ? '' : ' is-set'),
-                title: t('modelHint'),
-                onClick: (event) => openMenu('model', event.currentTarget),
-              },
-                h('svg', {
-                  className: 'dsh-wb-cz-ic', width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none',
-                  stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
-                }, h('path', { d: 'M9 3.5v2M15 3.5v2M9 18.5v2M15 18.5v2M3.5 9h2M3.5 15h2M18.5 9h2M18.5 15h2M7 7h10v10H7z' })),
-                h('span', { className: 'dsh-wb-cz-pv' }, pillLabel('model')),
-                h('svg', {
-                  className: 'dsh-wb-cz-caret', width: 10, height: 10, viewBox: '0 0 24 24', fill: 'none',
-                  stroke: 'currentColor', strokeWidth: 2.6, strokeLinecap: 'round', strokeLinejoin: 'round',
-                }, h('path', { d: 'M6 9.5l6 6 6-6' })),
-              ),
-              pickedModel !== null && pickedModel.efforts.length > 0 ? h('button', {
-                type: 'button',
-                className: 'dsh-wb-cz-pill' + (effort === '' ? '' : ' is-set'),
-                title: t('effortHint'),
-                onClick: (event) => openMenu('effort', event.currentTarget),
-              },
-                h('svg', {
-                  className: 'dsh-wb-cz-ic', width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none',
-                  stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
-                }, h('path', { d: 'M12 3.6l1.9 4.9 4.9 1.9-4.9 1.9L12 17.2l-1.9-4.9L5.2 10.4l4.9-1.9zM18.5 16.2l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z' })),
-                h('span', { className: 'dsh-wb-cz-pv' }, pillLabel('effort')),
-                h('svg', {
-                  className: 'dsh-wb-cz-caret', width: 10, height: 10, viewBox: '0 0 24 24', fill: 'none',
-                  stroke: 'currentColor', strokeWidth: 2.6, strokeLinecap: 'round', strokeLinejoin: 'round',
-                }, h('path', { d: 'M6 9.5l6 6 6-6' })),
-              ) : null,
               h('button', {
                 type: 'button',
                 className: 'dsh-wb-cz-send',
@@ -1308,41 +1026,6 @@ window.__ModuleLoader__.load({
             ),
           ),
           error === '' ? null : h('p', { className: 'dsh-wb-dlg-error' }, error),
-        ),
-        /* 下拉菜单：固定在屏幕上，位置由被点的胶囊算出来（见 openMenu） */
-        menu === '' || menuPos === null ? null : h('div', {
-          className: 'dsh-wb-menu',
-          style: Object.assign({
-            left: menuPos.left + 'px',
-            width: menuPos.width + 'px',
-            maxHeight: menuPos.maxHeight + 'px',
-          }, menuPos.bottom !== undefined
-            ? { bottom: menuPos.bottom + 'px' }
-            : { top: menuPos.top + 'px' }),
-          onClick: (event) => event.stopPropagation(),
-        },
-          rowsFor(menu).map((row, index) => {
-            if (row.note !== undefined) {
-              return h('div', { key: 'n-' + index, className: 'dsh-wb-menu-note' }, String(row.note));
-            }
-            if (row.group === true) {
-              return h('div', { key: 'g-' + index, className: 'dsh-wb-menu-group' }, row.label);
-            }
-            const on = String(currentOf(menu)) === String(row.id);
-            return h('button', {
-              key: 'i-' + index,
-              type: 'button',
-              className: 'dsh-wb-menu-item' + (on ? ' is-on' : '') + (row.muted ? ' is-muted' : ''),
-              onClick: () => choose(menu, row.id),
-            },
-              h('span', { className: 'dsh-wb-menu-label' }, row.label),
-              row.badge ? h('span', { className: 'dsh-wb-menu-badge' }, row.badge) : null,
-              on ? h('svg', {
-                className: 'dsh-wb-menu-check', width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none',
-                stroke: 'currentColor', strokeWidth: 2.4, strokeLinecap: 'round', strokeLinejoin: 'round',
-              }, h('path', { d: 'M5 12.6l4.4 4.4L19 7.6' })) : null,
-            );
-          }),
         ),
         zoom === '' ? null : h('div', {
           className: 'dsh-wb-zoom',
@@ -1458,6 +1141,13 @@ window.__ModuleLoader__.load({
           const body = await response.json().catch(() => ({}));
           if (!response.ok || body.ok !== true) throw new Error(body.error || body.reason || ('HTTP ' + response.status));
           const targets = Array.isArray(body.targets) ? body.targets : [];
+          const notFound = body.notFound === true || targets.length === 0;
+          if (notFound) {
+            if (typeof props.onNotice === 'function') props.onNotice('warn', String(body.reply || t('noticeNotFound')));
+            if (typeof props.onDone === 'function') props.onDone(false, [], true);
+            return;
+          }
+          if (typeof props.onNotice === 'function') props.onNotice('ok', String(body.reply || t('noticeSent')));
           if (typeof props.onDone === 'function') props.onDone(true, targets);
         } catch (cause) {
           setError(String(cause && cause.message ? cause.message : cause));
@@ -2055,7 +1745,24 @@ window.__ModuleLoader__.load({
       const [confirmPlan, setConfirmPlan] = useState(null);
       /* 精炼失败时同理：原文与原因 */
       const [refineRestore, setRefineRestore] = useState(null);
+      /* 派发结果：顶部居中的提示，成功和找不到会话都用它 */
+      const [notice, setNotice] = useState(null);
+      const noticeTimer = useRef(null);
       const diskHandle = useRef(null);
+      const showNotice = useCallback((kind, text) => {
+        const message = String(text || '').trim();
+        if (message === '') return;
+        if (noticeTimer.current) { clearTimeout(noticeTimer.current); noticeTimer.current = null; }
+        const tone = kind === 'warn' ? 'warn' : 'ok';
+        setNotice({ kind: tone, text: message });
+        noticeTimer.current = setTimeout(() => {
+          noticeTimer.current = null;
+          setNotice(null);
+        }, tone === 'warn' ? 6000 : 3200);
+      }, []);
+      useEffect(() => () => {
+        if (noticeTimer.current) { clearTimeout(noticeTimer.current); noticeTimer.current = null; }
+      }, []);
 
 
 
@@ -2196,7 +1903,7 @@ window.__ModuleLoader__.load({
         setDialogRestore({ text, shots, error: message });
         setSheet('dispatch');
       }, []);
-      const onDispatchEnd = useCallback((ok, targets) => {
+      const onDispatchEnd = useCallback((ok, targets, soft) => {
         const handle = diskHandle.current;
         if (!handle) return;
         /* 找到了：先让那几条各自演（与扫描收手同时，衔接得上）。
@@ -2212,8 +1919,9 @@ window.__ModuleLoader__.load({
           if (typeof handle.scanStop === 'function') handle.scanStop();
           if (typeof handle.workStop === 'function') handle.workStop();
         }
-        /* 派不成：太极外圈红闪几下，别让人以为它还在转 */
-        if (!ok && typeof handle.failFlash === 'function') handle.failFlash(2400);
+        /* 派不成：太极外圈红闪几下，别让人以为它还在转；
+           找不到会话只是没处派，有弹窗提醒，不红闪。 */
+        if (!ok && soft !== true && typeof handle.failFlash === 'function') handle.failFlash(2400);
       }, []);
       /* 精炼成功：框已经收起，用盘上那枚小提示说一句「进去了」 */
       const onRefineDone = useCallback((ok) => {
@@ -2286,6 +1994,19 @@ window.__ModuleLoader__.load({
           ? h('div', { className: 'dsh-wb-tip-row' }, tip.hint)
           : null,
       );
+      const noticeNode = notice === null ? null : h('div', {
+        className: 'dsh-wb-notice is-' + notice.kind,
+        role: notice.kind === 'warn' ? 'alert' : 'status',
+        'aria-live': notice.kind === 'warn' ? 'assertive' : 'polite',
+        title: t('noticeClose'),
+        onClick: () => {
+          if (noticeTimer.current) { clearTimeout(noticeTimer.current); noticeTimer.current = null; }
+          setNotice(null);
+        },
+      },
+        h('span', { className: 'dsh-wb-notice-dot', 'aria-hidden': true }),
+        h('span', { className: 'dsh-wb-notice-text' }, notice.text),
+      );
 
       return h('div', { className: 'dsh-wb' },
         h('div', { className: 'dsh-wb-body' },
@@ -2304,6 +2025,7 @@ window.__ModuleLoader__.load({
           }),
         ),
         tipNode,
+        noticeNode,
         sheet === 'dispatch'
           ? h(DispatcherDialog, {
               t,
@@ -2312,6 +2034,7 @@ window.__ModuleLoader__.load({
               onClose: () => { setSheet(null); setDialogRestore(null); },
               onDispatchStart,
               onDispatchEnd,
+              onNotice: showNotice,
               onRestore: onDispatchFail,
               onNeedConfirm: (next) => {
                 /* 挂起期间盘不转：这一单还一个字都没投，扫描没有理由继续扫。
@@ -2336,6 +2059,7 @@ window.__ModuleLoader__.load({
               planId: confirmPlan.planId,
               plan: confirmPlan.plan,
               onStart: onDispatchStart,
+              onNotice: showNotice,
               onClose: () => { setSheet(null); setConfirmPlan(null); },
               /* 点完「确认派出」就照常演「找到了」：和直接派完那条路一样 */
               onDone: (ok, targets) => {
@@ -2440,7 +2164,7 @@ window.__ModuleLoader__.load({
 .dsh-wb-cz-shot:hover button, .dsh-wb-cz-shot button:focus-visible { opacity: 1; }
 .dsh-wb-cz-count { color: var(--dsw-alias-label-secondary); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 
-/* 底栏：加号、四枚胶囊、发送 */
+/* 底栏：加图与发送（派发只投已有会话，不再有模式/权限/模型选择） */
 .dsh-wb-cz-bar { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .dsh-wb-cz-ib {
   flex: 0 0 auto;
@@ -2455,89 +2179,12 @@ window.__ModuleLoader__.load({
   background: color-mix(in oklab, var(--dsw-alias-label-primary) 13%, transparent);
   color: var(--dsw-alias-label-primary);
 }
-.dsh-wb-cz-pill {
-  flex: 0 1 auto; min-width: 0;
-  display: inline-flex; align-items: center; gap: 6px;
-  height: 30px; padding: 0 8px 0 0;
-  border: 0; border-radius: 10px;
-  background: color-mix(in oklab, var(--dsw-alias-label-primary) 7%, transparent);
-  color: var(--dsw-alias-label-secondary);
-  font: inherit; cursor: pointer;
-  transition: background .16s ease, color .16s ease;
-}
-.dsh-wb-cz-pill:hover {
-  background: color-mix(in oklab, var(--dsw-alias-label-primary) 13%, transparent);
-  color: var(--dsw-alias-label-primary);
-}
-.dsh-wb-cz-pill.is-set {
-  color: var(--dsw-alias-brand-primary, #6E97F0);
-  background: color-mix(in oklab, var(--dsw-alias-brand-primary, #6E97F0) 12%, transparent);
-}
-.dsh-wb-cz-ic {
-  flex: 0 0 auto; margin-left: 9px;
-  color: color-mix(in oklab, var(--dsw-alias-label-primary) 60%, transparent);
-}
-.dsh-wb-cz-pill.is-set .dsh-wb-cz-ic { color: inherit; }
-.dsh-wb-cz-pv {
-  min-width: 0; max-width: 150px;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: 13px;
-}
-.dsh-wb-cz-pill.is-model .dsh-wb-cz-pv { max-width: 176px; }
-.dsh-wb-cz-caret { flex: 0 0 auto; opacity: .62; }
 .dsh-wb-cz-hint {
   flex: 1 1 auto; min-width: 0; padding-left: 2px;
   color: var(--dsw-alias-label-secondary); font-size: 12px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
-/* 自绘下拉：圆角、hover、选中打勾，全在自家样式里 */
-.dsh-wb-menu {
-  position: fixed; z-index: 3; overflow-y: auto;
-  padding: 5px; border-radius: 12px;
-  border: 1px solid var(--wb-line);
-  background: var(--dsw-specific-menu, var(--dsw-alias-bg-base));
-  -webkit-backdrop-filter: blur(20px) saturate(1.3);
-  backdrop-filter: blur(20px) saturate(1.3);
-  box-shadow: 0 16px 40px rgba(18, 22, 36, .18), 0 2px 6px rgba(18, 22, 36, .06);
-  animation: wb-menu-in .12s ease-out;
-}
-@keyframes wb-menu-in {
-  from { opacity: 0; transform: translateY(3px); }
-  to { opacity: 1; transform: none; }
-}
-.dsh-wb-menu-item {
-  display: flex; align-items: center; gap: 6px; width: 100%;
-  height: 30px; padding: 0 8px;
-  border: 0; border-radius: 8px; background: transparent;
-  color: var(--dsw-alias-label-primary);
-  font: inherit; font-size: 13px; text-align: left; cursor: pointer;
-}
-.dsh-wb-menu-item:hover {
-  background: color-mix(in oklab, var(--dsw-alias-label-primary) 7%, transparent);
-}
-.dsh-wb-menu-item.is-muted { color: var(--dsw-alias-label-secondary); }
-.dsh-wb-menu-item.is-on { color: var(--dsw-alias-brand-primary, #6E97F0); font-weight: 500; }
-.dsh-wb-menu-label {
-  flex: 1 1 auto; min-width: 0;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.dsh-wb-menu-check { flex: 0 0 auto; color: var(--dsw-alias-brand-primary, #6E97F0); }
-.dsh-wb-menu-badge {
-  flex: 0 0 auto; height: 16px; line-height: 16px; padding: 0 5px;
-  border-radius: 5px; font-size: 10px; letter-spacing: .02em;
-  color: var(--dsw-alias-label-secondary);
-  background: color-mix(in oklab, var(--dsw-alias-label-primary) 9%, transparent);
-}
-.dsh-wb-menu-group {
-  padding: 7px 8px 3px;
-  font-size: 11px; color: var(--dsw-alias-label-secondary);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.dsh-wb-menu-note {
-  padding: 8px; font-size: 11.5px; line-height: 17px;
-  color: var(--dsw-alias-label-secondary);
-}
 .dsh-wb-cz-send {
   flex: 0 0 auto; margin-left: auto;
   display: inline-flex; align-items: center; justify-content: center;
@@ -2664,6 +2311,46 @@ window.__ModuleLoader__.load({
 .dsh-wb-log-t { flex: 0 0 auto; font-size: 11px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
 .dsh-wb-log-said { flex: 1 1 auto; min-width: 0; font-size: 13px; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
 .dsh-wb-log-reply { font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-secondary); white-space: pre-line; overflow-wrap: anywhere; }
+
+/* 派发结果提示：窗口顶部横轴居中，成功 / 找不到会话都用它 */
+.dsh-wb-notice {
+  position: fixed;
+  top: 46px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 90;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  max-width: min(520px, calc(100vw - 48px));
+  padding: 11px 16px;
+  border-radius: 13px;
+  border: 1px solid var(--wb-line);
+  background: var(--dsw-specific-menu, var(--dsw-alias-bg-base));
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  backdrop-filter: blur(18px) saturate(1.3);
+  box-shadow: 0 14px 36px color-mix(in oklab, var(--dsw-alias-label-primary) 18%, transparent),
+              0 2px 6px color-mix(in oklab, var(--dsw-alias-label-primary) 8%, transparent);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 20px;
+  cursor: pointer;
+  animation: wb-notice-in .18s ease-out;
+}
+@keyframes wb-notice-in {
+  from { opacity: 0; transform: translate(-50%, -6px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+.dsh-wb-notice-dot {
+  flex: 0 0 auto; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%;
+  background: var(--dsw-alias-brand-primary, #6E97F0);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--dsw-alias-brand-primary, #6E97F0) 16%, transparent);
+}
+.dsh-wb-notice.is-warn .dsh-wb-notice-dot {
+  background: var(--warn, #c9882f);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--warn, #c9882f) 18%, transparent);
+}
+.dsh-wb-notice-text { min-width: 0; white-space: pre-line; overflow-wrap: anywhere; }
 
 /* 悬停浮层 */
 .dsh-wb-tip {

@@ -243,8 +243,9 @@ export function applyDispatch(ctx, options = {}) {
   }
 
   /**
-   * 派发工具（dispatch_to_session / new_session）已经跑完的迹象。
-   * 拿到它的结果文本就够当回执了，不用再让模型多说一句 —— 那是白白多一步。
+   * 派发工具（dispatch_to_session / dispatch_items）已经成功投出去的回执。
+   * 拿到「已派给…」就够当回执了，不用再让模型多说一句；
+   * 工具报错（找不到、投递失败）不在这儿截断，留给调度员继续判断或回话。
    */
   async function readDispatchResult(sessionId) {
     const sessionQuery = service('sessionQuery')
@@ -263,7 +264,7 @@ export function applyDispatch(ctx, options = {}) {
       const data = event.data || {}
       if (event.type === 'tool/call') {
         const name = String(data.name || '')
-        if (name === 'dispatch_to_session' || name === 'new_session' || name === 'dispatch_items') targets.add(String(data.callId || ''))
+        if (name === 'dispatch_to_session' || name === 'dispatch_items') targets.add(String(data.callId || ''))
       } else if (event.type === 'tool/result') {
         const callId = String(data.toolCallId || '')
         if (!targets.has(callId)) continue
@@ -274,7 +275,7 @@ export function applyDispatch(ctx, options = {}) {
           .map((block) => block.text)
           .join('')
           .trim()
-        if (joined !== '') text = joined
+        if (joined !== '' && /^已派给/.test(joined)) text = joined
       }
     }
     return text
@@ -393,6 +394,9 @@ export function applyDispatch(ctx, options = {}) {
   async function composePrompt(text, manifest, delivered, rows, hint) {
     const rules = (await ensureCompactRules()).trim()
     const lines = [
+      '【硬规】',
+      '只许派给【在册会话】里已经存在的会话；绝不新建会话。派发规矩里任何「新建 / 新开」的条目都以此条为准，不执行。找不到能对上的已有会话就不要投递，只回复「找不到匹配的会话：<原因>」。',
+      '',
       '【派发规矩】',
       rules === '' ? '（还没写）' : rules,
     ]
@@ -1044,8 +1048,8 @@ export function applyDispatch(ctx, options = {}) {
     return items
   }
 
-  /** 这类话注定要新开会话，别抢着按触发词投。 */
-  function wantsNewSession(text) {
+  /** 这类话原本要新开会话；现在不新建了，仍交给模型去核对已有会话，别按标题硬猜。 */
+  function asksToCreate(text) {
     return /新建|新开|建一个|建条|做一个|开一个/.test(String(text || ''))
   }
 
@@ -1147,24 +1151,36 @@ export function applyDispatch(ctx, options = {}) {
     return lines.join('\n')
   }
 
-  /* 派发框里说的每一句都得有去处。调度员唯一合法的回话形态是「报了去哪」；
-     其余（寒暄、闲聊、问句、空）都不算派发 —— 再要一次，要不到 Host 才兜底。
-     派发框只做派发，不存在「没有可派的目标」。 */
-  const DISPATCH_REPLY = /^(已派给|已在|应派给|该新建)/
-  async function ensureDispatched(result, text, images, token, rows, keep) {
-    const settle = (reply) => {
-      const one = String(reply || '').trim()
-      const first = one.split(/\r?\n/)[0].trim()
-      return DISPATCH_REPLY.test(first) ? first : ''
+  /** 调度员只认两种结果：已派给某条已有会话，或明确说找不到。 */
+  const DISPATCH_REPLY = /^(已派给|找不到匹配的会话)/
+  function settleDispatchReply(reply) {
+    const one = String(reply || '').trim()
+    const first = one.split(/\r?\n/)[0].trim()
+    return DISPATCH_REPLY.test(first) ? first : ''
+  }
+  function settledDispatch(base, reply, keep) {
+    if (/^已派给/.test(reply)) return { ...(base || {}), reply, kept: keep === true }
+    const why = reply.replace(/^找不到匹配的会话[:：]?\s*/, '').trim()
+    return {
+      ...(base || {}),
+      sessionId: '',
+      reply: why === '' ? '找不到匹配的会话' : '找不到匹配的会话：' + why,
+      kept: false,
+      notFound: true,
+      routeKind: 'not-found',
     }
-    const first = settle(result && result.reply)
-    if (first !== '') return { ...(result || {}), reply: first }
-    /* 模型没派：不是「没有可派的目标」，是它偷懒了。再要一次，把「必须派」说死；
-       落点仍由它按【派发规矩】决定 —— 对得上已有会话就派，对不上才新建。 */
+  }
+  async function ensureDispatched(result, text, images, token, rows, keep) {
+    const first = settleDispatchReply(result && result.reply)
+    if (first !== '') return settledDispatch(result, first, keep)
+    /* 模型没给结果：再要一次，把「只派已有会话、不新建」说死。
+       找不到就让它如实说找不到，绝不再兜底新建。 */
     try {
-      const hint = '上一轮你没有派发。派发框里的每一句话都必须派出去，包括寒暄、测试、开场语。'
-        + '按【派发规矩】判断落点：对得上已有会话就用 dispatch_to_session，对不上就用 new_session 新建并投递原话。'
-        + '不要回答内容，不要解释，不要追问，只报派发结果。'
+      const hint = '上一轮没有给出派发结果。派发只能投给【在册会话】里已经存在的会话，绝不新建会话'
+        + '（new_session 已停用；派发规矩里要求新建的条目以本条为准）。'
+        + '对得上已有会话就用 dispatch_to_session（多条编号用 dispatch_items）；'
+        + '确实找不到能对上的已有会话，不要调用投递工具，只回复一行「找不到匹配的会话：<原因>」。'
+        + '不要回答内容，不要解释，不要追问，只给结果。'
       const retry = beginAttachments(images)
       let again = null
       try {
@@ -1175,88 +1191,19 @@ export function applyDispatch(ctx, options = {}) {
       } finally {
         endAttachments(retry.token)
       }
-      const second = settle(again && again.reply)
-      if (second !== '') return { ...(again || {}), reply: second }
+      const second = settleDispatchReply(again && again.reply)
+      if (second !== '') return settledDispatch(again, second, keep)
     } catch (error) {
       console.warn('[workbench] 第二轮派发失败：', error && error.message ? error.message : error)
     }
-    /* 两轮都不派：最后保底，Host 自己新建一条把原话投进去。 */
-    try {
-      const made = await createWithText(text, images, token)
-      return { sessionId: made.sessionId, reply: '已在 ' + made.workspace + ' 新建会话：' + made.topic, kept: false, routeKind: 'fallback-new' }
-    } catch (error) {
-      console.error('[workbench] 兜底新建失败：', error)
-      return { sessionId: (result && result.sessionId) || '', reply: '派发失败：' + String(error && error.message ? error.message : error), kept: false }
-    }
-  }
-
-  /** 兜底新建：把原话投进一条新会话。落点选最近有活动的工作区（调度台临时工作区除外）。 */
-  async function createWithText(text, images, token) {
-    const controller = service('sessionController')
-    const registry = service('workspaceRegistry')
-    if (controller === undefined) throw new Error('会话服务不可用')
-    if (registry === undefined || typeof registry.create !== 'function') throw new Error('工作区服务不可用')
-    let list = []
-    try { list = (typeof registry.list === 'function' && registry.list()) || [] } catch { list = [] }
-    const own = workspacePath.replace(/[\\/]+$/, '').toLowerCase()
-    const usable = list
-      .filter((one) => one && String(one.path || '').replace(/[\\/]+$/, '').toLowerCase() !== own)
-      .sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0))
-    const target = usable[0]
-    if (target === undefined) throw new Error('没有可用的工作区')
-    const round = (typeof globalThis !== 'undefined' && globalThis.__dpRound) || null
-    const presetId = round && typeof round.preset === 'string' && round.preset.trim() !== '' ? round.preset.trim() : ''
-    const created = await controller.create(presetId === ''
-      ? { workspaceId: target.id }
-      : { workspaceId: target.id, agentPreset: presetId })
-    const sessionId = String((created && (created.sessionId || created.id)) || '')
-    if (sessionId === '') throw new Error('没能建起会话')
-    await applyRoundPicks(sessionId)
-    bindSession(sessionId, token)
-    await controller.prompt({
-      requestId: randomUUID(),
-      sessionId,
-      mode: 'queue',
-      content: [{ type: 'text', text: String(text || '').trim() }].concat(Array.isArray(images) ? images : []),
-      clientTimeZone: 'Asia/Shanghai',
-    }, new AbortController().signal)
+    /* 两轮都没给结果：按找不到处理，绝不新建会话。 */
     return {
-      sessionId,
-      workspace: String(target.title || target.name || target.path || ''),
-      topic: String(text || '').trim().slice(0, 24) || '新会话',
-    }
-  }
-
-  /** 面板上选的三样，只落在新建的这条会话上。 */
-  async function applyRoundPicks(sessionId) {
-    const round = (typeof globalThis !== 'undefined' && globalThis.__dpRound) || null
-    if (round === null) return
-    try {
-      const wanted = round.model && typeof round.model === 'object' ? round.model : null
-      if (wanted && typeof wanted.provider === 'string' && wanted.provider !== '' && typeof wanted.model === 'string' && wanted.model !== '') {
-        const agents = service('agents')
-        const agent = agents && typeof agents.get === 'function' ? agents.get(sessionId) : undefined
-        const selector = agent && agent.model && typeof agent.model.select === 'function' ? agent.model : null
-        if (selector !== null) {
-          const choice = { provider: wanted.provider, model: wanted.model }
-          if (typeof wanted.effort === 'string' && wanted.effort !== '') choice.reasoningEffort = wanted.effort
-          await selector.select(choice)
-        }
-      }
-    } catch (error) {
-      console.warn('[workbench] 兜底新建：模型没选上', error && error.message ? error.message : error)
-    }
-    try {
-      const wanted = round.permission && typeof round.permission === 'string' ? round.permission.trim() : ''
-      if (wanted !== '') {
-        const permissions = service('permissionPresets')
-        const agents = service('agents')
-        const agent = agents && typeof agents.get === 'function' ? agents.get(sessionId) : undefined
-        const session = agent && agent.session
-        if (permissions && typeof permissions.set === 'function' && session) await permissions.set(session, wanted)
-      }
-    } catch (error) {
-      console.warn('[workbench] 兜底新建：权限没设上', error && error.message ? error.message : error)
+      ...(result || {}),
+      sessionId: '',
+      reply: '找不到匹配的会话',
+      kept: false,
+      notFound: true,
+      routeKind: 'not-found',
     }
   }
 
@@ -1270,12 +1217,6 @@ export function applyDispatch(ctx, options = {}) {
     /* 确认过的那一单：block 原文 → 人在界面上点的目标 */
     const confirmed = (more && typeof more === 'object') ? more : {}
     const resolved = (confirmed.resolved && typeof confirmed.resolved === 'object') ? confirmed.resolved : null
-    /* 这一单选的三样（只对新会话生效）。以前这里直接引用了 send 路由里的
-       局部变量 —— ask 那一路一走到就 ReferenceError，等于「一有歧义就派不出去」。 */
-    const wantPreset = typeof confirmed.preset === 'string' ? confirmed.preset.trim() : ''
-    const wantPermission = typeof confirmed.permission === 'string' ? confirmed.permission.trim() : ''
-    const wantModel = (confirmed.model && typeof confirmed.model === 'object') ? confirmed.model : null
-
     /* 台账先读一遍：路由要用，交给模型时也要用。
        派发这一刻重新读（不走 10 秒缓存）—— 否则刚删完就再发，会照旧派给那条已经删掉的会话。
        派发本来就不频繁，读一次不亏。 */
@@ -1296,7 +1237,7 @@ export function applyDispatch(ctx, options = {}) {
     if (parts.length === 0 && canSend) {
       const items = splitNumbered(text)
       const blocks = items.length >= 2 ? items : [String(text || '')]
-      const inviting = wantsNewSession(text)
+      const inviting = asksToCreate(text)
 
       /* 第一趟只算不投：先把每条的去处定下来。
          row = 定死了可以直接投；ask = 命中多个候选，得人来点；
@@ -1334,9 +1275,6 @@ export function applyDispatch(ctx, options = {}) {
         pendingPlans.set(planId, {
           text: String(text || ''),
           keep: keep === true,
-          preset: wantPreset,
-          permission: wantPermission,
-          model: wantModel,
           at: Date.now(),
         })
         return {
@@ -1360,7 +1298,7 @@ export function applyDispatch(ctx, options = {}) {
           delivered.push({ row: one.row, text: one.text, note: sent.reason })
           noteTarget(one.row.sessionId)
         } else {
-          /* 投不进去：把原因记下来，这一条也交回模型 —— 它还能新开一条。 */
+          /* 投不进去：把原因记下来，这一条交回模型判断（绝不新建会话）。 */
           failures.push({ row: one.row, reason: sent.reason })
           left.push(one.text)
         }
@@ -1387,7 +1325,7 @@ export function applyDispatch(ctx, options = {}) {
     const { token, manifest } = beginAttachments(images)
     try {
       const ran = await runOnce(await composePrompt(rest, manifest, delivered, rows), preset, images, keep, token)
-      /* 模型只回了话、没真派：兜底新建一条把原话投进去 —— 派发框永远有去处。 */
+      /* 模型只回了话、没真派：只接受「已派给」或「找不到匹配的会话」，绝不新建会话。 */
       const result = await ensureDispatched(ran, rest, images, token, rows, keep)
       /* 前半段已经投妥/投失败的，也得写进回执 —— 不然用户只看到模型那一半。 */
       if (delivered.length > 0 || failures.length > 0) {
@@ -1583,9 +1521,8 @@ export function applyDispatch(ctx, options = {}) {
     })()
   }, 'compact route')
 
-  /* 派发用的两个下拉：预设（只给新会话）与权限档位（只给新会话）。
-     两个都只在「本次要新建会话」时生效 —— 派给已经有会话的一律忽略，
-     所以它们不进 prompt，只挂在一次派发的上下文里（见 send 路由）。 */
+  /* 选项目录接口：派发框已经不再用（只派已有会话，不读模式/权限/模型），
+     路由留着兼容旧客户端和诊断。 */
   /* 宿主两套目录的返回值长得不一样，这里统一成一张表：
        agentPresets.list()      → { presets: [{ id, name, description, broken? }] }
        permissionPresets.catalog() → { options: [{ value, name, description }], defaultOptions: [...] }
@@ -1781,30 +1718,13 @@ export function applyDispatch(ctx, options = {}) {
     /* 新一单：名单清空，本轮只记这一单的目标 */
     targets = []
     dispatchOpen = true
-    /* 这一单选了什么：只影响「本轮新建出来的会话」，派给已有会话时一律不读。
-       挂在 globalThis 上是因为真正建会话的是另一个插件（tools.js 的 new_session），
-       两个模块不是同一个实例（见 cordis.patch.yml 里的两个子插件）。 */
-    const wantPreset = typeof body.preset === 'string' ? body.preset.trim() : ''
-    const wantPermission = typeof body.permission === 'string' ? body.permission.trim() : ''
-    const wantModel = (body.model && typeof body.model === 'object'
-      && typeof body.model.provider === 'string' && typeof body.model.model === 'string')
-      ? { provider: body.model.provider.trim(), model: body.model.model.trim(), effort: typeof body.model.effort === 'string' ? body.model.effort.trim() : '' }
-      : null
-    const hasRoundPicks = wantPreset !== '' || wantPermission !== '' || wantModel !== null
-    globalThis.__dpRound = hasRoundPicks
-      ? { preset: wantPreset, permission: wantPermission, model: wantModel, at: Date.now() }
-      : null
     const startedAt = Date.now()
     const ticket = randomUUID()
     inFlight.set(ticket, { said: text === '' ? '（见附图）' : text, at: startedAt })
     const said = images.length === 0 ? text : (text === '' ? '（见附图）' : text + '（含 ' + images.length + ' 张图）')
     appendLog({ role: 'user', text: said, at: startedAt })
     try {
-      const result = await runDispatch(text === '' ? '（见附图）' : text, images, body.keep === true, {
-        preset: wantPreset,
-        permission: wantPermission,
-        model: wantModel,
-      })
+      const result = await runDispatch(text === '' ? '（见附图）' : text, images, body.keep === true)
       /* 有歧义：一个字都没投，先把清单交回去等人点。
          这一趟不进日志 —— 它不是一次「说过的话」，是一次待决。 */
       if (result.needConfirm === true) {
@@ -1825,6 +1745,7 @@ export function applyDispatch(ctx, options = {}) {
       sendJson(res, 200, {
         ok: true,
         reply,
+        notFound: result.notFound === true && targets.length === 0,
         sessionId: result.sessionId,
         targets: targets.slice(),
         ms: Date.now() - startedAt,
@@ -1839,8 +1760,6 @@ export function applyDispatch(ctx, options = {}) {
       active -= 1
       dispatchOpen = false
       inFlight.delete(ticket)
-      /* 这一单完了：别再让后来新建的会话沾上这两个选择 */
-      globalThis.__dpRound = null
     }
   }, 'send route')
 
@@ -1874,28 +1793,19 @@ export function applyDispatch(ctx, options = {}) {
     active += 1
     targets = []
     dispatchOpen = true
-    /* 挂起时选的三样也跟着回来：确认后新建的会话照样按它来 */
-    const planModel = (plan.model && typeof plan.model === 'object') ? plan.model : null
-    globalThis.__dpRound = (plan.preset !== '' || plan.permission !== '' || planModel !== null)
-      ? { preset: plan.preset || '', permission: plan.permission || '', model: planModel, at: Date.now() }
-      : null
     const startedAt = Date.now()
     const ticket = randomUUID()
     inFlight.set(ticket, { said: plan.text, at: startedAt })
     appendLog({ role: 'user', text: plan.text, at: startedAt })
     try {
-      const result = await runDispatch(plan.text, [], plan.keep === true, {
-        resolved,
-        preset: plan.preset || '',
-        permission: plan.permission || '',
-        model: planModel,
-      })
+      const result = await runDispatch(plan.text, [], plan.keep === true, { resolved })
       const tail = result.kept === true ? '（会话留着）' : ''
       const reply = (result.reply !== '' ? result.reply : '（调度台没有回复）') + tail
       const log = appendLog({ role: 'assistant', text: reply, at: Date.now(), sessionId: result.sessionId })
       sendJson(res, 200, {
         ok: true,
         reply,
+        notFound: result.notFound === true && targets.length === 0,
         sessionId: result.sessionId,
         targets: targets.slice(),
         ms: Date.now() - startedAt,
@@ -1910,7 +1820,6 @@ export function applyDispatch(ctx, options = {}) {
       active -= 1
       dispatchOpen = false
       inFlight.delete(ticket)
-      globalThis.__dpRound = null
     }
   }, 'confirm route')
 
