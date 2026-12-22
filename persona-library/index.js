@@ -524,14 +524,16 @@ async function start(ctx, config) {
       const resolved = personaFor(session)
       const persona = resolved.persona
       if (persona === undefined) return ''
-      if (which === 'prefix') return persona.prefix
-      const parts = []
-      if (persona.suffix !== '') parts.push(persona.suffix)
-      if (persona.includeExecutionRules === true) {
-        const shared = typeof resolved.library?.executionRules === 'string' ? resolved.library.executionRules.trim() : ''
-        if (shared !== '') parts.push(shared)
+      if (which === 'prefix') {
+        const parts = []
+        if (persona.prefix !== '') parts.push(persona.prefix)
+        if (persona.includeExecutionRules === true) {
+          const shared = typeof resolved.library?.executionRules === 'string' ? resolved.library.executionRules.trim() : ''
+          if (shared !== '') parts.push(shared)
+        }
+        return parts.join('\n\n')
       }
-      return parts.join('\n\n')
+      return persona.suffix
     } catch (error) {
       warnThrottled('section-text', logger, `组装人格段落失败，使用空文本：${errorMessage(error)}`)
       return ''

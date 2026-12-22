@@ -477,13 +477,13 @@ check('插件注册了界面接口', host.routes.has('/persona-library/library')
   await h.callRoute('/persona-library/select', { id: 'session-exec-off', persona: 'exec-off' }, { write: true })
   const onA = await h.assemble(sOn)
   const offA = await h.assemble(sOff)
-  check('开关打开：执行优化描述加到后缀末尾', onA.suffix === `S-ON\n\n${libExec.executionRules.trim()}`)
-  check('开关关闭：不加执行优化描述', offA.suffix === 'S-OFF')
+  check('开关打开：执行优化描述接到前缀末尾', onA.prefix === `P-ON\n\n${libExec.executionRules.trim()}` && onA.suffix === 'S-ON')
+  check('开关关闭：不加执行优化描述', offA.prefix === 'P-OFF' && offA.suffix === 'S-OFF')
 
   const savedExec = await h.callRoute('/persona-library/save-execution', { text: '共用规则-新版：一次只做一件事。' }, { write: true })
   check('可以保存共用执行优化描述', savedExec.status === 200 && savedExec.body?.library?.executionRules === '共用规则-新版：一次只做一件事。')
   const onB = await h.assemble(sOn)
-  check('改共用描述后下一次组装生效', onB.suffix === 'S-ON\n\n共用规则-新版：一次只做一件事。')
+  check('改共用描述后下一次组装生效', onB.prefix === 'P-ON\n\n共用规则-新版：一次只做一件事。')
   const execNoAuth = await h.callRoute('/persona-library/save-execution', { text: 'x' })
   check('保存执行优化描述需要客户端头', execNoAuth.status === 400)
 
@@ -492,7 +492,7 @@ check('插件注册了界面接口', host.routes.has('/persona-library/library')
   }, { write: true })
   check('保存人格时可以关掉执行优化开关', saveToggle.status === 200 && findPersona(saveToggle.body.library, 'exec-on')?.includeExecutionRules === false)
   const onC = await h.assemble(sOn)
-  check('关掉开关后下一次组装不再带执行优化描述', onC.suffix === 'S-ON')
+  check('关掉开关后下一次组装不再带执行优化描述', onC.prefix === 'P-ON' && onC.suffix === 'S-ON')
 
 }
 
