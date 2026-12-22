@@ -22,10 +22,19 @@ import { createHash, randomUUID } from 'node:crypto'
 import { beginAttachments, bindSession, endAttachments, resolveAttachments } from './attachments.js'
 import { onDeliver } from './tools.js'
 
-const DEFAULT_RULES = `- 「插件」工作区里，每条会话对应一个固定插件的制作；说到某个插件就派到它那条会话。
-- 要做的插件还没有会话 → 在那个工作区新建一条。
-- 拿不准是哪个会话时，先看会话内容再决定；实在没有对应会话就新建，不要反问。
+const DEFAULT_RULES = `- 按会话标题和最近内容判断该派给哪条已有会话。
+- 找不到明确的对应会话就不派，不要新建会话。
 `
+
+/** 这台机器自己的 DSH 数据目录；不写死任何盘符或用户名。 */
+function dshDataHome() {
+  return String(process.env.DSH_HOME || '').trim() || join(homedir(), '.dsh')
+}
+
+/** 八卦盘的个人配置/数据目录：默认放 DSH 数据目录下，不进插件代码仓库。 */
+function workbenchDataDir() {
+  return join(dshDataHome(), 'workbench')
+}
 
 const MAX_LOG_ENTRIES = 120
 
@@ -115,7 +124,9 @@ function pickImages(input) {
 export function applyDispatch(ctx, options = {}) {
   const webServer = options.webServer
   const config = options.config || {}
-  const workspacePath = String(config.workspacePath || '').trim()
+  /* 派发工作区默认落在 DSH 数据目录的 workbench/dispatch；
+     个人机器要用自己的目录（比如放个人派发规矩），在 profile 的 cordis.patch.yml 里覆盖 dispatchWorkspacePath。 */
+  const workspacePath = String(config.workspacePath || '').trim() || join(workbenchDataDir(), 'dispatch')
   const preset = String(config.preset || 'dispatcher')
   const distillerPreset = String(config.distillerPreset || 'distiller')
   // 调度员只做一次判断，不需要高强度推理：降档能省掉一大截等待。
@@ -125,14 +136,15 @@ export function applyDispatch(ctx, options = {}) {
     console.warn('[workbench] webServer 不可用，派发接口未启动')
     return () => {}
   }
-  if (workspacePath === '') {
-    console.warn('[workbench] 未配置 dispatchWorkspacePath，派发未启用')
-    return () => {}
-  }
   const base = workspacePath.replace(/[\\/]+$/, '')
-  const aliasesFile = String(config.aliasesFile || join(base, 'aliases.json'))
-  const rulesFile = String(config.rulesFile || join(base, 'rules.md'))
-  const logFile = String(config.logFile || join(base, 'panel-log.json'))
+  try { mkdirSync(base, { recursive: true }) } catch (error) {
+    console.warn('[workbench] 派发工作区建不了：', error && error.message ? error.message : error)
+  }
+  /* 别名表默认也放在个人数据目录，和调度工作区里的规矩/记录分开：
+     规矩/记录属于工作区，别名表属于这台机器的个人配置。 */
+  const aliasesFile = String(config.aliasesFile || '').trim() || join(workbenchDataDir(), 'aliases.json')
+  const rulesFile = String(config.rulesFile || '').trim() || join(base, 'rules.md')
+  const logFile = String(config.logFile || '').trim() || join(base, 'panel-log.json')
 
   /* 取可选服务。老式 ctx.get(name)，新式直接挂在 ctx 上 —— 两种都试。 */
   const service = (key) => {

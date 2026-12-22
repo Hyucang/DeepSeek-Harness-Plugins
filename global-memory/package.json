@@ -1,6 +1,6 @@
 {
   "name": "@local/global-memory",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "type": "module",
   "description": "把 Obsidian 里的全局记忆注入系统提示词：每轮都有、不被压缩、不占工具调用。",

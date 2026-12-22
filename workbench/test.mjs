@@ -142,5 +142,14 @@ ok(/body\.needConfirm === true/.test(clientSrc), '派发框：多候选确认仍
 /* 13. 双击十二生肖区：主盘整圈环带不再当成可点物拦下双击 */
 ok(/return opts\.settingsMode \? \{ kind: 'zhi', id: 'zhi', name: '地支', ids: \[\] \} : null;/.test(disk), '十二生肖：主盘环带不挡双击功能入口卡');
 
+/* 14. 代码与个人配置分开：插件包不写死本机路径，个人路径由 profile 覆盖 */
+ok(!/[A-Za-z]:[\\/]|DeepSeek工作区|DeepSeek插件|Users[\\/]Admin/.test(preset), '打包：cordis.patch.yml 不含本机路径');
+ok(/function workbenchDataDir\(\)/.test(dispatch) && /join\(workbenchDataDir\(\), 'dispatch'\)/.test(dispatch), '派发：工作区有可移植默认目录');
+ok(/join\(workbenchDataDir\(\), 'aliases\.json'\)/.test(dispatch), '派发：别名表默认在个人数据目录');
+ok(/join\(dshHome, 'workbench', 'aliases\.json'\)/.test(toolsSrc), '派发工具：别名表默认同一个人数据目录');
+ok(/按会话标题和最近内容判断/.test(dispatch) && !/「插件」工作区里/.test(dispatch), '派发规矩：默认规矩已改成通用版');
+ok(!/小任务\$\//.test(clientSrc) && !/\[\\\/\]JJ/.test(clientSrc), '工作区四象：默认映射不写死个人工作区名');
+ok(/path: '\/workbench\/config'/.test(read('index.js')), '工作区四象：配置由 Host 下发');
+
 console.log(failed ? ('\n' + failed + ' 项失败') : '\n全部通过');
 process.exit(failed ? 1 : 0);

@@ -1,11 +1,10 @@
 # 素材架：给输入框加一个「素材」按钮，浏览你指定的根目录并插入 @引用。
 # roots：预设的起始目录（可写多个，面板里也能用「选择文件夹」临时换）。
+# 不写死路径：默认留空，由面板里选文件夹；个人机器在 profile 的 cordis.patch.yml 覆盖 roots。
 # allowAnyRoot：true 时允许面板里挑 roots 之外的目录；改成 false 就只认 roots。
 - insert:
     - id: media-shelf
       name: '@local/media-shelf'
       config:
-        roots:
-          - 'E:\DeepSeek'
         maxEntries: 500
         allowAnyRoot: true

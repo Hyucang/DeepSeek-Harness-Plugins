@@ -2,8 +2,8 @@
     - id: global-memory
       name: '@local/global-memory'
       config:
-        # 记忆目录（绝对路径）。电脑端主副本在 E 盘，C 盘那份交给坚果云自己同步。
-        dir: 'E:\杂物间\我的坚果云\好好学习\05AI记忆\全局记忆'
+        # 记忆目录不写死：默认读 DSH 数据目录下的 global-memory/memory；
+        # 个人机器要指定自己的目录，在 profile 的 cordis.patch.yml 里覆盖 dir。
         # 记忆实际按 Agent/、关于我/ 分子目录放，必须开递归，否则只读到根目录那一个文件。
         recursive: true
         # 700：600(团队规矩) 与 800(纯提示词模式) 之间的空档，工具说明之前。

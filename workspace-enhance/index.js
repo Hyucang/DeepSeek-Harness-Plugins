@@ -3,7 +3,7 @@
  *
  * 三件事：
  *  1) 只对「小任务」工作区生效：会话创建时把工作目录挪进
- *     `E:\DeepSeek工作区\小任务\<日期-会话号>`，产物互不干扰。
+ *     `<小任务工作区>\<日期-会话号>`，产物互不干扰。
  *  2) 提供删除会话的 HTTP 入口（webServer 只收 GET，所以用 GET + 自定义头防误触发）。
  *  3) 删除会话：先归档（持久化的隐藏标记，防列表重建时复活），再删数据；
  *     「小任务」工作区额外连会话文件夹一起删。
@@ -15,11 +15,11 @@ import { mkdir, readdir, rm, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-/** 只有这个工作区做「一会话一文件夹」。 */
-const SMALL_TASK_ROOT = 'E:\\DeepSeek工作区\\小任务'
-const SMALL_TASK_NORMALIZED = resolve(SMALL_TASK_ROOT).toLowerCase()
+/** 只有这个工作区做「一会话一文件夹」。默认放用户目录下，个人机器可用配置 smallTaskRoot 覆盖。 */
+const DEFAULT_SMALL_TASK_ROOT = join(homedir(), 'DeepSeek工作区', '小任务')
 const SESSION_FOLDER_RE = /^\d{4}-\d{2}-\d{2}-[0-9a-z]{4}$/i
 const DELETE_ROUTE = '/workspace-enhance/delete'
+const CONFIG_ROUTE = '/workspace-enhance/config'
 
 function normalizePath(value) {
   return resolve(String(value)).toLowerCase()
@@ -152,26 +152,30 @@ async function collectDescendants(ctx, sessionId) {
   return found
 }
 
-/** 小任务工作区：按会话号前缀找到并删除对应文件夹。 */async function removeSessionFolder(sessionId) {
+/** 小任务工作区：按会话号前缀找到并删除对应文件夹。 */
+async function removeSessionFolder(sessionId, root) {
   const tail = String(sessionId).replace(/^session-/i, '').slice(0, 4).toLowerCase()
   if (tail === '') return undefined
   let entries
   try {
-    entries = await readdir(SMALL_TASK_ROOT, { withFileTypes: true })
+    entries = await readdir(root, { withFileTypes: true })
   } catch {
     return undefined
   }
   for (const entry of entries) {
     if (!entry.isDirectory() || !SESSION_FOLDER_RE.test(entry.name)) continue
     if (!entry.name.toLowerCase().endsWith(`-${tail}`)) continue
-    const target = join(SMALL_TASK_ROOT, entry.name)
+    const target = join(root, entry.name)
     await rm(target, { recursive: true, force: true })
     return target
   }
   return undefined
 }
 
-export function apply(ctx) {
+export function apply(ctx, config) {
+  const configuredRoot = config && typeof config.smallTaskRoot === 'string' ? config.smallTaskRoot.trim() : ''
+  const smallTaskRoot = resolve(configuredRoot || DEFAULT_SMALL_TASK_ROOT)
+  const smallTaskNormalized = normalizePath(smallTaskRoot)
   // ── 0) 让「子目录里的会话」也算作父工作区的成员 ─────────────
   //
   // 默认判定是 cwd 精确等于工作区路径（candidateMatches），所以子代理会话
@@ -216,7 +220,7 @@ export function apply(ctx) {
       if (registry === undefined) return
       const workspace = registry
         .list()
-        .find((item) => normalizePath(item.path ?? '') === SMALL_TASK_NORMALIZED)
+        .find((item) => normalizePath(item.path ?? '') === smallTaskNormalized)
       if (workspace === undefined || typeof workspace.mutate !== 'function') return
       await workspace.mutate((record) =>
         record.sessionIds.includes(sessionId)
@@ -232,12 +236,12 @@ export function apply(ctx) {
             const cwd = await workingDirectory.ensure(agent)
             // 只关心小任务工作区（根或它下面）
             const inSmallTask =
-              normalizePath(cwd) === SMALL_TASK_NORMALIZED ||
-              normalizePath(cwd).startsWith(SMALL_TASK_NORMALIZED + '\\')
+              normalizePath(cwd) === smallTaskNormalized ||
+              normalizePath(cwd).startsWith(smallTaskNormalized + '\\')
             if (!inSmallTask) return
 
             // 还停在根目录 → 切到本会话的子文件夹
-            if (normalizePath(cwd) === SMALL_TASK_NORMALIZED) {
+            if (normalizePath(cwd) === smallTaskNormalized) {
               const target = join(cwd, sessionFolderName(agent.id))
               await mkdir(target, { recursive: true })
               await workingDirectory.set(agent, target)
@@ -361,7 +365,7 @@ export function apply(ctx) {
       if (registry !== undefined) {
         for (const workspace of registry.list()) {
           if (!workspace.sessionIds.includes(sessionId)) continue
-          if (normalizePath(workspace.path ?? '') === SMALL_TASK_NORMALIZED) isSmallTask = true
+          if (normalizePath(workspace.path ?? '') === smallTaskNormalized) isSmallTask = true
           break
         }
       }
@@ -369,7 +373,7 @@ export function apply(ctx) {
       // 4) 小任务额外删除会话文件夹
       if (isSmallTask) {
         try {
-          const folder = await removeSessionFolder(sessionId)
+          const folder = await removeSessionFolder(sessionId, smallTaskRoot)
           if (folder !== undefined) removed.push(folder)
         } catch (error) {
           console.warn('[workspace-enhance] 删除会话文件夹失败：', error)
@@ -394,6 +398,17 @@ export function apply(ctx) {
     }
 
     scope.effect(() => {
+      const disposeConfig = webServer.register({
+        kind: 'exact',
+        path: CONFIG_ROUTE,
+        handler: (req, res) => {
+          if (!isLoopbackHost(req.headers?.host)) {
+            sendJson(res, 403, { ok: false, reason: 'forbidden-host' })
+            return
+          }
+          sendJson(res, 200, { ok: true, smallTaskRoot })
+        },
+      })
       const dispose = webServer.register({
         kind: 'exact',
         path: DELETE_ROUTE,
@@ -423,7 +438,10 @@ export function apply(ctx) {
           sendJson(res, result.ok ? 200 : 409, result)
         },
       })
-      return () => dispose?.()
+      return () => {
+        dispose?.()
+        disposeConfig?.()
+      }
     }, 'workspace-enhance: delete route')
   })
 }

@@ -2860,7 +2860,7 @@ var CX = 520, CY = 420;
     return w;
   }
   function workspaceNames(){
-    /* 优先用宿主喂进来的真工作区（JJ / 插件 / 小任务…），盘上的四象名只是方位 */
+    /* 优先用宿主喂进来的真工作区，盘上的四象名只是方位 */
     var fed = DATA.workspaces;
     if (fed && fed.length){
       var got = [];

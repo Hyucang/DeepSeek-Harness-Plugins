@@ -35,7 +35,8 @@ const dryRun = args.includes('--dry-run')
 const profileIndex = args.indexOf('--profile')
 const profileName = profileIndex >= 0 && args[profileIndex + 1] !== undefined ? args[profileIndex + 1] : 'desktop'
 
-const profileDir = join(homedir(), '.dsh', 'profiles', profileName)
+const dshHome = String(process.env.DSH_HOME || '').trim() || join(homedir(), '.dsh')
+const profileDir = join(dshHome, 'profiles', profileName)
 const patchFile = join(profileDir, 'cordis.patch.yml')
 const pkgFile = join(profileDir, 'package.json')
 const PLUGIN = '@local/compaction-zh'
@@ -47,14 +48,15 @@ const SIDE_ID = 'compaction-zh-preset'
 const MARK_OPEN = '# >>> compaction-zh'
 const MARK_CLOSE = '# <<< compaction-zh'
 
-/** 备份目录：统一放 E 盘，不留在 DSH 的配置目录里。 */
-const BACKUP_DIR = join('E:\\', 'DSH备份')
+/** 备份目录：默认放 DSH 数据目录下的 backups/compaction-zh，不写死盘符；可用 COMPACTION_ZH_BACKUP_DIR 覆盖。 */
+const BACKUP_DIR = String(process.env.COMPACTION_ZH_BACKUP_DIR || '').trim()
+  || join(dshHome, 'backups', 'compaction-zh')
 
 /** 时间戳后缀，备份不覆盖旧备份。 */
 const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
 
 /**
- * 备份一份再写。备份统一放到 E:\DSH备份，不再堆在 DSH 的配置目录里。
+ * 备份一份再写。备份统一放到 DSH 数据目录下的 backups/compaction-zh，不再堆在 DSH 的配置目录里。
  * @param {string} file - 目标文件。
  */
 function backup(file) {

@@ -51,6 +51,9 @@ const DEFAULT_SORT = 'ob'
 /** 默认预算 10KB。中文 3 字节/字，约 3400 汉字。 */
 const DEFAULT_MAX_BYTES = 10240
 
+/** 没配 dir 时的可移植默认目录：DSH 数据目录下的 global-memory/memory，不写死盘符或用户名。 */
+const DEFAULT_DIR = join(homedir(), '.dsh', 'global-memory', 'memory')
+
 /** 缓存有效期。探测签名正常时用不到它，它是给「mtime 被同步工具保留」兜底的。 */
 const DEFAULT_TTL_MS = 30000
 
@@ -325,7 +328,7 @@ function normalizeConfig(raw) {
     return Number.isFinite(n) && n >= min ? n : fallback
   }
   return {
-    dir: typeof cfg.dir === 'string' && cfg.dir.trim() !== '' ? cfg.dir.trim() : null,
+    dir: typeof cfg.dir === 'string' && cfg.dir.trim() !== '' ? cfg.dir.trim() : DEFAULT_DIR,
     order: number(cfg.order, DEFAULT_ORDER, -1e6),
     sort: cfg.sort === 'codepoint' ? 'codepoint' : DEFAULT_SORT,
     maxBytes: number(cfg.maxBytes, DEFAULT_MAX_BYTES, 512),
@@ -499,11 +502,6 @@ export function apply(ctx, config) {
     warn: (message) => (ctx.logger && ctx.logger.warn ? ctx.logger.warn(message) : console.warn(message)),
     info: (message) => (ctx.logger && ctx.logger.info ? ctx.logger.info(message) : console.info(message)),
     debug: (message) => (ctx.logger && ctx.logger.debug ? ctx.logger.debug(message) : console.debug(message)),
-  }
-
-  if (cfg.dir === null) {
-    log.warn('global-memory: 没配 dir，插件不注册（不影响 DSH 启动）')
-    return
   }
 
   const systemPrompt = ctx.get('systemPrompt')

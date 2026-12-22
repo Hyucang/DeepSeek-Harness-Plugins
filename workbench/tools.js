@@ -116,8 +116,12 @@ export function onDeliver(fn) {
 }
 
 export function apply(ctx, config) {
-  /** 触发词表：用户给自己常用任务起的固定说法 → 目标会话。 */
-  const aliasesFile = config && typeof config.aliasesFile === 'string' ? config.aliasesFile : ''
+  /** 触发词表：用户给自己常用任务起的固定说法 → 目标会话。
+      默认读个人数据目录下的 workbench/aliases.json（可用 config.aliasesFile 覆盖）。 */
+  const dshHome = String(process.env.DSH_HOME || '').trim() || join(homedir(), '.dsh')
+  const aliasesFile = (config && typeof config.aliasesFile === 'string' && config.aliasesFile.trim() !== '')
+    ? config.aliasesFile.trim()
+    : join(dshHome, 'workbench', 'aliases.json')
 
   /** 每次调用都重读，改完立刻生效。 */
   function loadAliases() {
@@ -681,7 +685,7 @@ export function apply(ctx, config) {
       plan: {
         type: 'string',
         required: true,
-        description: 'JSON 数组，每项形如 {"session": "JJ/1650", "item": 1}。item 是第几件事（从 1 开始），'
+        description: 'JSON 数组，每项形如 {"session": "工作区/标题", "item": 1}。item 是第几件事（从 1 开始），'
           + 'session 写法同 dispatch_to_session（触发词、标题、id 前缀或「工作区/标题」）。',
       },
     },

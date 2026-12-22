@@ -200,8 +200,12 @@ DSH 的布局是「刷新即重置」的：`activePanelId` 只在内存里、初
   色不设时**不写变量**，CSS 里 `var(--refine-c, var(--warn))` 自然回落到主题琥珀 ——
   换主题它跟着换，一旦自己选了色才定死。
 
-规矩、记录、精炼缓存仍是原来那三个文件（`E:\DeepSeek工作区\调度台\` 下的
-`rules.md` / `panel-log.json` / `rules.compact.json`），换成这里管之后内容照旧。
+规矩、记录、精炼缓存是派发工作区下的 `rules.md` / `panel-log.json` / `rules.compact.json`。
+派发工作区默认在 DSH 数据目录（`DSH_HOME`，没设就是 `~/.dsh`）的 `workbench/dispatch/`；
+别名表默认读 `workbench/aliases.json`。这些都是**个人配置或运行数据，不进插件仓库**。
+要用自己的派发工作区（比如已有自己的派发规矩），在 profile 的 `cordis.patch.yml` 里覆盖
+`workbench` 的 `dispatchWorkspacePath` 即可，插件本体不写死任何机器路径。
+工作区默认归哪一象也属于个人配置：在同一处用 `quadWorkspaces`（`zhu` / `qing` / `su` 各列工作区名）覆盖，没配的归玄武。
 调度员与精炼员两个预设也在本插件的 `cordis.patch.yml` 里（`dispatcher` / `distiller`），
 工具是 `tools.js`（`list_sessions` / `search_sessions` / `dispatch_to_session` /
 `dispatch_items`），`restrict.js` 把其余全局工具挡掉。派发只投给已有会话，不新建会话；

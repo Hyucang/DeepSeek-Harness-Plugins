@@ -271,6 +271,33 @@ export function apply(ctx, config) {
       }
     }, 'workbench: activity route')
 
+    /* 工作区归到哪一象的默认规则：属于个人配置，由 profile 覆盖下发，插件本体不写死工作区名。 */
+    scope.effect(() => {
+      const dispose = webServer.register({
+        kind: 'exact',
+        path: '/workbench/config',
+        handler: (req, res) => {
+          if (!sameOrigin(req) || !isLoopbackHost(req.headers?.host)) {
+            sendJson(res, 403, { ok: false, reason: 'forbidden' })
+            return
+          }
+          const raw = config && config.quadWorkspaces && typeof config.quadWorkspaces === 'object'
+            ? config.quadWorkspaces
+            : {}
+          const quadWorkspaces = {}
+          for (const key of ['zhu', 'qing', 'su']) {
+            quadWorkspaces[key] = Array.isArray(raw[key])
+              ? raw[key].map((one) => String(one).trim()).filter((one) => one !== '')
+              : []
+          }
+          sendJson(res, 200, { ok: true, quadWorkspaces })
+        },
+      })
+      return () => {
+        try { dispose?.() } catch { /* 忽略卸载期错误 */ }
+      }
+    }, 'workbench: config route')
+
     /* 诊断用：宿主自己眼里有多少会话。
        只读，不写任何东西 —— 侧栏空、标题变成 session id 时，用它区分
        「宿主真的没有这些会话」和「宿主有、只是界面没画出来」。 */

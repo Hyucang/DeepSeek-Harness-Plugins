@@ -1,6 +1,6 @@
 {
   "name": "@local/quick-restart",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "临时小插件：窗口标题栏菜单里一个循环箭头按钮，点一下重启整个 DSH。",

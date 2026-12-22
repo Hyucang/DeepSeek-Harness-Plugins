@@ -36,11 +36,13 @@ DSH 有三个载体：系统提示词、消息历史、工具 schema。压缩只
 
 ## 配置项
 
+插件的 `cordis.patch.yml` 只放通用默认；**个人目录**在 profile 的 `cordis.patch.yml` 里覆盖（不要在插件包里写死路径）：
+
 ```yaml
 - id: global-memory
   name: '@local/global-memory'
   config:
-    dir: 'E:\杂物间\我的坚果云\好好学习\05AI记忆\全局记忆'
+    dir: '/path/to/your/global-memory'
     recursive: true
     order: 700
     sort: ob
@@ -52,7 +54,7 @@ DSH 有三个载体：系统提示词、消息历史、工具 schema。压缩只
 
 | 键 | 默认 | 说明 |
 |---|---|---|
-| `dir` | 必填 | 记忆目录绝对路径。缺失时插件不注册，只 warn，不影响 DSH 启动；设置页选过目录后以 `config.json` 里的覆盖目录优先 |
+| `dir` | `~/.dsh/global-memory/memory` | 记忆目录绝对路径。个人机器在 profile 的 `cordis.patch.yml` 覆盖；设置页选过目录后以 `config.json` 里的覆盖目录优先 |
 | `recursive` | `false` | 是否递归子目录。**记忆分子目录放时必须开** |
 | `order` | `700` | 段位置。600 是 `SECTION_ORDERS.TEAM_POLICY` 的槽，700 是它与 800 之间的空档 |
 | `sort` | `ob` | 文件顺序。`ob` = 文件夹置顶 + 中文名称比较，与 Obsidian 文件浏览器一致，改笔记名就跟着变；`codepoint` = 纯 Unicode 码点序，不依赖 ICU，任何机器顺序都一样 |
@@ -74,12 +76,12 @@ DSH 有三个载体：系统提示词、消息历史、工具 schema。压缩只
 ```jsonc
 // ~/.dsh/profiles/desktop/package.json
 "dsh": { "profile": { "bundles": [ ..., "@local/global-memory" ] } },
-"dependencies": { "@local/global-memory": "link:E:/DeepSeek插件/global-memory" }
+"dependencies": { "@local/global-memory": "link:/path/to/your/local-plugins/global-memory" }
 ```
 
-再建一个 junction：`node_modules/@local/global-memory` → `E:\DeepSeek插件\global-memory`（Windows 用 `New-Item -ItemType Junction`，不需要管理员）。
+再建一个 junction：`node_modules/@local/global-memory` → 你的本地插件目录（Windows 用 `New-Item -ItemType Junction`，不需要管理员）。
 
-配置写在**插件自己的** `cordis.patch.yml`（与 step-trim / step-guard 一致）。**不要**再往 profile 的 `cordis.patch.yml` 手写同样的 insert —— 同 id 会重复插入。
+通用默认写在**插件自己的** `cordis.patch.yml`；个人目录（`dir`）写在 profile 的 `cordis.patch.yml` 里按 `id: global-memory` 覆盖。**不要**在 profile 里再手写同样的 insert —— 同 id 会重复插入。
 
 改配置或改插件代码需重启；改记忆文件、在设置页选目录不需要。
 

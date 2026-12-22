@@ -41,12 +41,12 @@ async function readBody(req) {
   return Buffer.concat(chunks).toString('utf8')
 }
 
-/** 当前进程的可执行文件；如果是 node，就退回已知的 DSH exe。 */
+/** 当前进程的可执行文件；如果是 node（例如网页版/开发模式），没有已知的桌面 exe，交给重启脚本从正在运行的进程里找，或由 DSH_APP_EXE 指定。 */
 function executablePath() {
   const fromEnv = process.env.DSH_APP_EXE
   if (typeof fromEnv === 'string' && fromEnv.trim() !== '') return fromEnv.trim()
   const exe = process.execPath
-  return /node(\.exe)?$/i.test(basename(exe)) ? 'D:\\deepseek harness\\DeepSeek Harness.exe' : exe
+  return /node(\.exe)?$/i.test(basename(exe)) ? '' : exe
 }
 
 /**
@@ -104,7 +104,7 @@ function scriptText(exe, dryRun) {
     `if ($pin.Count -gt 0) {`,
     `  $target = ''`,
     `  try { $shell = New-Object -ComObject WScript.Shell; $target = $shell.CreateShortcut($pin[0].FullName).TargetPath } catch { }`,
-    `  if ($target -eq '' -or $target -eq $exe) { $launch = $pin[0].FullName }`,
+    `  if ($target -eq '' -or $launch -eq '' -or $target -eq $exe) { $launch = $pin[0].FullName }`,
     `  L ("pin=" + $pin[0].Name + " target=" + $target)`,
     `}`,
     `L ("launch=" + $launch)`,

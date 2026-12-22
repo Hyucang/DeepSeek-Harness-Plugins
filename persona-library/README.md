@@ -4,10 +4,10 @@
 
 ## 装到 profile（当前桌面端）
 
-1. 把插件装进 profile（软链接，不是副本；源码必须留在工作区外的 `E:\DeepSeek插件\persona-library`）：
+1. 把插件装进 profile（软链接，不是副本；源码留在你自己的本地插件目录，例如 `/path/to/persona-library`）：
 
    ```powershell
-   dsh plugin install E:\DeepSeek插件\persona-library
+   dsh plugin install /path/to/persona-library
    ```
 
    或在插件页面里添加本地目录。安装后 `~/.dsh/profiles/desktop/node_modules/@local/persona-library` 指向这个目录。

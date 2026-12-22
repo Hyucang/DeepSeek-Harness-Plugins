@@ -18,12 +18,19 @@ window.__ModuleLoader__.load({
     const React = require('react');
     const h = React.createElement;
 
-    /** 和 Host 半边保持一致。 */
-    const SMALL_TASK_ROOT = 'E:\\DeepSeek工作区\\小任务';
     const DELETE_ROUTE = '/workspace-enhance/delete';
+    const CONFIG_ROUTE = '/workspace-enhance/config';
 
     const normalize = (value) => String(value ?? '').replace(/[\\/]+$/, '').toLowerCase();
-    const smallTaskNormalized = normalize(SMALL_TASK_ROOT);
+    /* Host 半把配置好的小任务工作区通过 /config 下发，个人路径不进客户端代码。 */
+    let smallTaskRoot = '';
+    let smallTaskNormalized = '';
+    function setSmallTaskRoot(value) {
+      const text = String(value ?? '').trim();
+      if (text === '') return;
+      smallTaskRoot = text;
+      smallTaskNormalized = normalize(text);
+    }
 
     /** 菜单行样式，类名前缀 we-，颜色只走主题 token。工作区图标的染色按 ID 动态生成，见下方。 */
     const STYLE_TEXT =
@@ -52,6 +59,7 @@ window.__ModuleLoader__.load({
 
     /** 在工作区列表里找「小任务」的 workspaceId。 */
     function findSmallTask(uiWorkspace) {
+      if (smallTaskNormalized === '') return undefined;
       try {
         const snapshot = uiWorkspace?.workspaces?.list?.getSnapshot?.();
         const items = snapshot?.items ?? [];
@@ -63,12 +71,13 @@ window.__ModuleLoader__.load({
     }
 
     async function ensureSmallTaskWorkspace(uiWorkspace) {
+      if (smallTaskRoot === '') return undefined;
       const existing = findSmallTask(uiWorkspace);
       if (existing !== undefined) return existing;
       try {
-        const view = await uiWorkspace.workspaces.create({ path: SMALL_TASK_ROOT });
+        const view = await uiWorkspace.workspaces.create({ path: smallTaskRoot });
         const id = view?.workspaceId;
-        if (id !== undefined) console.log('[workspace-enhance] 已自动创建工作区', SMALL_TASK_ROOT, '→', id);
+        if (id !== undefined) console.log('[workspace-enhance] 已自动创建工作区', smallTaskRoot, '→', id);
         return id;
       } catch (error) {
         console.warn('[workspace-enhance] 自动创建工作区失败：', error);
@@ -88,6 +97,12 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots'],
       apply(ctx) {
+        const configReady = fetch(CONFIG_ROUTE, { headers: { accept: 'application/json' }, cache: 'no-store' })
+          .then((response) => (response.ok ? response.json() : null))
+          .then((data) => {
+            if (data && typeof data.smallTaskRoot === 'string') setSmallTaskRoot(data.smallTaskRoot);
+          })
+          .catch(() => {});
         /**
          * 当前主区域显示的会话 id。
          * 官方入口是 uiWorkspace.selection（持久化名 dsh.sessions.current）与
@@ -323,7 +338,7 @@ window.__ModuleLoader__.load({
             return;
           }
 
-          ensureSmallTaskWorkspace(uiWorkspace).catch(() => {});
+          configReady.then(() => ensureSmallTaskWorkspace(uiWorkspace)).catch(() => {});
 
           scope.effect(() => {
             const original = uiWorkspace.startSession;
@@ -345,11 +360,14 @@ window.__ModuleLoader__.load({
             tag.dataset.workspaceEnhanceFolder = '';
             document.head.appendChild(tag);
 
+            let alive = true;
             const paint = () => {
+              if (!alive) return;
               const id = findSmallTask(uiWorkspace);
               tag.textContent = id === undefined ? '' : folderTintCss(id);
             };
             paint();
+            configReady.then(() => paint());
 
             let unsubscribe;
             try {
@@ -358,6 +376,7 @@ window.__ModuleLoader__.load({
               /* 订阅不可用时只按启动时的状态染色 */
             }
             return () => {
+              alive = false;
               try {
                 unsubscribe?.();
               } catch {
@@ -395,7 +414,13 @@ window.__ModuleLoader__.load({
             };
             list.set = patched;
             list.set(list.getSnapshot());
+            let alive = true;
+            configReady.then(() => {
+              if (!alive) return;
+              try { list.set(list.getSnapshot()); } catch (error) { /* 忽略 */ }
+            });
             return () => {
+              alive = false;
               if (list.set === patched) list.set = original;
             };
           }, 'workspace-enhance: cwd rewrite');

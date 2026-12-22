@@ -4,13 +4,12 @@
     - id: workbench
       name: '@local/dsh-workbench'
       config:
-        # 派发用的临时工作区：每条消息建一条临时会话，挂在它下面，跑完连目录一起删。
-        dispatchWorkspacePath: 'E:\DeepSeek工作区\调度台'
+        # 派发用的临时工作区：不写死路径，默认落在 DSH 数据目录的 workbench/dispatch；
+        # 个人机器要指定自己的工作区（放自己的派发规矩/记录），在 profile 的 cordis.patch.yml 覆盖 dispatchWorkspacePath。
         dispatchTitle: 调度台
         dispatchPreset: dispatcher
         distillerPreset: distiller
         dispatcherEffort: low
-        aliasesFile: 'E:\DeepSeek工作区\调度台\aliases.json'
 
     # 调度员预设：只留派发要用的工具，上下文开销尽量小。
     - id: preset-dispatcher
@@ -45,8 +44,8 @@
                 - Your entire reply is exactly one line: 「已派给 <工作区>/<标题>」 or 「找不到匹配的会话：<原因>」. No analysis, no bullet lists, no implementation advice, no questions.
           - id: workbench-dispatch-tools
             name: '@local/dsh-workbench/tools'
-            config:
-              aliasesFile: 'E:\DeepSeek工作区\调度台\aliases.json'
+            # 别名表默认读 DSH 数据目录下的 workbench/aliases.json（个人文件，不进插件仓库）；
+            # 要换位置就在 profile 的覆盖配置里给这个子插件写 aliasesFile。
           # 只留派发要用的工具：MCP、技能、终端、文件系统全挡在外面，省掉一大截工具 schema。
           - id: workbench-restrict-tools
             name: '@local/dsh-workbench/restrict'

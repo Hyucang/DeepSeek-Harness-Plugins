@@ -567,17 +567,17 @@ window.__ModuleLoader__.load({
       return id;
     }
 
-    /** 固定路径 → 四象（朱雀=小任务、青龙=插件、白虎=JJ，其余归玄武）。 */
-    const QUAD_PATHS = [
-      { q: 'zhu', re: /[\\/]小任务$/ },
-      { q: 'qing', re: /[\\/]插件$/ },
-      { q: 'su', re: /[\\/]JJ$/i },
-    ];
-
-    function quadOfWorkspace(workspace) {
-      const path = String((workspace && workspace.path) || '').replace(/[\\/]+$/, '');
-      for (const rule of QUAD_PATHS) {
-        if (rule.re.test(path)) return rule.q;
+    /** 工作区默认归哪一象：由 profile 的 quadWorkspaces 配置下发（个人工作区名不进代码），没配的归玄武。 */
+    function quadOfWorkspace(workspace, rules) {
+      const map = rules && typeof rules === 'object' ? rules : {};
+      const name = String((workspace && workspace.name) || '').trim().toLowerCase();
+      const pathTail = String((workspace && workspace.path) || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop().trim().toLowerCase();
+      for (const q of ['zhu', 'qing', 'su']) {
+        const names = Array.isArray(map[q]) ? map[q] : [];
+        if (names.some((one) => {
+          const key = String(one || '').trim().toLowerCase();
+          return key !== '' && (key === name || key === pathTail);
+        })) return q;
       }
       return 'xuan';
     }
@@ -1582,6 +1582,21 @@ window.__ModuleLoader__.load({
         }
       }, []);
 
+      /* 工作区→四象的个人默认规则由 profile 配置下发；没拉到就都用玄武兜底 */
+      const [quadRules, setQuadRules] = useState(null);
+      useEffect(() => {
+        let alive = true;
+        fetch('/workbench/config', { cache: 'no-store' })
+          .then((response) => (response.ok ? response.json() : null))
+          .then((data) => {
+            if (alive && data && data.ok === true && data.quadWorkspaces && typeof data.quadWorkspaces === 'object') {
+              setQuadRules(data.quadWorkspaces);
+            }
+          })
+          .catch(() => {});
+        return () => { alive = false; };
+      }, []);
+
 
       /** 归档的会话还留在 items 里，但已经不在侧边栏了 —— 盘上也不该有。
           它若不剔掉，就会占着一个深灰席位，点开还是空的。 */
@@ -1604,7 +1619,7 @@ window.__ModuleLoader__.load({
         return out;
       }, [ids, byId, dispatcherId, archivedIds]);
 
-      /** 工作区列表 + 各自所属的四象（朱雀=小任务、青龙=插件、白虎=JJ、其余归玄武）。 */
+      /** 工作区列表 + 各自所属的四象（默认规则来自 profile 配置，没配的归玄武）。 */
       const workspaces = useMemo(() => {
         const items = workspaceState && Array.isArray(workspaceState.items) ? workspaceState.items : [];
         return items.map((item) => {
@@ -1613,11 +1628,11 @@ window.__ModuleLoader__.load({
             id: typeof item.workspaceId === 'string' ? item.workspaceId : item.id,
             name,
             path: item.path || '',
-            quadrant: quadOfWorkspace({ path: item.path || '', name }),
+            quadrant: quadOfWorkspace({ path: item.path || '', name }, quadRules),
             sessionIds: Array.isArray(item.sessionIds) ? item.sessionIds : [],
           };
         });
-      }, [workspaceState, t]);
+      }, [workspaceState, t, quadRules]);
 
       /** 置顶集合：宿主本来就记着（侧边栏那支也用它），盘只借来看一眼。
           最近置顶的排在前，故用 Set 就够，不必在乎次序。 */

@@ -1,6 +1,6 @@
 {
   "name": "@local/workspace-enhance",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "description": "Workspace enhancements: new sessions default to the small-task workspace, each session gets its own folder, the built-in reveal opens that folder, and sessions can be deleted completely.",

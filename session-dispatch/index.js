@@ -21,10 +21,14 @@ import { beginAttachments, bindSession, endAttachments, resolveAttachments } fro
 
 /** 旧常驻会话的固定 id：只用于让八卦盘那条太极入口还能认出来。 */
 
-const DEFAULT_RULES = `- 「插件」工作区里，每条会话对应一个固定插件的制作；说到某个插件就派到它那条会话。
-- 要做的插件还没有会话 → 在那个工作区新建一条。
-- 拿不准是哪个会话时，先看会话内容再决定；实在没有对应会话就新建，不要反问。
+const DEFAULT_RULES = `- 按会话标题和最近内容判断该派给哪条已有会话。
+- 找不到明确的对应会话就不派，不要新建会话。
 `
+
+function dispatchDataDir() {
+  const home = String(process.env.DSH_HOME || '').trim() || join(homedir(), '.dsh')
+  return join(home, 'session-dispatch')
+}
 
 const MAX_LOG_ENTRIES = 120
 
@@ -108,22 +112,19 @@ function pickImages(input) {
 }
 
 export function apply(ctx, config) {
-  const workspacePath = String((config && config.workspacePath) || '').trim()
+  const workspacePath = String((config && config.workspacePath) || '').trim() || join(dispatchDataDir(), 'dispatch')
   const preset = String((config && config.preset) || 'dispatcher')
   const distillerPreset = String((config && config.distillerPreset) || 'distiller')
   // 调度员只做一次判断，不需要高强度推理：降档能省掉一大截等待。
   const dispatcherEffort = String((config && config.dispatcherEffort) || 'low')
   const panelTitle = String((config && config.title) || '调度台')
-  if (workspacePath === '') {
-    console.warn('[session-dispatch] 未配置 workspacePath，调度台未启用')
-    return
-  }
   const base = workspacePath.replace(/[\\/]+$/, '')
+  try { mkdirSync(base, { recursive: true }) } catch { /* 忽略 */ }
   // 在线诊断默认关闭：工作区里放一个 .dev 文件才注册（它能建会话、删会话）。
   const devMode = existsSync(join(base, '.dev'))
-  const aliasesFile = String((config && config.aliasesFile) || join(base, 'aliases.json'))
-  const rulesFile = String((config && config.rulesFile) || join(base, 'rules.md'))
-  const logFile = String((config && config.logFile) || join(base, 'panel-log.json'))
+  const aliasesFile = String((config && config.aliasesFile) || '').trim() || join(dispatchDataDir(), 'aliases.json')
+  const rulesFile = String((config && config.rulesFile) || '').trim() || join(base, 'rules.md')
+  const logFile = String((config && config.logFile) || '').trim() || join(base, 'panel-log.json')
 
   const service = (key) => {
     try {

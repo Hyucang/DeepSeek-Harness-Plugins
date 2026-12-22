@@ -18,6 +18,8 @@ try {
 }
 
 import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 
 import { resolveAttachments, tokenForSession } from './attachments.js'
 
@@ -77,8 +79,11 @@ export function splitItems(text) {
 globalThis.__dpSplitItems = splitItems
 
 export function apply(ctx, config) {
-  /** 触发词表：用户给自己常用任务起的固定说法 → 目标会话。 */
-  const aliasesFile = config && typeof config.aliasesFile === 'string' ? config.aliasesFile : ''
+  /** 触发词表：用户给自己常用任务起的固定说法 → 目标会话。默认读 DSH 数据目录下的 session-dispatch/aliases.json。 */
+  const dshHome = String(process.env.DSH_HOME || '').trim() || join(homedir(), '.dsh')
+  const aliasesFile = (config && typeof config.aliasesFile === 'string' && config.aliasesFile.trim() !== '')
+    ? config.aliasesFile.trim()
+    : join(dshHome, 'session-dispatch', 'aliases.json')
 
   /** 每次调用都重读，改完立刻生效。 */
   function loadAliases() {

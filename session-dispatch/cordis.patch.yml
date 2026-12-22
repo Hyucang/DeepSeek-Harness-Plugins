@@ -5,12 +5,11 @@
     - id: session-dispatch-host
       name: '@local/dsh-session-dispatch'
       config:
-        workspacePath: 'E:\DeepSeek工作区\调度台'
+        # 不写死路径：默认落在 DSH 数据目录的 session-dispatch/dispatch；个人机器在 profile 覆盖。
         title: 调度台
         preset: dispatcher
         distillerPreset: distiller
         dispatcherEffort: low
-        aliasesFile: 'E:\DeepSeek工作区\调度台\aliases.json'
 
     # 调度台预设：只留派发要用的工具，上下文开销尽量小。
     - id: preset-dispatcher
@@ -45,8 +44,7 @@
                 - Your entire reply is exactly one line: 「已派给 <工作区>/<标题>」 or 「已在 <工作区> 新建会话：<请求主题>」. No analysis, no bullet lists, no implementation advice, no questions.
           - id: session-dispatch
             name: '@local/dsh-session-dispatch/tools'
-            config:
-              aliasesFile: 'E:\DeepSeek工作区\调度台\aliases.json'
+            # 别名表默认读 DSH 数据目录下的 session-dispatch/aliases.json
           # 只留派发要用的工具：MCP、技能、终端、文件系统全挡在外面，省掉一大截工具 schema。
           - id: restrict-tools
             name: '@local/dsh-session-dispatch/restrict'

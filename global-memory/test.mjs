@@ -317,8 +317,8 @@ console.log('\n[12] 配置项与幂等')
 
   const noDir = makeCtx()
   apply(noDir, {})
-  check('没配 dir 时不注册也不崩', noDir.sections.length === 0)
-  check('没配 dir 时有 warn', noDir.logs.warn.length > 0)
+  check('没配 dir 时用可移植默认目录并注册', noDir.sections.length === 1)
+  check('默认目录不存在时给出提示', noDir.sections.length === 1 && typeof noDir.sections[0].text === 'function')
   rmSync(dir, { recursive: true, force: true })
 }
 
