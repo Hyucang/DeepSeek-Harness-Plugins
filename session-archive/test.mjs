@@ -58,7 +58,7 @@ const HANDOFF_DIR = join(sandbox, '.dsh', 'session-archive', 'handoff')
 /** 假模型产出的交接书：九节齐全、够长，用来验「读文件」这条路。 */
 const FILE_BRIEF = `# 会话存档插件 交接书
 
-> 原会话：session-old-1　整理时间：2026-11-26 10:00　工作目录：E:/DeepSeek插件
+> 原会话：session-old-1　整理时间：2026-11-26 10:00　工作目录：C:/demo-workspace
 
 ## 一、项目快照
 - 在做什么：做一个会话存档插件，把一条长会话整理成可交接的项目交接书。
@@ -128,7 +128,7 @@ const EVENTS_RAW = [
   {
     // 会话元信息就在第一条 session 事件上，cwd 和 agentPreset 都在顶层。
     type: 'session',
-    cwd: 'E:/DeepSeek插件',
+    cwd: 'C:/demo-workspace',
     agentPreset: 'cordis',
   },
   {
@@ -146,11 +146,11 @@ const EVENTS_RAW = [
   },
   {
     type: 'tool/call',
-    data: { name: 'write', arguments: JSON.stringify({ file_path: 'E:/DeepSeek插件/session-archive/index.js' }) },
+    data: { name: 'write', arguments: JSON.stringify({ file_path: 'C:/demo-workspace/session-archive/index.js' }) },
   },
   {
     type: 'tool/call',
-    data: { name: 'write', arguments: JSON.stringify({ file_path: 'E:/DeepSeek插件/session-archive/index.js' }) },
+    data: { name: 'write', arguments: JSON.stringify({ file_path: 'C:/demo-workspace/session-archive/index.js' }) },
   },
   {
     type: 'tool/call',
@@ -208,7 +208,7 @@ const liveSessions = new Map()
 const services = {
   sessionQuery: {
     async readSurface() {
-      return { header: { cwd: 'E:/DeepSeek插件' }, events: EVENTS }
+      return { header: { cwd: 'C:/demo-workspace' }, events: EVENTS }
     },
     async readTitleSnapshots() {
       // 真实返回是 PromiseSettledResult 数组，value 里带着源会话 header。
@@ -217,7 +217,7 @@ const services = {
           status: 'fulfilled',
           value: {
             title: '会话存档插件',
-            header: { cwd: 'E:/DeepSeek插件', agentPreset: 'cordis' },
+            header: { cwd: 'C:/demo-workspace', agentPreset: 'cordis' },
           },
         },
       ]
@@ -241,7 +241,7 @@ const services = {
       // 会话列表直接带着归属：存档要能从这儿认出工作区。
       return {
         items: [
-          { sessionId: 'session-old-1', running: false, workspaceId: 'ws-1', cwd: 'E:/DeepSeek插件' },
+          { sessionId: 'session-old-1', running: false, workspaceId: 'ws-1', cwd: 'C:/demo-workspace' },
         ],
       }
     },
@@ -252,8 +252,8 @@ const services = {
     },
     async list() {
       return [
-        { id: 'ws-1', name: '插件', path: 'E:/DeepSeek插件' },
-        { id: 'ws-2', name: '小任务', path: 'E:/DeepSeek工作区/小任务' },
+        { id: 'ws-1', name: '插件', path: 'C:/demo-workspace' },
+        { id: 'ws-2', name: '小任务', path: 'C:/demo-small-task' },
       ]
     },
   },
@@ -738,7 +738,7 @@ const aiServices = {
           status: 'fulfilled',
           value: {
             title: '会话存档插件',
-            header: { cwd: 'E:/DeepSeek插件', agentPreset: 'cordis' },
+            header: { cwd: 'C:/demo-workspace', agentPreset: 'cordis' },
           },
         },
       ]
@@ -789,7 +789,7 @@ check(
 )
 check('源会话被归档', aiSaved.body?.archived === true, aiSaved.body?.archived)
 check('归档的是当前会话', archiveCalls[0] === 'session-old-2', archiveCalls[0])
-check('cwd 从 session 事件里取到了', aiSaved.body?.archive?.cwd === 'E:/DeepSeek插件', aiSaved.body?.archive?.cwd)
+check('cwd 从 session 事件里取到了', aiSaved.body?.archive?.cwd === 'C:/demo-workspace', aiSaved.body?.archive?.cwd)
 check('原会话预设记录下来了', aiSaved.body?.archive?.agentPreset === 'cordis', aiSaved.body?.archive?.agentPreset)
 const sentText2 = promptCalls[promptCalls.length - 1]?.options?.content?.[0]?.text ?? ''
 check('投递里只点名了技能', sentText2.includes('project-handoff'))
