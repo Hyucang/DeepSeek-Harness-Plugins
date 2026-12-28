@@ -121,8 +121,8 @@ ok(/inject: \['slots', 'locale', 'layout', 'uiWorkspace', 'sessions', 'shortcuts
 ok(/'desktop:windows': \{ code: 'ArrowUp', modifiers: \['alt'\] \}/.test(clientSrc), '快捷键：Windows 桌面版默认 Alt+↑');
 ok(/var ZHI_ENTRY_ON = true;/.test(disk), '十二支：入口开关已启用');
 ok(/SEAT_RING\[/.test(disk), '六十四卦：溢出按环形邻近落座');
-ok(/data-zbreathsec=/.test(disk) && /function breathSecNow/.test(disk), '经卦区：运行呼吸时长可调');
-ok(/var\(--breath-dur, 3\.5s\)/.test(disk), '经卦区：运行呼吸动画读时长变量');
+ok(/data-zwbreathsec=/.test(disk) && /function waitBreathSecNow/.test(disk) && !/data-zbreathsec=/.test(disk) && !/function breathSecNow/.test(disk), '经卦区：只留候旨呼吸时长，运行呼吸时长设置与代码已删');
+ok(/\.wb\.is-live \.gua\.wait\{ animation: waitBreathe var\(--wait-breath-dur, 2s\) ease-in-out infinite; \}/.test(disk) && /\.wb\.is-live \.g64\.wait\{ animation: waitBreathe var\(--wait-breath-dur, 2s\)/.test(disk), '候旨呼吸：经卦与重卦都读 --wait-breath-dur');
 ok(/var CELL_KEY = "dsh-wb-cells-v2"/.test(disk), '六十四卦：换新席记忆键，老会话按新规则重排');
 ok(/\.si-name\{\\n\s*font-family: \\"Source Han Serif CN\\", var\(--serif\);[^}]*font-weight: 700;[^}]*opacity: \.85;/.test(disk), '四象名：思源宋体 Bold（真实字重）、0.85 浓度');
 ok(/\.zhi\{\\n\s*font-family: \\"Source Han Serif CN\\", var\(--serif\);[^}]*font-weight: 700;/.test(disk) && !/\.zhi\{[^}]*opacity:/.test(disk), '十二支：思源宋体 Bold、灰字、无额外透明度');
@@ -132,11 +132,12 @@ ok(/\.dsh-wb-bar-home-label \{[^}]*Source Han Serif CN[^}]*font-weight: 700/.tes
 ok(/var REFINE_C_DEF = '#e43f25'/.test(disk) && /var rpal = \['#e43f25', '#C9882F', '#2E5A8A', '#35A87E'\]/.test(disk), '太极：精炼色默认朱红、预置 4 色');
 ok(/taiji: \{ dur: 70, dir: -1 \}/.test(disk) && /return 5;/.test(disk) && /return 200;/.test(disk), '默认参数：太极 70、切换 5 秒、地支 200 秒');
 ok(/FONT_NOTE = /.test(disk) && /思源宋体 CN Bold/.test(disk) && /SourceHanSerifCN-Bold\.otf/.test(disk), '设置盘标注盘面字体');
-ok(/var DUR_DEF = \{ switchSec: 5, dotSize: 1\.3, flySpeed: 0\.3, breath: 0\.45, breathSec: 3\.5, xsOriginSec: 3, ringSpin: 200, ringDir: -1 \}/.test(disk), '默认参数：呼吸/时长等对齐现行设置');
+ok(/var DUR_DEF = \{ switchSec: 5, dotSize: 1\.3, flySpeed: 0\.3, breath: 0\.45, waitBreathSec: 2, xsOriginSec: 3, ringSpin: 200, ringDir: -1 \}/.test(disk), '默认参数：候旨呼吸 2 秒，其余对齐现行设置');
 ok(/STATE_DEF = \{ live: '#6E97F0', wait: '#f29f21', unread: '#17C079', done: '#57534D' \}/.test(disk), '默认参数：四态色对齐现行设置');
 ok(/\.seal\{[^}]*Source Han Serif CN[^}]*font-weight: 700/.test(disk), '易印：换思源宋体 Bold');
-ok(/function cssVar\(/.test(disk) && !/applyBreath|resyncBreath/.test(disk), '呼吸：纯 CSS 驱动，不再用 JS 改 animation-delay');
-ok(/\.wb\.is-live \.gua\.live\{ animation: seatBreathe var\(--breath-dur, 3\.5s\) ease-in-out infinite; \}/.test(disk), '经卦呼吸：只依赖 CSS 变量');
+ok(/function cssVar\(/.test(disk) && /--wait-breath-dur/.test(disk) && !/applyBreath|resyncBreath|seatBreathe|--breath-dur/.test(disk), '呼吸：经卦/重卦运行中已无呼吸，候旨只靠 CSS 变量');
+ok(!/\.wb\.is-live \.gua\.live\{\s*animation/.test(disk), '经卦位：运行中不再呼吸（只换色）');
+ok(!/\.wb\.is-live \.g64\.live\{[^}]*animation/.test(disk), '六十四卦席：运行中不再呼吸');
 ok(!/data-zpin=/.test(disk), '六十四卦：手动钉位入口已去掉');
 
 /* 11. 子代理运行态：父会话卦位与状态栏都跟着侧边栏算运行中 */
