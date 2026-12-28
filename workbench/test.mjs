@@ -110,12 +110,18 @@ ok(/function xiuSlots\(/.test(disk), '宿位入口：xiuSlots 存在');
 ok(/data-xslotsel=/.test(disk), '宿位入口：设置盘用下拉框选功能');
 ok(/class="xs-hit"/.test(disk), '宿位入口：星图中心有放大热区');
 ok(/\.xiu \.xs\.entry \.star\{ filter: drop-shadow/.test(disk), '宿位入口：挂上的宿有辉光');
-ok(/function zhiEntryMap\(/.test(disk) && /var ZHI_ENTRY_ON = false/.test(disk),
-   '十二支：入口机制保留，落点单独一份');
-ok(/data-zzhi="/.test(disk), '十二支：入口清单仍在（开关关着时只读）');
+ok(/function zhiEntryMap\(/.test(disk), '十二支：落点单独一份');
+ok(/var ZHI_ENTRY_ON = true;/.test(disk), '十二支：入口已启用');
+ok(/data-zshisel=/.test(disk), '十二支：设置盘用下拉框选功能');
+ok(/data-zquadsel=/.test(disk), '四象：设置盘用下拉框选工作区');
+ok(/data-zxorgin=/.test(disk) && /function xsOriginSecNow/.test(disk), '星宿：回盘呼吸节奏可调');
+ok(/xiuOrigin = /.test(disk), '星宿：从功能入口回盘标在对应宿');
+ok(/data-zswitchin=/.test(disk) && /data-zbreathin=/.test(disk) && /data-zflyin=/.test(disk), '数字型设置：可手填');
 ok(/inject: \['slots', 'locale', 'layout', 'uiWorkspace', 'sessions', 'shortcuts'\]/.test(clientSrc) && /ctx\.shortcuts\.register\(/.test(clientSrc) && /id: 'workbench\.open'/.test(clientSrc), '快捷键：同素材架写法注册回八卦盘');
 ok(/'desktop:windows': \{ code: 'ArrowUp', modifiers: \['alt'\] \}/.test(clientSrc), '快捷键：Windows 桌面版默认 Alt+↑');
-ok(/var ZHI_ENTRY_ON = false;/.test(disk), '十二支：暂时不放入口（机制保留）');
+ok(/var ZHI_ENTRY_ON = true;/.test(disk), '十二支：入口开关已启用');
+ok(/SEAT_RING\[/.test(disk), '六十四卦：溢出按环形邻近落座');
+ok(!/data-zpin=/.test(disk), '六十四卦：手动钉位入口已去掉');
 
 /* 11. 子代理运行态：父会话卦位与状态栏都跟着侧边栏算运行中 */
 ok(/function runningSubagentCount\(id, projections, byId, statuses\)/.test(clientSrc), '子代理：按父会话的子代理目录计数');

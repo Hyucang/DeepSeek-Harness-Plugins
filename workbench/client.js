@@ -682,7 +682,7 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         const handle = handleRef.current;
         if (!handle || typeof handle.update !== 'function') return;
-        const payload = { sessions: props.rows, searchRows: props.searchRows, tools: props.tools, labels: props.labels };
+        const payload = { sessions: props.rows, searchRows: props.searchRows, tools: props.tools, labels: props.labels, workspaces: props.workspaces };
         const raf = typeof requestAnimationFrame === 'function'
           ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
         const cancel = typeof cancelAnimationFrame === 'function'
@@ -701,7 +701,7 @@ window.__ModuleLoader__.load({
           }
         });
         return () => cancel(frame);
-      }, [props.rows, props.searchRows, props.tools, props.labels]);
+      }, [props.rows, props.searchRows, props.tools, props.labels, props.workspaces]);
 
       return h('div', { className: 'dsh-wb-disk' },
         h('div', { className: 'dsh-wb-disk-host', ref: hostRef }),
@@ -1473,7 +1473,7 @@ window.__ModuleLoader__.load({
         const saved = JSON.parse(raw);
         const map = (saved && saved.quad) || {};
         const v = map[ws.name];
-        return (v === 'qing' || v === 'zhu' || v === 'su' || v === 'xuan') ? v : '';
+        return (v === 'qing' || v === 'zhu' || v === 'su' || v === 'xuan' || v === 'none') ? v : '';
       } catch (error) {
         return '';
       }
