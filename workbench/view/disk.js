@@ -1536,10 +1536,7 @@ var CX = 520, CY = 420;
   }
   try { applyMotion(); } catch (error) { console.error("workbench: motion", error); }
   try { applyColors(); } catch (error) { console.error("workbench: colors", error); }
-  /* 只在盘面重建（元素是新的）时按墙钟拨初相位 —— 新元素的动画从 0 开始，delay = -ph 正好接到墙钟相位上。
-     元素还在、只是重算时不能再拨：重算 delay 会叠加已经走过的时间，相位算重，看着就是「突然一暗」。
-     改了呼吸时长时由 resyncBreath 按动画自己的 currentTime 单独重新对齐。 */
-  try { if (!sameAsLast) applyBreath(); } catch (error) { console.error("workbench: breath", error); }
+  /* 呼吸交给纯 CSS（同星宿）：这里不拨 animation-delay，重画 / 改设置都不会跳相位。 */
 
   /* 两件事分开看：
      is-live 管「有东西值得看」—— 在跑、等确认、跑完没看，都算，呼吸照旧；
@@ -2839,89 +2836,50 @@ var CX = 520, CY = 420;
   }
 
   var STATE_VAR = { live: '--live', wait: '--waitc', unread: '--urpulse', done: '--g-stale' };
+  /* 只写「真的变了」的自定义属性：值没变就不碰，省得每帧重画时让依赖这些变量的动画
+     （呼吸用 --breath / --breath-dur）被无谓地搅一下。 */
+  function cssVar(el, name, val){
+    try { if (el.style.getPropertyValue(name) !== val) el.style.setProperty(name, val); } catch (error) {}
+  }
   function applyColors(){
     for (var i = 0; i < QUAD.length; i++){
       var q = QUAD[i];
-      wbEl.style.setProperty('--s-' + q, colorOf(q));
+      cssVar(wbEl, '--s-' + q, colorOf(q));
     }
-    wbEl.style.setProperty('--zhi-ent', zhiColorNow());
-    wbEl.style.setProperty('--zhi-origin-c', zhiOriginColorNow());
+    cssVar(wbEl, '--zhi-ent', zhiColorNow());
+    cssVar(wbEl, '--zhi-origin-c', zhiOriginColorNow());
     /* 两处扩散到多大：一条变量下到 keyframes 里，改它不用重建盘 */
-    wbEl.style.setProperty('--gua-pw', String(guaOriginPowerNow()));
-    wbEl.style.setProperty('--seat-pw', String(seatOriginPowerNow()));
-    wbEl.style.setProperty('--xs-org', xsOriginSecNow() + 's');
-    wbEl.style.setProperty('--breath-dur', breathSecNow() + 's');
-    /* 精炼那圈气：色（没选就删掉，让 CSS 回落到主题琥珀）与粗细（糊圈按比例跟上） */
+    cssVar(wbEl, '--gua-pw', String(guaOriginPowerNow()));
+    cssVar(wbEl, '--seat-pw', String(seatOriginPowerNow()));
+    cssVar(wbEl, '--xs-org', xsOriginSecNow() + 's');
+    cssVar(wbEl, '--breath-dur', breathSecNow() + 's');
+    /* 精炼那圈气：色与粗细（糊圈按比例跟上） */
     var rfc = refineColorNow();
-    if (rfc) wbEl.style.setProperty('--refine-c', rfc);
-    else wbEl.style.removeProperty('--refine-c');
+    if (rfc) cssVar(wbEl, '--refine-c', rfc);
+    else { try { if (wbEl.style.getPropertyValue('--refine-c')) wbEl.style.removeProperty('--refine-c'); } catch (error) {} }
     var rfw = refineWidthNow();
-    wbEl.style.setProperty('--refine-w', String(rfw));
-    wbEl.style.setProperty('--refine-gw', String(Math.round(rfw * REFINE_GW_RATE * 10) / 10));
+    cssVar(wbEl, '--refine-w', String(rfw));
+    cssVar(wbEl, '--refine-gw', String(Math.round(rfw * REFINE_GW_RATE * 10) / 10));
     var stc = settingsNow().state || {};
     for (var k in STATE_VAR){
       if (Object.prototype.hasOwnProperty.call(STATE_VAR, k)){
         var cvk = (typeof stc[k] === 'string' && /^#[0-9a-fA-F]{6}$/.test(stc[k])) ? stc[k] : STATE_DEF[k];
-        wbEl.style.setProperty(STATE_VAR[k], cvk);
+        cssVar(wbEl, STATE_VAR[k], cvk);
       }
     }
     var bd = (typeof settingsNow().breath === 'number') ? settingsNow().breath : DUR_DEF.breath;
     if (bd > 0){
-      wbEl.style.setProperty('--breath', String(bd));
-      wbEl.style.setProperty('--breath-w', String(Math.min(1, Math.round((bd + 0.04) * 100) / 100)));
+      cssVar(wbEl, '--breath', String(bd));
+      cssVar(wbEl, '--breath-w', String(Math.min(1, Math.round((bd + 0.04) * 100) / 100)));
     }
   }
 
   /* 转速与方向：环都是 CSS 动画，改时长与方向即可；
      太极是 SMIL，改 dur 与 to。字要反补，方向永远与环相反。 */
-  /* 呼吸的相位：元素一画出来就按墙钟拨到位 ——
-     重画多少次都落在同一处，不会每次从头开始，也就不会「卡一下」。 */
-  function applyBreath(){
-    var t = (Date.now() % 3600000) / 1000;
-    var els = diskEl.querySelectorAll(".g64, .gua, .ur");
-    for (var i = 0; i < els.length; i++){
-      var el = els[i];
-      var cls = el.getAttribute("class") || "";
-      /* 呼吸的周期要跟着实际时长走：运行中可调（--breath-dur），候旨仍 2 秒、绿点 3.4 秒。
-         还按写死的 2.4 算，一旦改了呼吸时长，每次重画相位就对不上，会突然跳到很暗的一下。 */
-      var dur = cls.indexOf("ur") >= 0 ? 3.4
-              : (cls.indexOf("wait") >= 0 ? 2 : breathSecNow());
-      var off = 0;
-      try { off = parseFloat(el.getAttribute("data-off")) || 0; } catch (err) { off = 0; }
-      var ph = (((t + off) % dur) + dur) % dur;
-      el.style.animationDelay = "-" + f(ph) + "s";
-    }
-  }
-
-  /* 呼吸时长改了，正在跑的动画要重新对齐相位。
-     对已经存在的动画，不能像新元素那样直接写 -ph：它的 currentTime 已经走了好一阵，
-     正确做法是 delay = currentTime − 期望相位（秒）。没在跑的退回 -ph。 */
-  function resyncBreath(){
-    var w = (Date.now() % 3600000) / 1000;
-    var els = diskEl ? diskEl.querySelectorAll(".g64, .gua, .ur") : [];
-    for (var i = 0; i < els.length; i++){
-      var el = els[i];
-      var cls = el.getAttribute("class") || "";
-      var dur = cls.indexOf("ur") >= 0 ? 3.4
-              : (cls.indexOf("wait") >= 0 ? 2 : breathSecNow());
-      var off = 0;
-      try { off = parseFloat(el.getAttribute("data-off")) || 0; } catch (err) { off = 0; }
-      var ph = ((((w + off) % dur) + dur) % dur);
-      var ct = null;
-      try {
-        var an = el.getAnimations ? el.getAnimations() : [];
-        for (var j = 0; j < an.length; j++){
-          var nm = String(an[j].animationName || "");
-          if (nm === "seatBreathe" || nm === "waitBreathe"){
-            if (typeof an[j].currentTime === "number" && isFinite(an[j].currentTime)) ct = an[j].currentTime;
-            break;
-          }
-        }
-      } catch (err) { ct = null; }
-      if (ct != null) el.style.animationDelay = f(ct / 1000 - ph) + "s";
-      else el.style.animationDelay = "-" + f(ph) + "s";
-    }
-  }
+  /* 运行呼吸现在和星宿的星辉呼吸一个做法：纯 CSS，不往元素上写 animation-delay。
+     以前按墙钟给每个元素拨负延迟，重画、改时长、is-live 开关时稍一对不上就跳相位，
+     看着就是「突然变暗」。去掉这一层后，呼吸只认 CSS 变量（--breath 深浅、--breath-dur 时长），
+     改设置即时生效、不重启动画。 */
   var TAIJI_OFF = false;   /* 太极那层是不是被按停了（SMIL 得记着，不然叫不回来） */
   function applyMotion(){
     /* 停 = 把这条动画的名字摘掉。摘掉名字比 play-state:paused 干净：
@@ -3126,7 +3084,6 @@ var CX = 520, CY = 420;
     try { if (RAW_SESSIONS) DATA.sessions = normalize(RAW_SESSIONS); } catch (error) {}
     try { applyMotion(); } catch (error) {}
     try { applyColors(); } catch (error) {}
-    try { resyncBreath(); } catch (error) {}
     try { build(); } catch (error) {}
     try { refreshSdk(); } catch (error) {}
     closeZone();
@@ -3138,7 +3095,6 @@ var CX = 520, CY = 420;
     try { if (RAW_SESSIONS) DATA.sessions = normalize(RAW_SESSIONS); } catch (error) {}
     try { applyMotion(); } catch (error) {}
     try { applyColors(); } catch (error) {}
-    try { resyncBreath(); } catch (error) {}
     try { build(); } catch (error) {}
     try { refreshSdk(); } catch (error) {}
   }
@@ -3603,7 +3559,6 @@ var CX = 520, CY = 420;
     saveSettingsNow();
     try { applyMotion(); } catch (error) {}
     try { applyColors(); } catch (error) {}
-    try { resyncBreath(); } catch (error) {}
     try { if (preview) previewMotion(pvKey); } catch (error) {}
     try { build(); } catch (error) {}
     refreshSdk();

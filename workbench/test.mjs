@@ -135,7 +135,8 @@ ok(/FONT_NOTE = /.test(disk) && /思源宋体 CN Bold/.test(disk) && /SourceHanS
 ok(/var DUR_DEF = \{ switchSec: 5, dotSize: 1\.3, flySpeed: 0\.3, breath: 0\.45, breathSec: 3\.5, xsOriginSec: 3, ringSpin: 200, ringDir: -1 \}/.test(disk), '默认参数：呼吸/时长等对齐现行设置');
 ok(/STATE_DEF = \{ live: '#6E97F0', wait: '#f29f21', unread: '#17C079', done: '#57534D' \}/.test(disk), '默认参数：四态色对齐现行设置');
 ok(/\.seal\{[^}]*Source Han Serif CN[^}]*font-weight: 700/.test(disk), '易印：换思源宋体 Bold');
-ok(/function resyncBreath\(/.test(disk) && /if \(!sameAsLast\) applyBreath\(\)/.test(disk), '呼吸：只在重建时拨初相，改时长按 currentTime 重对齐');
+ok(/function cssVar\(/.test(disk) && !/applyBreath|resyncBreath/.test(disk), '呼吸：纯 CSS 驱动，不再用 JS 改 animation-delay');
+ok(/\.wb\.is-live \.gua\.live\{ animation: seatBreathe var\(--breath-dur, 3\.5s\) ease-in-out infinite; \}/.test(disk), '经卦呼吸：只依赖 CSS 变量');
 ok(!/data-zpin=/.test(disk), '六十四卦：手动钉位入口已去掉');
 
 /* 11. 子代理运行态：父会话卦位与状态栏都跟着侧边栏算运行中 */
