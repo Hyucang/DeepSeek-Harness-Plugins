@@ -2464,7 +2464,14 @@ window.__ModuleLoader__.load({
 }
 .dsh-wb-bar-home:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
 .dsh-wb-bar-home[aria-current='page'] { color: var(--dsw-alias-brand-primary); cursor: default; }
-.dsh-wb-bar-home-label { white-space: nowrap; }
+/* 底栏「八卦盘」三字：与盘上的四象、十二地支同一套宋体（思源宋体 CN Bold）。
+   字体没装时退回系统宋体，不影响布局。 */
+.dsh-wb-bar-home-label {
+  white-space: nowrap;
+  font-family: "Source Han Serif CN", "Songti SC", "Noto Serif SC", "STSong", "SimSun", serif;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
 .dsh-wb-bar-stat { display: inline-flex; align-items: center; gap: 5px; }
 .dsh-wb-bar-stat b {
   font-family: var(--wb-mono);
