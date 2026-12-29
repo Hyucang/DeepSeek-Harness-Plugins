@@ -118,6 +118,52 @@ window.__ModuleLoader__.load({
  }
 ];
 
+  /* 压缩模板、人格的接口在各自插件里；取不到就当没装，不拦接档。 */
+  function fetchPluginInfo(path, params){
+    var qs = [];
+    for (var key in (params || {})){
+      if (!Object.prototype.hasOwnProperty.call(params, key)) continue;
+      if (params[key] === undefined || params[key] === null) continue;
+      qs.push(encodeURIComponent(key) + '=' + encodeURIComponent(String(params[key])));
+    }
+    return fetch(path + (qs.length ? '?' + qs.join('&') : ''), {
+      headers: { accept: 'application/json', 'x-dsh-client': '1' },
+      cache: 'no-store',
+    }).then(function(res){
+      return res.text().then(function(text){
+        var body = null;
+        try { body = JSON.parse(text); } catch(e){}
+        if (!res.ok || !body || body.ok !== true) throw new Error((body && body.reason) || ('HTTP ' + res.status));
+        return body;
+      });
+    });
+  }
+  /* 存档时抓当前会话的压缩模板/人格，记进存档，下次接档才能沿用原会话的设置。 */
+  async function readPluginSettings(sessionId){
+    var out = {};
+    try {
+      var comp = await fetchPluginInfo('/compaction-zh/session', { id: sessionId });
+      if (comp && comp.sessionFound === true && comp.effective && comp.effective.templateId){
+        var eff = comp.effective;
+        var th = Number(eff.thresholdRatio);
+        var rt = Number(eff.retainRatio);
+        out.compaction = {
+          templateId: String(eff.templateId),
+          templateName: String(eff.templateName || ''),
+        };
+        if (isFinite(th) && th > 0 && th <= 1) out.compaction.thresholdRatio = th;
+        if (isFinite(rt) && rt > 0 && rt < 1) out.compaction.retainRatio = rt;
+      }
+    } catch(e){}
+    try {
+      var persona = await fetchPluginInfo('/persona-library/session', { id: sessionId });
+      if (persona && persona.sessionFound === true && persona.personaId){
+        out.persona = { id: String(persona.personaId), name: String(persona.personaName || '') };
+      }
+    } catch(e){}
+    return out;
+  }
+
   function createBoard(root, opts){
     opts = opts || {};
     root.innerHTML = TPL;
@@ -1265,52 +1311,6 @@ window.__ModuleLoader__.load({
       var n = Number(s);
       return isFinite(n) ? n : null;
     }
-    /* 压缩模板、人格的接口在各自插件里；取不到就当没装，不拦接档。 */
-    function fetchPluginInfo(path, params){
-      var qs = [];
-      for (var key in (params || {})){
-        if (!Object.prototype.hasOwnProperty.call(params, key)) continue;
-        if (params[key] === undefined || params[key] === null) continue;
-        qs.push(encodeURIComponent(key) + '=' + encodeURIComponent(String(params[key])));
-      }
-      return fetch(path + (qs.length ? '?' + qs.join('&') : ''), {
-        headers: { accept: 'application/json', 'x-dsh-client': '1' },
-        cache: 'no-store',
-      }).then(function(res){
-        return res.text().then(function(text){
-          var body = null;
-          try { body = JSON.parse(text); } catch(e){}
-          if (!res.ok || !body || body.ok !== true) throw new Error((body && body.reason) || ('HTTP ' + res.status));
-          return body;
-        });
-      });
-    }
-    /* 存档时抓当前会话的压缩模板/人格，记进存档，下次接档才能沿用原会话的设置。 */
-    async function readPluginSettings(sessionId){
-      var out = {};
-      try {
-        var comp = await fetchPluginInfo('/compaction-zh/session', { id: sessionId });
-        if (comp && comp.sessionFound === true && comp.effective && comp.effective.templateId){
-          var eff = comp.effective;
-          var th = Number(eff.thresholdRatio);
-          var rt = Number(eff.retainRatio);
-          out.compaction = {
-            templateId: String(eff.templateId),
-            templateName: String(eff.templateName || ''),
-          };
-          if (isFinite(th) && th > 0 && th <= 1) out.compaction.thresholdRatio = th;
-          if (isFinite(rt) && rt > 0 && rt < 1) out.compaction.retainRatio = rt;
-        }
-      } catch(e){}
-      try {
-        var persona = await fetchPluginInfo('/persona-library/session', { id: sessionId });
-        if (persona && persona.sessionFound === true && persona.personaId){
-          out.persona = { id: String(persona.personaId), name: String(persona.personaName || '') };
-        }
-      } catch(e){}
-      return out;
-    }
-
     /* 卷面里接档：选工作区、预设、权限，写这次的新需求，然后让 Host 新建会话 */
     function resumePicker(rec){
       if (!rec) return;
