@@ -247,13 +247,22 @@ const services = {
     },
   },
   workspaceRegistry: {
+    get(id) {
+      return ['ws-1', 'ws-2'].includes(String(id)) ? { id } : undefined
+    },
     async resolveByPath() {
       return { id: 'ws-1' }
     },
+    environments: {
+      mainDirectory(envId) {
+        return envId === 'env-1' ? 'C:/demo-workspace' : 'C:/demo-small-task'
+      },
+    },
     async list() {
+      // 新版 Workspace 只有 title 和 defaultEnvironmentId，没有 name / path。
       return [
-        { id: 'ws-1', name: '插件', path: 'C:/demo-workspace' },
-        { id: 'ws-2', name: '小任务', path: 'C:/demo-small-task' },
+        { id: 'ws-1', title: '插件', defaultEnvironmentId: 'env-1' },
+        { id: 'ws-2', title: '小任务', defaultEnvironmentId: 'env-2' },
       ]
     },
   },
@@ -424,6 +433,8 @@ check('正文没有降到清单式提取', saved.body.archive?.briefMode === 'mo
 console.log('\n[3b] 接档目标')
 const targets = await call('/session-archive/targets')
 check('工作区列表拿到了', targets.body.workspaces?.length === 2, JSON.stringify(targets.body.workspaces))
+check('工作区名取 title 不是 id', targets.body.workspaces?.[0]?.name === '插件', JSON.stringify(targets.body.workspaces?.[0]))
+check('工作区路径从默认环境取到', targets.body.workspaces?.[0]?.path === 'C:/demo-workspace', JSON.stringify(targets.body.workspaces?.[0]))
 check('预设列表拿到了（要 await 远程方法）', targets.body.presets?.length === 2, JSON.stringify(targets.body.presets))
 check('预设 id 对得上', targets.body.presets?.[1]?.id === 'cordis', targets.body.presets?.[1]?.id)
 

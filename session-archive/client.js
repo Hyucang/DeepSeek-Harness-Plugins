@@ -1254,6 +1254,11 @@ window.__ModuleLoader__.load({
       var parts = s.split(/[\\/]/).filter(function(x){ return x !== ''; });
       return parts.length ? parts[parts.length - 1] : '';
     }
+    function samePath(a, b){
+      var x = String(a || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+      var y = String(b || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+      return x !== '' && x === y;
+    }
 
     /* 卷面里接档：选工作区、预设、权限，写这次的新需求，然后让 Host 新建会话 */
     function resumePicker(rec){
@@ -1294,6 +1299,12 @@ window.__ModuleLoader__.load({
         var hit = null;
         for (var i = 0; i < workspaces.length; i++){
           if (String(workspaces[i].id) === String(rec.wsId || '')){ hit = workspaces[i]; break; }
+        }
+        // 旧存档记的工作区 id 重装后可能失效，按原目录再认一次
+        if (!hit && rec.cwd){
+          for (var wi = 0; wi < workspaces.length; wi++){
+            if (samePath(workspaces[wi].path, rec.cwd)){ hit = workspaces[wi]; break; }
+          }
         }
         var name = String((hit && hit.name) || '') || wsFallback;
         wsSel.options[0].textContent = manual

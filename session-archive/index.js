@@ -42,6 +42,20 @@ const ROUTE_TARGETS = '/session-archive/targets'
 const ROUTE_ASSIGN = '/session-archive/assign'
 const ROUTE_LINEAGE = '/session-archive/lineage'
 
+/** 0.4 起 Workspace 不再带 path，主目录要问它的默认环境；旧版的 path 留作兜底。 */
+function workspaceMainDirectory(registry, workspace) {
+  try {
+    const envs = registry && registry.environments
+    if (workspace && typeof workspace.defaultEnvironmentId === 'string'
+      && envs && typeof envs.mainDirectory === 'function') {
+      return envs.mainDirectory(workspace.defaultEnvironmentId)
+    }
+  } catch {
+    /* 退回旧字段 */
+  }
+  return String((workspace && workspace.path) || '')
+}
+
 /** 后台整理任务。整理要读完整会话再跑两个子智能体，可能十几分钟，不能靠一条长连接等。 */
 const jobs = new Map()
 /** 哪条会话正在整理：同一会话重复点按钮，返回同一个任务，不重复投递。 */
@@ -1023,7 +1037,8 @@ export function apply(ctx, config) {
       if (entry.status === 'rejected') return null
       const value = entry.status === 'fulfilled' ? entry.value : entry
       if (!value || typeof value !== 'object') return null
-      const header = value.header ?? value.sourceHeader ?? {}
+        // 0.4 的 readTitleSnapshots 把会话头放在 value.session；旧版的 header/sourceHeader 留作兜底。
+        const header = value.header ?? value.sourceHeader ?? value.session ?? {}
       return {
         // 标题有时不是字符串而是一个对象（多语言/带元信息的形状），
         // 直接 String() 会得到「[object Object]」并一路写进存档。
@@ -1335,7 +1350,8 @@ export function apply(ctx, config) {
     const events = snapshot && Array.isArray(snapshot.events) ? snapshot.events : []
     if (events.length === 0) return { ok: false, reason: 'empty-session' }
 
-    const header = (snapshot && (snapshot.header ?? snapshot.meta)) ?? {}
+    // 0.4 的 readSurface 把会话头放在 snapshot.session；旧版的 header/meta 留作兜底。
+    const header = (snapshot && (snapshot.header ?? snapshot.meta ?? snapshot.session)) ?? {}
     const source = metaOf(events, header)
     // 会话状态格子：readSurface 的返回里它可能在 rows / record.rows / state.rows。
     const rows =
@@ -1409,7 +1425,7 @@ export function apply(ctx, config) {
           const ids = workspace?.sessionIds
           if (Array.isArray(ids) && ids.includes(sessionId)) {
             workspaceId = String(workspace.id ?? '')
-            if (cwd === '') cwd = String(workspace.path ?? '').trim()
+            if (cwd === '') cwd = String(workspaceMainDirectory(registry, workspace)).trim()
             break
           }
         }
@@ -1433,7 +1449,7 @@ export function apply(ctx, config) {
     if (workspaceId === '' && registry && cwd !== '' && typeof registry.list === 'function') {
       try {
         const all = (await registry.list()) || []
-        const hit = all.find((item) => String(item?.path ?? '').trim() === cwd)
+        const hit = all.find((item) => String(workspaceMainDirectory(registry, item)).trim() === cwd)
         if (hit && hit.id) workspaceId = String(hit.id)
       } catch {
         /* 找不到就留空，按 cwd 建 */
@@ -1584,11 +1600,13 @@ export function apply(ctx, config) {
       try {
         const items = (await registry.list()) || []
         workspaces = items
-          .map((item) => ({
-            id: String(item?.id ?? ''),
-            name: String(item?.name ?? item?.path ?? item?.id ?? ''),
-            path: String(item?.path ?? ''),
-          }))
+          .map((item) => {
+            const id = String(item?.id ?? '')
+            // 新版 Workspace 没有 name / path：名字在 title，目录要问默认环境。
+            const path = String(workspaceMainDirectory(registry, item) ?? '').trim()
+            const name = String(item?.title ?? item?.name ?? '').trim() || path || id
+            return { id, name, path }
+          })
           .filter((item) => item.id !== '')
       } catch {
         workspaces = []
@@ -1698,13 +1716,28 @@ export function apply(ctx, config) {
     }
 
     // 用户在面板上选的工作区优先；没选就用原会话的，再没有就按 cwd。
-    const workspaceId = String(workspaceOverride ?? '').trim() || String(archive.workspaceId ?? '').trim()
+    let workspaceId = String(workspaceOverride ?? '').trim() || String(archive.workspaceId ?? '').trim()
+    const archiveCwd = String(archive.cwd ?? '').trim()
+    const registry = svc('workspaceRegistry')
+    // 重装或重建工作区后，旧存档记的工作区 id 可能已经不存在；失效就按原目录找回当前工作区。
+    if (workspaceId !== '' && registry && typeof registry.get === 'function' && registry.get(workspaceId) === undefined) {
+      workspaceId = ''
+    }
+    if (workspaceId === '' && archiveCwd !== '' && registry && typeof registry.resolveByPath === 'function') {
+      try {
+        const found = await registry.resolveByPath(archiveCwd)
+        const foundId = found?.id ?? found?.workspaceId ?? found?.key
+        if (foundId !== undefined && foundId !== null && String(foundId) !== '') workspaceId = String(foundId)
+      } catch {
+        /* 找不到就按 cwd 建 */
+      }
+    }
     // 用户在面板上选的优先；没选就沿用原会话的预设。
     const presetId = String(presetOverride ?? '').trim() || String(archive.agentPreset ?? '').trim()
 
     const base = {}
     if (workspaceId !== '') base.workspaceId = workspaceId
-    else if (String(archive.cwd ?? '').trim() !== '') base.cwd = String(archive.cwd).trim()
+    else if (archiveCwd !== '') base.cwd = archiveCwd
     if (presetId !== '') base.agentPreset = presetId
 
     let created = null
