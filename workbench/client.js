@@ -455,9 +455,20 @@ window.__ModuleLoader__.load({
       return true;
     }
 
-    /** Read the Host's read-only execution snapshot; polls only while it matters. */
+    /** 后台任务数：只比会话 id 与数目，数目没变就不重画盘。 */
+    function sameJobs(left, right) {
+      const l = left || {};
+      const r = right || {};
+      const lk = Object.keys(l);
+      const rk = Object.keys(r);
+      if (lk.length !== rk.length) return false;
+      for (const key of rk) if (l[key] !== r[key]) return false;
+      return true;
+    }
+
+    /** Read the Host's read-only execution snapshot; polls while the disk is open. */
     function useActivity(active) {
-      const [state, setState] = useState({ map: {}, degraded: false });
+      const [state, setState] = useState({ map: {}, jobs: {}, degraded: false });
 
       useEffect(() => {
         if (!active) return undefined;
@@ -482,8 +493,17 @@ window.__ModuleLoader__.load({
             for (const item of data.sessions) {
               if (item && typeof item.id === 'string') next[item.id] = item;
             }
+            const nextJobs = {};
+            if (data.jobs && typeof data.jobs === 'object') {
+              for (const key of Object.keys(data.jobs)) {
+                const n = Number(data.jobs[key]);
+                if (Number.isFinite(n) && n > 0) nextJobs[key] = n;
+              }
+            }
             setState((current) =>
-              !current.degraded && sameActivity(current.map, next) ? current : { map: next, degraded: false },
+              !current.degraded && sameActivity(current.map, next) && sameJobs(current.jobs, nextJobs)
+                ? current
+                : { map: next, jobs: nextJobs, degraded: false },
             );
           } catch (error) {
             /* 接口不可用时标记降级：卡片退回纯状态显示，不展示可能过期的步骤 */
@@ -508,7 +528,7 @@ window.__ModuleLoader__.load({
 
     const DISK_URL = '/workbench/disk.js';
     /** 盘脚本的版本号：每次改盘都改这里，浏览器就不会拿旧缓存。 */
-    const DISK_REV = '2026-12-28a04';
+    const DISK_REV = '2026-12-29a03';
     let diskApiPromise = null;
 
     /** Load the plain browser script once; it registers `window.DshDisk`. */
@@ -1675,20 +1695,19 @@ window.__ModuleLoader__.load({
         return Boolean(status && status.completionUnread === true);
       }, [statuses]);
 
-      const hasRunning = useMemo(
-        () => rows.some((row) => isLive(row, statuses, projections, byId) || isWaiting(row, statuses)),
-        [rows, statuses, projections, byId],
-      );
-      const activityState = useActivity(hasRunning);
+      /* 后台任务不属于「正在回复」，会一直有人轮询才能知道；盘开着就一直接着问。 */
+      const activityState = useActivity(true);
       const activity = activityState.map;
+      const bgJobs = activityState.jobs || {};
       const degraded = activityState.degraded;
 
-      /** 盘上最多 64 席：等待 → 运行 → 最近活跃。 */
+      /** 盘上最多 64 席：未读 → 待确认 → 运行 → 有后台任务 → 其余，同档按最近活跃。 */
       const diskSessions = useMemo(() => {
         const mapped = visibleRows.map((row) => {
           const rank = rankOf(row);
           const status = rank === 0 ? 'waiting' : rank === 1 ? 'running' : 'done';
           const act = activity[row.id];
+          const bgCount = Number(bgJobs[row.id]) > 0 ? Number(bgJobs[row.id]) : 0;
           let meta = '';
           /* 盘里不显示秒表：文案每秒变一次会让整盘重绘，机关就跟着回零 */
           if (rank === 1 && act && !degraded) {
@@ -1700,13 +1719,15 @@ window.__ModuleLoader__.load({
           const ws = workspaceBySession.get(row.id);
           const sx = quadOverrideOf(ws) || (ws ? ws.quadrant : 'xuan');
           const pin = (pinnedIds.has(String(row.id)) || row.pinned === true || row.pin === true) ? 1 : 0;
-          return { id: row.id, status, task: displayTitle(row), meta, unread, sx, pin, rank, at: row.updatedAt || row.createdAt || row.lastActivity || 0, ws: (ws && ws.name) || '' };
+          /* 只用于 64 席截断与排序：未读 > 待确认 > 运行 > 有后台 > 其余。 */
+          const prio = unread ? 0 : rank === 0 ? 1 : rank === 1 ? 2 : bgCount > 0 ? 3 : 4;
+          return { id: row.id, status, task: displayTitle(row), meta, unread, sx, pin, rank, prio, bg: bgCount > 0 ? 1 : 0, at: row.updatedAt || row.createdAt || row.lastActivity || 0, ws: (ws && ws.name) || '' };
         });
-        mapped.sort((left, right) => left.rank - right.rank || right.at - left.at);
+        mapped.sort((left, right) => left.prio - right.prio || right.at - left.at);
         /* at（最近跑完的时间）必须跟着走：经卦位满了要挤掉最早的那条，
            少了它，八条全按 0 比，挤谁全看遍历顺序 —— 就是「刚跑过的被挤了」。 */
-        return mapped.slice(0, 64).map(({ id, status, task, meta, unread, sx, pin, ws, at }) => ({ id, status, task, meta, unread, sx, pin, ws, at }));
-      }, [visibleRows, activity, rankOf, degraded, t, isDoneUnread, workspaceBySession, pinnedIds, slowTick]);
+        return mapped.slice(0, 64).map(({ id, status, task, meta, unread, sx, pin, bg, ws, at }) => ({ id, status, task, meta, unread, sx, pin, bg, ws, at }));
+      }, [visibleRows, activity, bgJobs, rankOf, degraded, t, isDoneUnread, workspaceBySession, pinnedIds, slowTick]);
 
       /* 搜会话要「全部」：盘上只摆得下 64 席，搜索不能跟着截断。
          每条带上所属工作区与它在侧边栏里的次序，弹窗里按工作区分组用。 */

@@ -13,6 +13,8 @@
  *   - turnStart 本回合开始时间（epoch ms，用于前端显示真实已运行时长）
  *   - at        最后一条事件时间
  *
+ * 另有一份 jobs：{ [sessionId]: 正在跑（含停止中）的后台任务数 }，
+ * 来自宿主后台任务名单，供八卦位给「跑完但后台还在跑」的灰卦位沿用充能→发射动画。
  * 路由只接受本机 loopback，且是 GET 只读。
  */
 
@@ -186,6 +188,82 @@ export function apply(ctx, config) {
     const state = new Map()
     let seeded = false
 
+    /** 后台任务在跑的会话：sessionId → 正在跑（含停止中）的任务 id 集。
+        盘上的八卦位据此给灰卦位沿用充能→发射动画；没有后台任务能力的宿主就一直是空的。 */
+    const bgJobIds = new Map()
+    let jobSeedDone = false
+    let offJobs = null
+
+    const jobsService = () => {
+      try { return typeof ctx.get === 'function' ? ctx.get('jobs') : undefined } catch (error) { return undefined }
+    }
+    /* 与浏览器「后台任务」栏同一口径：还附着在前台工具上的不算后台任务，分离之后才算。 */
+    const jobLive = (job) => Boolean(job && !job.attached && (job.status === 'running' || job.status === 'stopping'))
+
+    /* 订阅前已经在跑的 job，用会话名单扫一遍补进来（只补这一次，之后靠事件流）。 */
+    const seedBgJobs = (registry) => {
+      if (jobSeedDone || !registry || typeof registry.list !== 'function') return
+      try {
+        const store = typeof ctx.get === 'function' ? ctx.get('sessions') : undefined
+        const sessions = store && typeof store.list === 'function' ? store.list() : []
+        if (!Array.isArray(sessions)) return
+        jobSeedDone = true
+        for (const session of sessions) {
+          if (!session || typeof session.id !== 'string') continue
+          let list = []
+          try { list = registry.list(session.id) } catch (error) { list = [] }
+          if (!Array.isArray(list)) continue
+          for (const job of list) {
+            if (!job || job.owner !== session.id || !jobLive(job)) continue
+            let set = bgJobIds.get(session.id)
+            if (set === undefined) { set = new Set(); bgJobIds.set(session.id, set) }
+            set.add(String(job.id))
+          }
+        }
+      } catch (error) { /* 读不到就先当没有 */ }
+    }
+
+    /* 第一次用到时挂上后台任务事件；宿主没装后台任务能力就什么都不做，下次请求再试。 */
+    const watchBgJobs = () => {
+      if (offJobs !== null) return
+      const registry = jobsService()
+      if (!registry || !registry.events || typeof registry.events.subscribe !== 'function') return
+      try {
+        offJobs = registry.events.subscribe({ owners: 'all' }, (event) => {
+          if (!event || event.type === 'output') return
+          const job = event.job
+          if (!job || typeof job.owner !== 'string' || job.owner === '') return
+          const owner = job.owner
+          const set = bgJobIds.get(owner)
+          if (event.type === 'settled' || event.type === 'removed' || !jobLive(job)) {
+            if (set === undefined) return
+            set.delete(String(job.id))
+            if (set.size === 0) bgJobIds.delete(owner)
+            return
+          }
+          let target = set
+          if (target === undefined) { target = new Set(); bgJobIds.set(owner, target) }
+          target.add(String(job.id))
+        })
+      } catch (error) { offJobs = null; return }
+      seedBgJobs(registry)
+    }
+
+    const bgJobCounts = () => {
+      const out = {}
+      for (const [id, set] of bgJobIds) {
+        if (set && set.size > 0) out[id] = set.size
+      }
+      return out
+    }
+
+    scope.effect(() => () => {
+      if (offJobs !== null) {
+        try { offJobs() } catch (error) { /* 卸载期忽略 */ }
+        offJobs = null
+      }
+    }, 'workbench: bg jobs watch')
+
     const seedAll = () => {
       if (seeded) return
       let sessions
@@ -259,7 +337,8 @@ export function apply(ctx, config) {
               at: record.at,
             })
           }
-          sendJson(res, 200, { ok: true, now, sessions })
+          try { watchBgJobs() } catch (error) { /* 下一次请求再试 */ }
+          sendJson(res, 200, { ok: true, now, sessions, jobs: bgJobCounts() })
         },
       })
       return () => {

@@ -174,5 +174,16 @@ ok(/按会话标题和最近内容判断/.test(dispatch) && !/「插件」工作
 ok(!/小任务\$\//.test(clientSrc) && !/\[\\\/\]JJ/.test(clientSrc), '工作区四象：默认映射不写死个人工作区名');
 ok(/path: '\/workbench\/config'/.test(read('index.js')), '工作区四象：配置由 Host 下发');
 
+/* 15. 后台任务：灰卦位沿用运行中的充能→发射（灰色），八位优先级 */
+ok(/function ringTier\(x\)/.test(disk) && /if \(rk === "unread"\) return 5;/.test(disk) && /if \(rk === "wait"\) return 4;/.test(disk) && /if \(rk === "live"\) return 3;/.test(disk) && /if \(x\.bg\) return 2;/.test(disk), '后台任务：八卦位优先级 未读>待确认>运行>有后台>普通');
+ok(/victimTier/.test(disk) && /if \(xTier < victimTier\) return;/.test(disk), '后台任务：八位满了按档位顶位');
+ok(/var SEAT_BG = \{\}/.test(disk) && /var bgAnim = !!\(SEAT_BG\[seat\.g\] && \(st === "stale" \|\| st === "done"\)\)/.test(disk) && /if \(st === "live" \|\| bgAnim\)\{/.test(disk), '后台动画：只灰卦位（普通跑完）且后台有任务时，整段照搬运行中动画');
+ok(/var cMain = bgAnim \? 'var\(--g-stale\)' : 'var\(--live\)'/.test(disk) && /var cPart = bgAnim \? 'var\(--bgjob-part\)' : 'var\(--live3\)'/.test(disk) && /var cBar = bgAnim \? 'var\(--bgjob-deep\)' : 'var\(--brand\)'/.test(disk) && /--bgjob-part: color-mix\(in oklab, var\(--g-stale\) 55%, #fff\)/.test(disk) && /--bgjob-deep: color-mix\(in oklab, var\(--g-stale\) 72%, #000\)/.test(disk), '后台动画：颜色用跑完的灰，光条浅一档、三爻加深深一档');
+ok(!/gua-bgframe|gua-bgflow|gua-bgglow|bgJobFlow|bgJobGlow|bgJobColor/.test(disk), '后台动画：旧的框、流光、柔光与专用颜色设置都已移除');
+ok(/bg: \(x\.bg === 1/.test(disk), '后台动画：会话带 bg 标记');
+ok(/jobs: bgJobCounts\(\)/.test(read('index.js')) && /registry\.events\.subscribe\(\{ owners: 'all' \}/.test(read('index.js')) && /!job\.attached/.test(read('index.js')), '后台动画：Host 从后台任务名单取标记（不含仍附着前台的）');
+ok(/const nextJobs = \{\}/.test(clientSrc) && /sameJobs\(current\.jobs, nextJobs\)/.test(clientSrc) && /useActivity\(true\)/.test(clientSrc) && /bg: bgCount > 0 \? 1 : 0/.test(clientSrc), '后台动画：盘开着一直问、带 bg 下发给盘');
+ok(/if \(x\.bg && x\.seat && x\.s === "done" && !x\.unread\) COUNT\.bg\+\+/.test(disk) && /COUNT\.live \+ COUNT\.wait \+ COUNT\.unread \+ COUNT\.bg/.test(disk) && /else if \(turnNow \|\| DATA\.ripple \|\| COUNT\.bg > 0\) diskEl\.unpauseAnimations\(\)/.test(disk), '后台动画：只有灰卦位带着后台任务时也把 SMIL 跑起来');
+
 console.log(failed ? ('\n' + failed + ' 项失败') : '\n全部通过');
 process.exit(failed ? 1 : 0);
