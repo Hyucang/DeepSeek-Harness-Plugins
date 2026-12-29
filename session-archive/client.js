@@ -1259,6 +1259,57 @@ window.__ModuleLoader__.load({
       var y = String(b || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
       return x !== '' && x === y;
     }
+    function parseRatio(text){
+      var s = String(text === undefined || text === null ? '' : text).trim();
+      if (s === '') return null;
+      var n = Number(s);
+      return isFinite(n) ? n : null;
+    }
+    /* 压缩模板、人格的接口在各自插件里；取不到就当没装，不拦接档。 */
+    function fetchPluginInfo(path, params){
+      var qs = [];
+      for (var key in (params || {})){
+        if (!Object.prototype.hasOwnProperty.call(params, key)) continue;
+        if (params[key] === undefined || params[key] === null) continue;
+        qs.push(encodeURIComponent(key) + '=' + encodeURIComponent(String(params[key])));
+      }
+      return fetch(path + (qs.length ? '?' + qs.join('&') : ''), {
+        headers: { accept: 'application/json', 'x-dsh-client': '1' },
+        cache: 'no-store',
+      }).then(function(res){
+        return res.text().then(function(text){
+          var body = null;
+          try { body = JSON.parse(text); } catch(e){}
+          if (!res.ok || !body || body.ok !== true) throw new Error((body && body.reason) || ('HTTP ' + res.status));
+          return body;
+        });
+      });
+    }
+    /* 存档时抓当前会话的压缩模板/人格，记进存档，下次接档才能沿用原会话的设置。 */
+    async function readPluginSettings(sessionId){
+      var out = {};
+      try {
+        var comp = await fetchPluginInfo('/compaction-zh/session', { id: sessionId });
+        if (comp && comp.sessionFound === true && comp.effective && comp.effective.templateId){
+          var eff = comp.effective;
+          var th = Number(eff.thresholdRatio);
+          var rt = Number(eff.retainRatio);
+          out.compaction = {
+            templateId: String(eff.templateId),
+            templateName: String(eff.templateName || ''),
+          };
+          if (isFinite(th) && th > 0 && th <= 1) out.compaction.thresholdRatio = th;
+          if (isFinite(rt) && rt > 0 && rt < 1) out.compaction.retainRatio = rt;
+        }
+      } catch(e){}
+      try {
+        var persona = await fetchPluginInfo('/persona-library/session', { id: sessionId });
+        if (persona && persona.sessionFound === true && persona.personaId){
+          out.persona = { id: String(persona.personaId), name: String(persona.personaName || '') };
+        }
+      } catch(e){}
+      return out;
+    }
 
     /* 卷面里接档：选工作区、预设、权限，写这次的新需求，然后让 Host 新建会话 */
     function resumePicker(rec){
@@ -1278,6 +1329,10 @@ window.__ModuleLoader__.load({
         '<div class="yp-pickrow"><span>预设</span><select id="yp-pre"><option value="">' +
           (manual ? '用当前预设' : rec.preset ? '沿用原预设（' + esc(presetText({ id: rec.preset })) + '）' : '沿用原预设') + '</option></select></div>' +
         '<div class="yp-pickrow"><span>权限</span><select id="yp-perm"><option value="">读取中…</option></select></div>' +
+        '<div class="yp-pickrow" id="yp-compRow"><span>压缩模板</span><select id="yp-comp"><option value="">读取中…</option></select></div>' +
+        '<div class="yp-pickrow" id="yp-compThRow"><span>触发线</span><input id="yp-comp-th" type="text" inputmode="decimal" placeholder="如 0.8" /></div>' +
+        '<div class="yp-pickrow" id="yp-compRtRow"><span>保留线</span><input id="yp-comp-rt" type="text" inputmode="decimal" placeholder="如 0.16" /></div>' +
+        '<div class="yp-pickrow" id="yp-personaRow"><span>人格</span><select id="yp-persona"><option value="">读取中…</option></select></div>' +
         '<div class="yp-pick-col"><span>新需求</span>' +
           '<textarea id="yp-note" rows="4" placeholder="这次接着做什么？留空就只发交接书"></textarea>' +
         '</div>' +
@@ -1290,6 +1345,75 @@ window.__ModuleLoader__.load({
       var preSel = elBody.querySelector('#yp-pre');
       var permSel = elBody.querySelector('#yp-perm');
       var msg = elBody.querySelector('#yp-pickMsg');
+      var compSel = elBody.querySelector('#yp-comp');
+      var compTh = elBody.querySelector('#yp-comp-th');
+      var compRt = elBody.querySelector('#yp-comp-rt');
+      var compRows = [
+        elBody.querySelector('#yp-compRow'),
+        elBody.querySelector('#yp-compThRow'),
+        elBody.querySelector('#yp-compRtRow'),
+      ];
+      var personaSel = elBody.querySelector('#yp-persona');
+      var personaRow = elBody.querySelector('#yp-personaRow');
+      function hideRows(rows){
+        rows.forEach(function(row){ if (row) row.style.display = 'none'; });
+      }
+      // 压缩模板：存档里记过原会话的设置优先；没记过但原会话还活着也能现读；都没有才用插件默认
+      fetchPluginInfo('/compaction-zh/session', { id: rec.sessionId || '' }).then(function(info){
+        var templates = info && Array.isArray(info.templates) ? info.templates : [];
+        if (!templates.length){ hideRows(compRows); return; }
+        var saved = rec.compaction && typeof rec.compaction === 'object' ? rec.compaction : {};
+        var live = info.sessionFound === true && info.effective ? info.effective : null;
+        var base = live || info.defaults || {};
+        var usingArchive = String(saved.templateId || '') !== ''
+          || (saved.thresholdRatio !== undefined && saved.thresholdRatio !== null)
+          || (saved.retainRatio !== undefined && saved.retainRatio !== null);
+        var chosenTpl = String(saved.templateId || (live && live.templateId) || base.templateId || '');
+        var chosenName = String(saved.templateName || (live && live.templateName) || base.templateName || chosenTpl);
+        var chosenTh = saved.thresholdRatio !== undefined && saved.thresholdRatio !== null
+          ? saved.thresholdRatio : (live && live.thresholdRatio !== undefined ? live.thresholdRatio : base.thresholdRatio);
+        var chosenRt = saved.retainRatio !== undefined && saved.retainRatio !== null
+          ? saved.retainRatio : (live && live.retainRatio !== undefined ? live.retainRatio : base.retainRatio);
+        compSel.innerHTML = '';
+        var first = document.createElement('option');
+        first.value = chosenTpl;
+        first.textContent = (usingArchive || live ? '沿用原存档' : '用当前默认') +
+          (chosenName ? '（' + chosenName + '）' : (chosenTpl ? '（' + chosenTpl + '）' : ''));
+        compSel.appendChild(first);
+        templates.forEach(function(t){
+          if (String(t.id) === chosenTpl) return;
+          var o = document.createElement('option');
+          o.value = String(t.id);
+          o.textContent = String(t.name || t.id);
+          compSel.appendChild(o);
+        });
+        compTh.value = chosenTh === undefined || chosenTh === null ? '' : String(chosenTh);
+        compRt.value = chosenRt === undefined || chosenRt === null ? '' : String(chosenRt);
+        compRows.forEach(function(row){ if (row) row.style.display = ''; });
+      }).catch(function(){ hideRows(compRows); });
+      // 人格：同样先看存档记的原会话人格，没记过就看原会话/当前默认
+      fetchPluginInfo('/persona-library/session', { id: rec.sessionId || '' }).then(function(info){
+        var personas = info && Array.isArray(info.personas) ? info.personas : [];
+        if (!personas.length){ hideRows([personaRow]); return; }
+        var saved = rec.persona && typeof rec.persona === 'object' ? rec.persona : {};
+        var live = info.sessionFound === true;
+        var chosenId = String(saved.id || (live && info.personaId) || info.defaultId || (personas[0] && personas[0].id) || '');
+        var chosenName = String(saved.name || (live && info.personaId === chosenId ? info.personaName : '') || '');
+        if (!chosenName) personas.forEach(function(p){ if (String(p.id) === chosenId) chosenName = String(p.name || ''); });
+        personaSel.innerHTML = '';
+        var first = document.createElement('option');
+        first.value = chosenId;
+        first.textContent = (saved.id || live ? '沿用原存档' : '用当前默认') + (chosenName ? '（' + chosenName + '）' : '');
+        personaSel.appendChild(first);
+        personas.forEach(function(p){
+          if (String(p.id) === chosenId) return;
+          var o = document.createElement('option');
+          o.value = String(p.id);
+          o.textContent = String(p.name || p.id);
+          personaSel.appendChild(o);
+        });
+        if (personaRow) personaRow.style.display = '';
+      }).catch(function(){ hideRows([personaRow]); });
       Promise.resolve(typeof opts.targets === 'function' ? opts.targets() : null).then(function(tg){
         var workspaces = (tg && tg.workspaces) || [];
         var presets = (tg && tg.presets) || [];
@@ -1502,6 +1626,24 @@ window.__ModuleLoader__.load({
         var perm = elBody.querySelector('#yp-perm');
         var note = elBody.querySelector('#yp-note');
         var titleEl = elBody.querySelector('#yp-title');
+        var compSel = elBody.querySelector('#yp-comp');
+        var compTh = elBody.querySelector('#yp-comp-th');
+        var compRt = elBody.querySelector('#yp-comp-rt');
+        var personaSel = elBody.querySelector('#yp-persona');
+        var extra = {};
+        var compRow = compSel && compSel.closest ? compSel.closest('.yp-pickrow') : null;
+        if (compSel && (!compRow || compRow.style.display !== 'none') && String(compSel.value || '') !== ''){
+          var c = { templateId: String(compSel.value) };
+          var th = parseRatio(compTh ? compTh.value : '');
+          var rt = parseRatio(compRt ? compRt.value : '');
+          if (th !== null) c.thresholdRatio = th;
+          if (rt !== null) c.retainRatio = rt;
+          extra.compaction = c;
+        }
+        var personaRowEl = personaSel && personaSel.closest ? personaSel.closest('.yp-pickrow') : null;
+        if (personaSel && (!personaRowEl || personaRowEl.style.display !== 'none') && String(personaSel.value || '') !== ''){
+          extra.persona = String(personaSel.value);
+        }
         btn.disabled = true;
         Promise.resolve(opts.resume(
           rec,
@@ -1509,7 +1651,8 @@ window.__ModuleLoader__.load({
           pre ? pre.value : '',
           perm ? perm.value : '',
           note ? note.value : '',
-          titleEl ? titleEl.value : ''
+          titleEl ? titleEl.value : '',
+          extra
         )).then(function(){
           closeLeaf();
           flash('已新建会话，接档信发出去了');
@@ -2003,6 +2146,8 @@ window.__ModuleLoader__.load({
       const existingJob = runningSessions.get(sessionId)
       if (existingJob !== undefined) return pollJob(sessionId, existingJob, opts)
 
+      // 压缩模板/人格跟着存档记下来，下次接档才能沿用原会话的设置。
+      const pluginSettingsPromise = readPluginSettings(sessionId).catch(() => ({}))
       // 接档来的会话要先问清楚：新建一条，还是盖回原来那条。
       let query = `session=${encodeURIComponent(sessionId)}`
       try {
@@ -2017,6 +2162,11 @@ window.__ModuleLoader__.load({
         }
       } catch {
         /* 查不到血缘就当普通会话，直接新建——不能因为这个挡着存档 */
+      }
+
+      const pluginSettings = await pluginSettingsPromise
+      if (pluginSettings && (pluginSettings.compaction || pluginSettings.persona)) {
+        query += `&settings=${encodeURIComponent(JSON.stringify(pluginSettings))}`
       }
 
       if (!opts.silent) {
@@ -2162,6 +2312,8 @@ window.__ModuleLoader__.load({
         preset: item?.agentPreset ? presetLabel({ id: String(item.agentPreset) }) : '',
         wsId: String(item?.workspaceId ?? ''),
         cwd: String(item?.cwd ?? ''),
+        compaction: item?.compaction && typeof item.compaction === 'object' ? item.compaction : null,
+        persona: item?.persona && typeof item.persona === 'object' ? item.persona : null,
         check: item?.briefCheck ?? null,
       }
     }
@@ -2273,13 +2425,17 @@ window.__ModuleLoader__.load({
             if (!response.ok || body?.ok !== true) throw new Error(body?.reason ?? `HTTP ${response.status}`)
             return fetchRecords()
           },
-          resume: async (rec, workspace, preset, permission, note, title) => {
+          resume: async (rec, workspace, preset, permission, note, title, extra = {}) => {
             const payload = { id: rec.id }
             if (workspace) payload.workspace = workspace
             if (preset) payload.preset = preset
             if (permission) payload.permission = permission
             if (String(note ?? '').trim() !== '') payload.note = String(note)
             if (String(title ?? '').trim() !== '') payload.title = String(title).trim()
+            if (extra && extra.compaction && String(extra.compaction.templateId ?? '') !== '') {
+              payload.compaction = extra.compaction
+            }
+            if (extra && String(extra.persona ?? '') !== '') payload.persona = String(extra.persona)
             const result = await api(ROUTE_RESUME, {
               method: 'POST',
               headers: { 'content-type': 'application/json' },
@@ -2289,10 +2445,11 @@ window.__ModuleLoader__.load({
             if (result?.promptFailed === true) {
               setToast(`已新建会话，但存档没发进去。手动粘贴：${rec.t}`)
             } else if (sessionId !== '') {
-              const tail =
-                permission && result?.permissionApplied === ''
-                  ? '（权限没设上，用了 DSH 默认）'
-                  : ''
+              const misses = []
+              if (permission && result?.permissionApplied === '') misses.push('权限没设上，用了 DSH 默认')
+              if (extra && extra.compaction && result?.compactionApplied !== true) misses.push('压缩模板没设上')
+              if (extra && String(extra.persona ?? '') !== '' && result?.personaApplied !== true) misses.push('人格没设上')
+              const tail = misses.length > 0 ? `（${misses.join('；')}）` : ''
               setToast(`已在「${String(result?.title ?? '') || rec.t}」上接档，新会话已带着背景发出去了${tail}`)
               focusSession(uiWorkspace, sessionId)
             } else {

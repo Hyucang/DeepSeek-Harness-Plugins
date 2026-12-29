@@ -56,6 +56,29 @@ function workspaceMainDirectory(registry, workspace) {
   return String((workspace && workspace.path) || '')
 }
 
+/** 压缩模板与人格是会话级设置：存档时记下来，接档时写给新会话。 */
+function normalizeCompactionSettings(value) {
+  if (!value || typeof value !== 'object') return null
+  const templateId = String(value.templateId ?? '').trim()
+  const templateName = String(value.templateName ?? '').trim()
+  const thresholdRatio = Number(value.thresholdRatio)
+  const retainRatio = Number(value.retainRatio)
+  const out = {}
+  if (templateId !== '') out.templateId = templateId
+  if (templateName !== '') out.templateName = templateName
+  if (Number.isFinite(thresholdRatio) && thresholdRatio > 0 && thresholdRatio <= 1) out.thresholdRatio = thresholdRatio
+  if (Number.isFinite(retainRatio) && retainRatio > 0 && retainRatio < 1) out.retainRatio = retainRatio
+  return Object.keys(out).length > 0 ? out : null
+}
+
+function normalizePersonaSetting(value) {
+  const raw = typeof value === 'string' ? { id: value } : value
+  if (!raw || typeof raw !== 'object') return null
+  const id = String(raw.id ?? '').trim()
+  if (id === '') return null
+  return { id, name: String(raw.name ?? '').trim() }
+}
+
 /** 后台整理任务。整理要读完整会话再跑两个子智能体，可能十几分钟，不能靠一条长连接等。 */
 const jobs = new Map()
 /** 哪条会话正在整理：同一会话重复点按钮，返回同一个任务，不重复投递。 */
@@ -1512,6 +1535,9 @@ export function apply(ctx, config) {
     // 标题用 AI 总结出来的那个，比 session-xxx 有信息量。
     // 正文没给一级标题、会话标题又读不出时，宁可用 sessionId，也不要空着或挂个 [object Object]。
     const displayTitle = titleFromBrief(brief, title) || sessionId
+    const incomingSettings = how && how.settings && typeof how.settings === 'object' ? how.settings : {}
+    const compaction = normalizeCompactionSettings(incomingSettings.compaction)
+    const persona = normalizePersonaSetting(incomingSettings.persona)
 
     const archive = {
       id: `arch-${savedAt.toString(36)}-${randomUUID().slice(0, 8)}`,
@@ -1529,6 +1555,8 @@ export function apply(ctx, config) {
       briefSource: briefResult.source,
       briefCheck,
       brief,
+      ...(compaction ? { compaction } : {}),
+      ...(persona ? { persona } : {}),
     }
 
     // 回原档吃掉的那条旧会话：写盘之后要把它的正文 md 挪进备份区。
@@ -1552,6 +1580,15 @@ export function apply(ctx, config) {
           archive.cat = hitting.cat
           archive.seq = Number(hitting.seq) || 0
         }
+        // 这次没采集到（插件暂时没读到）就沿用原档记下的设置，别把它们弄丢。
+        if (!archive.compaction && hitting.compaction) {
+          const keptCompaction = normalizeCompactionSettings(hitting.compaction)
+          if (keptCompaction) archive.compaction = keptCompaction
+        }
+        if (!archive.persona && hitting.persona) {
+          const keptPersona = normalizePersonaSetting(hitting.persona)
+          if (keptPersona) archive.persona = keptPersona
+        }
         // 目标记录和新会话自己的旧记录都清掉：前者被这次覆盖，后者是同一会话的残影。
         const rest = all.filter(
           (item) => item && item.id !== hitting.id && item.sessionId !== sessionId,
@@ -1569,6 +1606,16 @@ export function apply(ctx, config) {
       if (previous && typeof previous.cat === 'string' && previous.cat !== '') {
         archive.cat = previous.cat
         archive.seq = Number(previous.seq) || 0
+      }
+      if (previous) {
+        if (!archive.compaction && previous.compaction) {
+          const keptCompaction = normalizeCompactionSettings(previous.compaction)
+          if (keptCompaction) archive.compaction = keptCompaction
+        }
+        if (!archive.persona && previous.persona) {
+          const keptPersona = normalizePersonaSetting(previous.persona)
+          if (keptPersona) archive.persona = keptPersona
+        }
       }
       const next = [archive, ...all.filter((item) => item && item.sessionId !== sessionId)]
       // 先截断再重排：超出上限丢的是最旧的，别在谱上留一个空号
@@ -1705,6 +1752,80 @@ export function apply(ctx, config) {
     return { ok: false, reason: 'session-not-found' }
   }
 
+  /** 调本机同端口其他插件的 HTTP 接口（压缩模板、人格库都只暴露了这一层）。 */
+  async function callLocalJson(origin, path, params) {
+    if (String(origin) === '' || typeof fetch !== 'function') {
+      return { ok: false, status: 0, reason: '本机接口不可用' }
+    }
+    try {
+      const url = new URL(path, origin)
+      for (const [key, value] of Object.entries(params || {})) {
+        if (value !== undefined && value !== null) url.searchParams.set(key, String(value))
+      }
+      const response = await fetch(url, {
+        method: 'GET',
+        headers: { accept: 'application/json', 'x-dsh-client': '1' },
+        cache: 'no-store',
+      })
+      let body = null
+      try {
+        body = await response.json()
+      } catch {
+        body = null
+      }
+      if (!response.ok || !body || body.ok !== true) {
+        return { ok: false, status: response.status, reason: String(body?.reason ?? `HTTP ${response.status}`) }
+      }
+      return { ok: true, status: response.status, reason: '', body }
+    } catch (error) {
+      return { ok: false, status: 0, reason: String(error?.message ?? error) }
+    }
+  }
+
+  /** 刚建好的会话可能还没登记进 sessions；插件路由要读到它才会收设置。 */
+  async function callLocalJsonWhenSessionReady(origin, path, params) {
+    let sent = await callLocalJson(origin, path, params)
+    for (let attempt = 0; attempt < 10 && !sent.ok && /会话不存在|尚未加载/.test(sent.reason); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 60))
+      sent = await callLocalJson(origin, path, params)
+    }
+    return sent
+  }
+
+  /** 把压缩模板（含触发线、保留线）和人格写到新会话上。失败只告警，不拦接档。 */
+  async function applySessionPlugins(sessionId, compaction, persona, origin) {
+    const result = { compactionApplied: false, personaApplied: false, warnings: [] }
+    if (compaction && (compaction.templateId || compaction.thresholdRatio || compaction.retainRatio)) {
+      const params = { id: sessionId }
+      if (compaction.templateId) params.templateId = compaction.templateId
+      if (Number.isFinite(compaction.thresholdRatio)) params.thresholdRatio = compaction.thresholdRatio
+      if (Number.isFinite(compaction.retainRatio)) params.retainRatio = compaction.retainRatio
+      let sent = await callLocalJsonWhenSessionReady(origin, '/compaction-zh/session/set', params)
+      // 原模板可能已经被删了：模板带不过去就别连触发线、保留线一起丢。
+      if (!sent.ok && params.templateId && /模板不存在/.test(sent.reason)) {
+        delete params.templateId
+        sent = await callLocalJsonWhenSessionReady(origin, '/compaction-zh/session/set', params)
+      }
+      result.compactionApplied = sent.ok
+      if (!sent.ok) {
+        result.warnings.push(`压缩模板没设上：${sent.reason}`)
+        console.warn('[session-archive] 压缩模板没设上', sent.reason)
+      }
+    }
+    if (persona && persona.id) {
+      const sent = await callLocalJsonWhenSessionReady(origin, '/persona-library/select', {
+        id: sessionId,
+        persona: persona.id,
+      })
+      result.personaApplied = sent.ok
+      if (!sent.ok) {
+        result.warnings.push(`人格没设上：${sent.reason}`)
+        console.warn('[session-archive] 人格没设上', sent.reason)
+      }
+    }
+    return result
+  }
+
   async function resumeArchive(id, workspaceOverride, presetOverride, extra = {}) {
     const all = await readArchives()
     const archive = all.find((item) => item && item.id === id)
@@ -1734,6 +1855,9 @@ export function apply(ctx, config) {
     }
     // 用户在面板上选的优先；没选就沿用原会话的预设。
     const presetId = String(presetOverride ?? '').trim() || String(archive.agentPreset ?? '').trim()
+    // 压缩模板（含触发线、保留线）和人格：面板上选的优先，没选就沿用原存档记下的。
+    const compaction = normalizeCompactionSettings(extra.compaction) || normalizeCompactionSettings(archive.compaction)
+    const personaSetting = normalizePersonaSetting(extra.persona) || normalizePersonaSetting(archive.persona)
 
     const base = {}
     if (workspaceId !== '') base.workspaceId = workspaceId
@@ -1797,6 +1921,15 @@ export function apply(ctx, config) {
       }
     }
 
+    // 压缩设置和人格也要在第一条消息之前落到会话上，否则第一轮还按默认值跑。
+    // 失败不拦接档：会话已经建好了，顶多这两项用默认。
+    const pluginApplied = await applySessionPlugins(
+      sessionId,
+      compaction,
+      personaSetting,
+      String(extra.origin ?? '').trim(),
+    )
+
     // 交接书 + 这次的新需求：一条消息发进去，AI 一上来就同时有背景和任务。
     const note = String(extra.note ?? '').trim()
     const brief = String(archive.brief ?? '')
@@ -1829,6 +1962,9 @@ export function apply(ctx, config) {
           promptFailed: true,
           detail: String(error?.message ?? error),
           permissionApplied: permission.ok === true ? permission.permission : '',
+          compactionApplied: pluginApplied.compactionApplied,
+          personaApplied: pluginApplied.personaApplied,
+          pluginWarnings: pluginApplied.warnings,
         }
       }
     }
@@ -1842,6 +1978,9 @@ export function apply(ctx, config) {
       sessionId,
       title: String(extra.title ?? '').trim() || archive.title,
       permissionApplied: permission.ok === true ? permission.permission : '',
+      compactionApplied: pluginApplied.compactionApplied,
+      personaApplied: pluginApplied.personaApplied,
+      pluginWarnings: pluginApplied.warnings,
       withNote: note !== '',
     }
   }
@@ -1884,6 +2023,8 @@ export function apply(ctx, config) {
                 cwd: item.cwd,
                 workspaceId: item.workspaceId,
                 agentPreset: item.agentPreset,
+                compaction: item.compaction ?? null,
+                persona: item.persona ?? null,
                 savedAt: item.savedAt,
                 cat: typeof item.cat === 'string' ? item.cat : '',
                 seq: Number(item.seq) || 0,
@@ -1953,7 +2094,16 @@ export function apply(ctx, config) {
 
           inflight.set(sessionId, jobId)
 
-          saveArchive(sessionId, params.get('title') ?? '', { mode, targetId })
+          let settings = null
+          const rawSettings = params.get('settings') ?? ''
+          if (rawSettings !== '') {
+            try {
+              settings = JSON.parse(rawSettings)
+            } catch {
+              settings = null
+            }
+          }
+          saveArchive(sessionId, params.get('title') ?? '', { mode, targetId, settings })
             .then((result) => {
               if (inflight.get(sessionId) === jobId) inflight.delete(sessionId)
               const job = jobs.get(jobId)
@@ -2157,6 +2307,11 @@ export function apply(ctx, config) {
                 permission: req.method === 'POST' ? body.permission ?? '' : params.get('permission') ?? '',
                 note: req.method === 'POST' ? body.note ?? '' : params.get('note') ?? '',
                 title: req.method === 'POST' ? body.title ?? '' : params.get('title') ?? '',
+                compaction: req.method === 'POST' ? body.compaction : undefined,
+                persona: req.method === 'POST' ? body.persona : undefined,
+                origin: typeof req.headers?.host === 'string' && req.headers.host !== ''
+                  ? `http://${req.headers.host}`
+                  : '',
               },
             )
             sendJson(res, result.ok ? 200 : 409, result)

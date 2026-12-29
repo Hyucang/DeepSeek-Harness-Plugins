@@ -989,6 +989,75 @@ check('标题留空从正文首行取', noTitle.body.archive?.title === '只有�
 const afterList = await call('/session-archive/list', '', mapN)
 check('两条都进了列表', afterList.body.archives?.length === 2, String(afterList.body.archives?.length))
 
+console.log('\n[12] 存档记下压缩模板/人格，接档带到新会话')
+const settingsMap = makeHost({
+  sessionController: {
+    async create() {
+      return { sessionId: 's-settings-created' }
+    },
+    async prompt(options) {
+      if (String(options?.content?.[0]?.text ?? '').includes('项目交接整理任务')) {
+        await writeFakeBrief(String(options.sessionId ?? ''))
+      }
+    },
+    async list() {
+      return { items: [] }
+    },
+  },
+})
+const savedSettings = await saveAndWait('s-settings', settingsMap, `&settings=${encodeURIComponent(JSON.stringify({
+  compaction: { templateId: 'compact-zh', templateName: '记忆索引', thresholdRatio: 0.8, retainRatio: 0.16 },
+  persona: { id: 'p-general', name: '全能工作助理' },
+}))}`)
+check('带设置的存档跑完', savedSettings.job?.state === 'done', `${savedSettings.job?.state} / ${savedSettings.job?.error}`)
+const settingsArchiveId = String(savedSettings.job?.archive?.id ?? '')
+check('存档记下压缩模板和两条线', savedSettings.job?.archive?.compaction?.templateId === 'compact-zh'
+  && savedSettings.job?.archive?.compaction?.thresholdRatio === 0.8
+  && savedSettings.job?.archive?.compaction?.retainRatio === 0.16, JSON.stringify(savedSettings.job?.archive?.compaction))
+check('存档记下人格', savedSettings.job?.archive?.persona?.id === 'p-general', JSON.stringify(savedSettings.job?.archive?.persona))
+const settingsList = await call('/session-archive/list', '', settingsMap)
+check('列表把设置带给前端', settingsList.body.archives?.[0]?.compaction?.templateId === 'compact-zh'
+  && settingsList.body.archives?.[0]?.persona?.name === '全能工作助理', JSON.stringify(settingsList.body.archives?.[0]))
+
+const pluginCalls = []
+const realFetch = globalThis.fetch
+globalThis.fetch = async (url) => {
+  const parsed = new URL(String(url))
+  pluginCalls.push({ path: parsed.pathname, params: Object.fromEntries(parsed.searchParams) })
+  return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } })
+}
+try {
+  const resumedSettings = await call('/session-archive/resume', '', settingsMap, {
+    id: settingsArchiveId,
+    compaction: { templateId: 'compact-zh', thresholdRatio: 0.75, retainRatio: 0.2 },
+    persona: 'p-general',
+  })
+  check('带设置接档 200', resumedSettings.status === 200, JSON.stringify(resumedSettings.body))
+  const compCall = pluginCalls.find((entry) => entry.path === '/compaction-zh/session/set')
+  check('压缩模板写到新会话', compCall?.params?.id === 's-settings-created'
+    && compCall?.params?.templateId === 'compact-zh'
+    && compCall?.params?.thresholdRatio === '0.75'
+    && compCall?.params?.retainRatio === '0.2', JSON.stringify(compCall))
+  const personaCall = pluginCalls.find((entry) => entry.path === '/persona-library/select')
+  check('人格写到新会话', personaCall?.params?.id === 's-settings-created'
+    && personaCall?.params?.persona === 'p-general', JSON.stringify(personaCall))
+  check('返回里标了都设上了', resumedSettings.body.compactionApplied === true && resumedSettings.body.personaApplied === true, JSON.stringify(resumedSettings.body))
+
+  pluginCalls.length = 0
+  const fallbackSettings = await call('/session-archive/resume', '', settingsMap, { id: settingsArchiveId })
+  check('没传设置时沿用原存档的压缩设置',
+    pluginCalls.some((entry) => entry.path === '/compaction-zh/session/set'
+      && entry.params.templateId === 'compact-zh'
+      && entry.params.thresholdRatio === '0.8'
+      && entry.params.retainRatio === '0.16'), JSON.stringify(pluginCalls))
+  check('没传设置时沿用原存档的人格',
+    pluginCalls.some((entry) => entry.path === '/persona-library/select' && entry.params.persona === 'p-general'),
+    JSON.stringify(pluginCalls))
+  check('沿用成功也标了设上', fallbackSettings.body.compactionApplied === true && fallbackSettings.body.personaApplied === true, JSON.stringify(fallbackSettings.body))
+} finally {
+  globalThis.fetch = realFetch
+}
+
 await rm(sandbox, { recursive: true, force: true })
 
 if (failures > 0) {
