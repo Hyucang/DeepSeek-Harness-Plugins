@@ -1,0 +1,5 @@
+# 需求箱：按插件记录功能想法和问题。
+# 数据默认在 DSH 数据目录的 plugin-requests/ 下；个人要换位置在 profile 的 cordis.patch.yml 里覆盖 dataDir / profilePackage。
+- insert:
+    - id: plugin-requests
+      name: '@local/plugin-requests'
