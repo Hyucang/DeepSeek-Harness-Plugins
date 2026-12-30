@@ -7,13 +7,16 @@
  *  2) 提供删除会话的 HTTP 入口（webServer 只收 GET，所以用 GET + 自定义头防误触发）。
  *  3) 删除会话：先归档（持久化的隐藏标记，防列表重建时复活），再删数据；
  *     「小任务」工作区额外连会话文件夹一起删。
+ *  4) 删除成功后清掉官方接口不管的残留：回退快照、投影缓存，
+ *     以及不再被任何其他会话引用的附件。
  *
- * 会话的 header.cwd 必须留在工作区根 —— 归属判定是精确相等
- * （candidateMatches: sessionPaths.get(id) === path），改成子目录会让会话消失。
+ * 0.4 起工作区不再按目录判定归属：由工作区自己的 sessionIds 决定，
+ * 新版本主目录要问 workspaceRegistry.environments.mainDirectory()。
  */
-import { mkdir, readdir, rm, stat } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { zstdDecompressSync } from 'node:zlib'
 
 /** 只有这个工作区做「一会话一文件夹」。默认放用户目录下，个人机器可用配置 smallTaskRoot 覆盖。 */
 const DEFAULT_SMALL_TASK_ROOT = join(homedir(), 'DeepSeek工作区', '小任务')
@@ -23,6 +26,47 @@ const CONFIG_ROUTE = '/workspace-enhance/config'
 
 function normalizePath(value) {
   return resolve(String(value)).toLowerCase()
+}
+
+/** 当前机器的 DSH 数据目录；测试可用 DSH_HOME 指向临时目录。 */
+function dshHome() {
+  const overridden = String(process.env.DSH_HOME || '').trim()
+  return overridden !== '' ? resolve(overridden) : join(homedir(), '.dsh')
+}
+
+/** 0.4 起 Workspace 不再带 path，主目录要问它的默认环境；旧版的 path 留作兜底。 */
+function workspaceMainDirectory(registry, workspace) {
+  try {
+    const envs = registry && registry.environments
+    if (workspace && typeof workspace.defaultEnvironmentId === 'string'
+      && envs && typeof envs.mainDirectory === 'function') {
+      return envs.mainDirectory(workspace.defaultEnvironmentId)
+    }
+  } catch {
+    /* 退回旧字段 */
+  }
+  return String((workspace && workspace.path) || '')
+}
+
+/** 按默认环境主目录找「小任务」工作区。 */
+async function findWorkspaceByDirectory(registry, directory) {
+  if (registry === undefined || registry === null) return undefined
+  try {
+    if (typeof registry.resolveByPath === 'function') {
+      const hit = await registry.resolveByPath(directory)
+      if (hit !== undefined && hit !== null) return hit
+    }
+  } catch {
+    /* 退回列表比较 */
+  }
+  const target = normalizePath(directory)
+  let items = []
+  try {
+    items = typeof registry.list === 'function' ? registry.list() : []
+  } catch {
+    items = []
+  }
+  return (items || []).find((item) => normalizePath(workspaceMainDirectory(registry, item)) === target)
 }
 
 /** 日期 + 会话号前 4 位。 */
@@ -116,8 +160,9 @@ async function removeSessionData(sessionId, knownLocation) {
 }
 
 /**
- * 收集一个会话名下所有的子代理会话（可能还有孙会话）。
- * 依据持久化快照 header.parentSession，不靠目录名猜。
+ * 收集一个会话名下会随它一起被删除的子会话（子代理、侧边会话，含孙会话）。
+ * 依据持久化快照 header.parentSession，不靠目录名猜；只跟官方删除集合同样的
+ * origin 类型，普通分叉（fork）、回退（rewind）出来的会话不算在内。
  */
 async function collectDescendants(ctx, sessionId) {
   const persistence = typeof ctx.get === 'function' ? ctx.get('sessionPersistence') : undefined
@@ -134,6 +179,7 @@ async function collectDescendants(ctx, sessionId) {
     const parent = header?.parentSession
     const id = header?.id
     if (typeof parent !== 'string' || typeof id !== 'string') continue
+    if (header?.origin !== 'subagent' && header?.origin !== 'side') continue
     if (!byParent.has(parent)) byParent.set(parent, [])
     byParent.get(parent).push({ id, location: snapshot?.location?.path })
   }
@@ -150,6 +196,46 @@ async function collectDescendants(ctx, sessionId) {
     }
   }
   return found
+}
+
+/**
+ * 把一条还驻留在内存里的会话 Agent 释放掉（删除前用）。
+ *
+ * DSH 0.4 官方的 workspaceRegistry.deleteSession 只会让正在跑的回复停下来
+ * （workspace/session-stop 里 agent 的监听只 cancel 运行中的 turn），不会
+ * 释放「点开看过、现在空闲」的常驻 Agent；常驻 Agent 一直占着会话的写句柄，
+ * 官方删除就会抛 SessionAlreadyOwnedError（already owned by an active
+ * write handle）。正常收尾用的 AgentHandle.dispose 被上层丢掉了，官方也
+ * 没有按 id 释放 Agent 的接口，所以这里按 Agent 生命周期自己的顺序补一遍：
+ * 停任务 → 等空闲 → 释放 Agent 作用域 → 关会话写句柄 → 从 agents / sessions
+ * 两张活表里摘掉。只对空闲 Agent 做，运行中的交给调用方拒绝。
+ */
+export async function releaseLiveSessionAgent(ctx, sessionId) {
+  const getService = (name) => (typeof ctx?.get === 'function' ? ctx.get(name) : undefined)
+  const agents = getService('agents')
+  const agent = agents?.get?.(sessionId)
+  if (agent === undefined || agent === null) return { live: false, released: false }
+  if (agent.status === 'running') return { live: true, released: false, reason: 'running' }
+  try {
+    if (typeof agent.cancel === 'function') agent.cancel({ kind: 'disposed' }, { keepInbox: true })
+    if (typeof agent.whenIdle === 'function') await agent.whenIdle()
+    if (typeof agent.scope?.dispose === 'function') await agent.scope.dispose()
+    const data = agent.session?.data
+    if (data !== undefined && data !== null && typeof data.close === 'function') await data.close()
+    const agentEntry = agents?.store?.get?.(sessionId)
+    if (agentEntry !== undefined && typeof agents.detachEntered === 'function') {
+      agents.detachEntered(agentEntry)
+    }
+    const sessions = getService('sessions')
+    const sessionEntry = sessions?.store?.get?.(sessionId)
+    if (sessionEntry !== undefined && typeof sessionEntry.detach === 'function') sessionEntry.detach()
+    const stillLive = agents?.get?.(sessionId) !== undefined || sessions?.get?.(sessionId) !== undefined
+    return { live: true, released: !stillLive, ...(stillLive ? { reason: 'still-live' } : {}) }
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    console.warn('[workspace-enhance] 释放常驻会话失败：', sessionId, error)
+    return { live: true, released: false, reason: 'release-failed', detail }
+  }
 }
 
 /** 小任务工作区：按会话号前缀找到并删除对应文件夹。 */
@@ -172,39 +258,201 @@ async function removeSessionFolder(sessionId, root) {
   return undefined
 }
 
+/** 读一份持久化会话快照的原始日志文本；支持 zstd 压缩和旧版纯文本。 */
+async function snapshotLogText(snapshot) {
+  const file = snapshot && snapshot.location && snapshot.location.path
+  if (typeof file !== 'string' || file === '') return undefined
+  let bytes
+  try {
+    bytes = await readFile(file)
+  } catch {
+    return undefined
+  }
+  try {
+    return zstdDecompressSync(bytes).toString('utf8')
+  } catch {
+    return bytes.toString('utf8')
+  }
+}
+
+/** 收集这些会话的原始日志里引用过的附件哈希（只认 sha256:... 形式的引用）。 */
+export async function collectAttachmentHashes(ctx, sessionIds) {
+  const hashes = new Set()
+  const persistence = typeof ctx?.get === 'function' ? ctx.get('sessionPersistence') : undefined
+  if (persistence === undefined || typeof persistence.list !== 'function') return hashes
+  let snapshots
+  try {
+    snapshots = await persistence.list()
+  } catch {
+    return hashes
+  }
+  const wanted = new Set(sessionIds.map(String))
+  for (const snapshot of snapshots || []) {
+    if (!wanted.has(String(snapshot?.header?.id))) continue
+    const text = await snapshotLogText(snapshot)
+    if (text === undefined) continue
+    for (const match of text.matchAll(/sha256:([0-9a-f]{64})/g)) hashes.add(match[1])
+  }
+  return hashes
+}
+
+/** 现在还留在磁盘上的会话日志里，是否还有会话引用这些附件。读不到任何一份日志时 complete=false。 */
+async function referencedAttachmentHashes(ctx, candidates) {
+  const referenced = new Set()
+  if (candidates.size === 0) return { referenced, complete: true }
+  const persistence = typeof ctx?.get === 'function' ? ctx.get('sessionPersistence') : undefined
+  if (persistence === undefined || typeof persistence.list !== 'function') return { referenced, complete: false }
+  let snapshots
+  try {
+    snapshots = await persistence.list()
+  } catch {
+    return { referenced, complete: false }
+  }
+  let complete = true
+  for (const snapshot of snapshots || []) {
+    const file = snapshot && snapshot.location && snapshot.location.path
+    if (typeof file !== 'string' || file === '') continue
+    let bytes
+    try {
+      bytes = await readFile(file)
+    } catch {
+      complete = false
+      continue
+    }
+    let text
+    try {
+      text = zstdDecompressSync(bytes).toString('utf8')
+    } catch {
+      text = bytes.toString('utf8')
+    }
+    for (const match of text.matchAll(/sha256:([0-9a-f]{64})/g)) {
+      if (candidates.has(match[1])) referenced.add(match[1])
+    }
+  }
+  return { referenced, complete }
+}
+
+/** 删除被删会话独有的回退快照。 */
+async function removeRewindSnapshots(sessionIds) {
+  const removed = []
+  const base = join(dshHome(), 'rewind-snapshots')
+  for (const id of sessionIds) {
+    const dir = join(base, String(id))
+    try {
+      await stat(dir)
+    } catch {
+      continue
+    }
+    try {
+      await rm(dir, { recursive: true, force: true })
+      removed.push(dir)
+    } catch (error) {
+      console.warn('[workspace-enhance] 删除回退快照失败：', dir, error)
+    }
+  }
+  return removed
+}
+
+/** 删除被删会话的投影缓存（带 session- 前缀和裸 uuid 两种命名都试）。 */
+async function removeProjectionCaches(sessionIds) {
+  const removed = []
+  const base = join(dshHome(), 'storages', 'session_projcache', 'sessions')
+  for (const id of sessionIds) {
+    const bare = String(id).replace(/^session-/i, '')
+    for (const name of new Set([`${String(id)}.json`, `${bare}.json`])) {
+      const file = join(base, name)
+      try {
+        await stat(file)
+      } catch {
+        continue
+      }
+      try {
+        await rm(file, { force: true })
+        removed.push(file)
+      } catch (error) {
+        console.warn('[workspace-enhance] 删除投影缓存失败：', file, error)
+      }
+    }
+  }
+  return removed
+}
+
+/** 删除附件对象和文件别名；只接收已确认没有其他会话引用的哈希。 */
+async function removeAttachmentObjects(hashes) {
+  const removed = []
+  const root = join(dshHome(), 'attachments', 'v1')
+  for (const hash of hashes) {
+    const prefix = hash.slice(0, 2)
+    for (const file of [
+      join(root, 'objects', prefix, hash),
+      join(root, 'file-objects', prefix, hash),
+    ]) {
+      try {
+        await stat(file)
+      } catch {
+        continue
+      }
+      try {
+        await rm(file, { force: true })
+        removed.push(file)
+      } catch (error) {
+        console.warn('[workspace-enhance] 删除附件失败：', file, error)
+      }
+    }
+    const aliasDir = join(root, 'files', prefix, hash)
+    try {
+      await stat(aliasDir)
+    } catch {
+      continue
+    }
+    try {
+      await rm(aliasDir, { recursive: true, force: true })
+      removed.push(aliasDir)
+    } catch (error) {
+      console.warn('[workspace-enhance] 删除附件别名失败：', aliasDir, error)
+    }
+  }
+  return removed
+}
+
+/**
+ * 官方删除会话后，清掉官方不管的残留：回退快照、投影缓存，以及不再被其他会话引用的附件。
+ * 任何一步失败只记日志，不改变「会话已删除」的结果。
+ */
+export async function cleanupDeletedSessionResidue(ctx, sessionIds, candidateHashes) {
+  const result = { rewindSnapshots: [], projectionCaches: [], attachments: [], attachmentsSkipped: false }
+  const ids = [...new Set(sessionIds.map(String))]
+  if (ids.length === 0) return result
+  result.rewindSnapshots = await removeRewindSnapshots(ids)
+  result.projectionCaches = await removeProjectionCaches(ids)
+  if (candidateHashes && candidateHashes.size > 0) {
+    let referenced
+    let complete
+    try {
+      ({ referenced, complete } = await referencedAttachmentHashes(ctx, candidateHashes))
+    } catch (error) {
+      console.warn('[workspace-enhance] 检查附件引用失败，跳过附件清理：', error)
+      return { ...result, attachmentsSkipped: true }
+    }
+    if (!complete) {
+      console.warn('[workspace-enhance] 有会话日志读取失败，跳过附件清理以免误删')
+      return { ...result, attachmentsSkipped: true }
+    }
+    const unused = new Set([...candidateHashes].filter((hash) => !referenced.has(hash)))
+    if (unused.size > 0) result.attachments = await removeAttachmentObjects(unused)
+  }
+  return result
+}
+
 export function apply(ctx, config) {
   const configuredRoot = config && typeof config.smallTaskRoot === 'string' ? config.smallTaskRoot.trim() : ''
   const smallTaskRoot = resolve(configuredRoot || DEFAULT_SMALL_TASK_ROOT)
   const smallTaskNormalized = normalizePath(smallTaskRoot)
-  // ── 0) 让「子目录里的会话」也算作父工作区的成员 ─────────────
+  // ── 0) 会话归属不再按目录判定（0.4 workspace v3）─────────────
   //
-  // 默认判定是 cwd 精确等于工作区路径（candidateMatches），所以子代理会话
-  // （cwd 继承父会话的子文件夹）登记的瞬间会被 prune 掉，掉进「未分组」。
-  // 这里把判定放宽成「cwd 等于工作区路径，或落在它下面」。
-  ctx.inject(['workspaceRegistry'], (scope) => {
-    const registry = typeof scope.get === 'function' ? scope.get('workspaceRegistry') : undefined
-    const host = registry?.host
-    if (host === undefined || typeof host.candidateMatches !== 'function') {
-      console.warn('[workspace-enhance] workspaceRegistry.host 不可用，子目录归属未放宽')
-      return
-    }
-    scope.effect(() => {
-      const original = host.candidateMatches
-      const patched = function patchedCandidateMatches(id, path) {
-        if (original.call(this, id, path)) return true
-        const cwd = host.sessionPaths?.get?.(id)
-        if (typeof cwd !== 'string' || cwd === '') return false
-        const base = String(path).replace(/[\\/]+$/, '').toLowerCase()
-        const target = String(cwd).replace(/[\\/]+$/, '').toLowerCase()
-        return target.startsWith(base + '\\')
-      }
-      host.candidateMatches = patched
-      console.log('[workspace-enhance] 已放宽工作区归属：子目录也算父工作区')
-      return () => {
-        if (host.candidateMatches === patched) host.candidateMatches = original
-      }
-    }, 'workspace-enhance: candidate matches')
-  })
+  // 旧版覆写 workspaceRegistry.host.candidateMatches，把子目录里的会话算进父工作区；
+  // 0.4 已没有 host/candidateMatches，归属只看工作区自己的 sessionIds。下面
+  // attachToSmallTask() 会在 agent/created 时显式登记，不再需要那段私有补丁。
 
   // ── 1) 每个会话一个文件夹 ────────────────────────────────
   ctx.inject(['workingDirectory'], (scope) => {
@@ -218,15 +466,24 @@ export function apply(ctx, config) {
     async function attachToSmallTask(sessionId) {
       const registry = typeof ctx.get === 'function' ? ctx.get('workspaceRegistry') : undefined
       if (registry === undefined) return
-      const workspace = registry
-        .list()
-        .find((item) => normalizePath(item.path ?? '') === smallTaskNormalized)
-      if (workspace === undefined || typeof workspace.mutate !== 'function') return
-      await workspace.mutate((record) =>
-        record.sessionIds.includes(sessionId)
-          ? record
-          : { ...record, sessionIds: [sessionId, ...record.sessionIds] },
-      )
+      const workspace = await findWorkspaceByDirectory(registry, smallTaskRoot)
+      if (workspace === undefined) return
+      if (Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(sessionId)) return
+      try {
+        if (typeof workspace.attachSession === 'function') {
+          await workspace.attachSession(sessionId)
+          return
+        }
+        if (typeof workspace.mutate === 'function') {
+          await workspace.mutate((record) =>
+            record.sessionIds.includes(sessionId)
+              ? record
+              : { ...record, sessionIds: [sessionId, ...record.sessionIds] },
+          )
+        }
+      } catch (error) {
+        console.warn('[workspace-enhance] 会话登记进小任务失败：', error)
+      }
     }
 
     scope.effect(
@@ -286,6 +543,86 @@ export function apply(ctx, config) {
         return { ok: false, reason: 'running' }
       }
 
+      // DSH 0.4 起官方提供 deleteSession：会先停活动、等写锁释放、连同子会话一起删。
+      // 小任务归属必须在删除前判断，官方删除会立刻清掉 registry 里的记录。
+      if (registry !== undefined && typeof registry.deleteSession === 'function') {
+        const descendants = await collectDescendants(ctx, sessionId)
+        const deletionIds = [sessionId, ...descendants.map((child) => child.id)]
+        // 任何一个成员还在跑都拒绝，交给用户先停任务；只看过、空闲的成员下面释放。
+        for (const id of deletionIds) {
+          if (agents?.get?.(id)?.status === 'running') return { ok: false, reason: 'running' }
+        }
+        // 官方 deleteSession 不会释放点开看过的常驻 Agent（只 cancel 运行中的 turn），
+        // 常驻 Agent 占着写句柄会让官方删除报 SessionAlreadyOwnedError；先释放掉。
+        const released = []
+        for (const id of deletionIds) {
+          const outcome = await releaseLiveSessionAgent(ctx, id)
+          if (outcome.live && !outcome.released) {
+            return {
+              ok: false,
+              reason: outcome.reason === 'running' ? 'running' : 'release-failed',
+              ...(outcome.detail === undefined ? {} : { detail: outcome.detail }),
+              sessionId: id,
+            }
+          }
+          if (outcome.released) released.push(id)
+        }
+        // 官方删除前先收集这些会话日志里引用过的附件哈希；日志删掉后就来不及了。
+        const attachmentHashes = await collectAttachmentHashes(ctx, deletionIds)
+        let isSmallTask = false
+        try {
+          for (const workspace of registry.list()) {
+            if (!workspace.sessionIds.includes(sessionId)) continue
+            if (normalizePath(workspaceMainDirectory(registry, workspace)) === smallTaskNormalized) isSmallTask = true
+            break
+          }
+        } catch {
+          /* 归属判断失败不影响删除 */
+        }
+        let deleted
+        try {
+          deleted = await registry.deleteSession(sessionId)
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error)
+          console.warn('[workspace-enhance] 官方删除会话失败：', error)
+          return { ok: false, reason: 'delete-failed', detail }
+        }
+        const removedPaths = []
+        if (isSmallTask) {
+          try {
+            const folder = await removeSessionFolder(sessionId, smallTaskRoot)
+            if (folder !== undefined) removedPaths.push(folder)
+          } catch (error) {
+            console.warn('[workspace-enhance] 删除会话文件夹失败：', error)
+          }
+        }
+        const gone = Array.isArray(deleted) && deleted.length > 0 ? deleted : [sessionId]
+        for (const id of gone) {
+          try {
+            ctx.emit('api-session/removed', id)
+          } catch {
+            /* 忽略 */
+          }
+        }
+        const cleanupIds = [...new Set([...deletionIds, ...gone.map((id) => String(id))])]
+        let cleanup
+        try {
+          cleanup = await cleanupDeletedSessionResidue(ctx, cleanupIds, attachmentHashes)
+        } catch (error) {
+          console.warn('[workspace-enhance] 清理会话残留失败（会话本身已删除）：', error)
+        }
+        return {
+          ok: true,
+          reason: 'deleted',
+          scopedToFolder: isSmallTask,
+          hidden: true,
+          released,
+          descendants: descendants.map((child) => child.id),
+          removed: removedPaths,
+          cleanup,
+        }
+      }
+
       const removed = []
 
       // 1) 先把会话归档 —— 这是唯一能拦住「删了又回来」的持久化标记。
@@ -308,6 +645,8 @@ export function apply(ctx, config) {
       // 0) 先收集子代理会话。它们也是独立会话（日志里带 parentSession），
       //    只删父会话会在磁盘上留下孤儿目录。
       const descendants = await collectDescendants(ctx, sessionId)
+      const deletionIds = [sessionId, ...descendants.map((child) => child.id)]
+      const attachmentHashes = await collectAttachmentHashes(ctx, deletionIds)
 
       let hidden = false
       if (registry !== undefined && typeof registry.archiveSession === 'function') {
@@ -365,7 +704,7 @@ export function apply(ctx, config) {
       if (registry !== undefined) {
         for (const workspace of registry.list()) {
           if (!workspace.sessionIds.includes(sessionId)) continue
-          if (normalizePath(workspace.path ?? '') === smallTaskNormalized) isSmallTask = true
+          if (normalizePath(workspaceMainDirectory(registry, workspace)) === smallTaskNormalized) isSmallTask = true
           break
         }
       }
@@ -387,6 +726,12 @@ export function apply(ctx, config) {
         /* 忽略 */
       }
 
+      let cleanup
+      try {
+        cleanup = await cleanupDeletedSessionResidue(ctx, deletionIds, attachmentHashes)
+      } catch (error) {
+        console.warn('[workspace-enhance] 清理会话残留失败（会话本身已删除）：', error)
+      }
       return {
         ok: true,
         reason: 'deleted',
@@ -394,6 +739,7 @@ export function apply(ctx, config) {
         hidden,
         descendants: descendants.map((child) => child.id),
         removed,
+        cleanup,
       }
     }
 
@@ -406,7 +752,7 @@ export function apply(ctx, config) {
             sendJson(res, 403, { ok: false, reason: 'forbidden-host' })
             return
           }
-          sendJson(res, 200, { ok: true, smallTaskRoot })
+          sendJson(res, 200, { ok: true, smallTaskRoot, releaseLiveAgent: true })
         },
       })
       const dispose = webServer.register({

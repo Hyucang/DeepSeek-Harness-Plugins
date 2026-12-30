@@ -270,11 +270,15 @@ window.__ModuleLoader__.load({
               window.alert('该会话正在运行，请先停止任务再删除。');
               return;
             }
+            if (result?.reason === 'release-failed') {
+              window.alert('这条会话还被 DSH 占着（点开看过的会话会常驻内存），没能释放。请重启 DSH 后再删。');
+              return;
+            }
             if (result?.reason === 'log-locked') {
               window.alert('会话日志文件被占用，没能删掉。请重启 DSH 后再删。');
               return;
             }
-            window.alert(`删除失败：${result?.reason ?? '未知原因'}`);
+            window.alert(`删除失败：${result?.reason ?? '未知原因'}${result?.detail ? `\n${result.detail}` : ''}`);
           } catch (error) {
             console.warn('[workspace-enhance] 删除请求失败：', error);
             window.alert('删除请求失败，请重试。');
