@@ -33,6 +33,8 @@ window.__ModuleLoader__.load({
       shortcutShow: '回到八卦盘',
       running: '正在运行',
       waiting: '等待你回复',
+      pinSeat: '固定到八卦位',
+      unpinSeat: '解除固定',
       workspace: '工作区',
       wsHint: '左键在这里新开一条会话，右键是它的菜单',
       actRunning: '执行中',
@@ -102,6 +104,8 @@ window.__ModuleLoader__.load({
       shortcutShow: 'Back to the Bagua disk',
       running: 'Running',
       waiting: 'Waiting for you',
+      pinSeat: 'Pin to trigram seat',
+      unpinSeat: 'Unpin from trigram seat',
       workspace: 'Workspace',
       wsHint: 'Left click starts a session here; right click opens its menu',
       actRunning: 'Working',
@@ -528,7 +532,7 @@ window.__ModuleLoader__.load({
 
     const DISK_URL = '/workbench/disk.js';
     /** 盘脚本的版本号：每次改盘都改这里，浏览器就不会拿旧缓存。 */
-    const DISK_REV = '2026-12-29a03';
+    const DISK_REV = '2026-12-30a02';
     let diskApiPromise = null;
 
     /** Load the plain browser script once; it registers `window.DshDisk`. */
@@ -1828,6 +1832,13 @@ window.__ModuleLoader__.load({
           (right.sessionIds || []).length - (left.sessionIds || []).length)[0];
       }, [workspaces]);
 
+      /** 十二支上放的工作区按 id 认；找不到就当这一支空着。 */
+      const wsById = useCallback((id) => {
+        if (id === undefined || id === null) return null;
+        for (const ws of workspaces) if (String(ws.id) === String(id)) return ws;
+        return null;
+      }, [workspaces]);
+
       const onHover = useCallback((payload, point) => {
         if (payload.kind === 'taiji') {
           const act = typeof payload.act === 'string' ? payload.act : '';
@@ -1878,8 +1889,14 @@ window.__ModuleLoader__.load({
           setTip({ kind: 'workspace', x: point.x, y: point.y, title: ws.name, hint: t('wsHint') });
           return;
         }
+        if (payload.kind === 'zhiws') {
+          const ws = wsById(payload.id);
+          if (!ws) { setTip(null); return; }
+          setTip({ kind: 'workspace', x: point.x, y: point.y, title: ws.name, hint: t('wsHint') });
+          return;
+        }
         setTip(null);
-      }, [byId, workspaceBySession, statuses, projections, visibleRows, t, wsOfQuadrant]);
+      }, [byId, workspaceBySession, statuses, projections, visibleRows, t, wsOfQuadrant, wsById]);
 
       const onLeave = useCallback(() => setTip(null), []);
 
@@ -1913,6 +1930,12 @@ window.__ModuleLoader__.load({
           if (ws && typeof props.startSession === 'function') props.startSession(ws.id);
           return;
         }
+        if (payload.kind === 'zhiws') {
+          /* 十二支也放工作区：和四象一样，左键在它下面新开一条会话 */
+          const ws = wsById(payload.id);
+          if (ws && typeof props.startSession === 'function') props.startSession(ws.id);
+          return;
+        }
         if (payload.kind === 'session') {
           /* 盘上留下的 id 万一已经不在册（删了、归档了），不开一个空白页出来 */
           if (byId[payload.id]) openSession(payload.id);
@@ -1924,7 +1947,7 @@ window.__ModuleLoader__.load({
           members.sort((left, right) => rankOf(left) - rankOf(right) || (right.updatedAt || 0) - (left.updatedAt || 0));
           if (members.length > 0) openSession(members[0].id);
         }
-      }, [byId, visibleRows, rankOf, openSession, openPanel, wsOfQuadrant, props]);
+      }, [byId, visibleRows, rankOf, openSession, openPanel, wsOfQuadrant, wsById, props]);
 
       /* 发送的那一刻：框先收起来，盘上开扫。
          扫描一直转到调度台那边真派完为止。 */
@@ -1986,6 +2009,11 @@ window.__ModuleLoader__.load({
           if (ws && typeof props.openWorkspaceMenu === 'function') props.openWorkspaceMenu(ws, point);
           return;
         }
+        if (payload.kind === 'zhiws') {
+          const ws = wsById(payload.id);
+          if (ws && typeof props.openWorkspaceMenu === 'function') props.openWorkspaceMenu(ws, point);
+          return;
+        }
         if (typeof props.onMenu !== 'function') return;
         if (payload.kind === 'session') {
           const row = byId[payload.id];
@@ -1997,7 +2025,7 @@ window.__ModuleLoader__.load({
           members.sort((left, right) => rankOf(left) - rankOf(right) || (right.updatedAt || 0) - (left.updatedAt || 0));
           if (members.length > 0) props.onMenu(members[0], point);
         }
-      }, [byId, visibleRows, rankOf, props, wsOfQuadrant]);
+      }, [byId, visibleRows, rankOf, props, wsOfQuadrant, wsById]);
 
       /* 靠右、靠下时把浮层翻到另一侧，再整体收进视口 —— 和设置里那块浮层同一个做法 */
       const tipStyle = (() => {
@@ -2051,7 +2079,7 @@ window.__ModuleLoader__.load({
             searchRows,
             tools,
             labels,
-            workspaces: workspaces.map((ws) => ({ name: ws.name, quadrant: quadOverrideOf(ws) || ws.quadrant })),
+            workspaces: workspaces.map((ws) => ({ id: ws.id, name: ws.name, quadrant: quadOverrideOf(ws) || ws.quadrant })),
             onHover,
             onLeave,
             onPick,
@@ -2599,6 +2627,61 @@ html[data-wb-dissolve='on']::view-transition-new(root) {
         document.head.appendChild(style);
         return () => style.remove();
       }, 'workbench: styles');
+
+      /* ── 经卦位的固定 ──
+         右键会话菜单（宿主统一那份，盘上和侧栏共用）里多一项：
+         在经卦位上的会话给「固定到八卦位」，已固定的给「解除固定」。
+         固定记在浏览器本地 dsh-wb-pins-v1（会话 id → 卦名），盘读到
+         dsh-wb-pins 事件后重算席位；和盘上的席位记忆是同一对钥匙。 */
+      const PIN_KEY = 'dsh-wb-pins-v1';
+      const SEAT_KEY = 'dsh-wb-seats-v1';
+      const TRIGRAMS = ['离', '坤', '兑', '乾', '坎', '艮', '震', '巽'];
+      const readWbMap = (key) => {
+        try {
+          const raw = window.localStorage.getItem(key);
+          if (!raw) return {};
+          const parsed = JSON.parse(raw);
+          return parsed && typeof parsed === 'object' ? parsed : {};
+        } catch (error) { return {}; }
+      };
+      const writeWbMap = (key, value) => {
+        try { window.localStorage.setItem(key, JSON.stringify(value)); } catch (error) {}
+      };
+      const setSeatPin = (sessionId, trigram) => {
+        const id = String(sessionId);
+        const pins = readWbMap(PIN_KEY);
+        if (trigram) pins[id] = trigram;
+        else delete pins[id];
+        writeWbMap(PIN_KEY, pins);
+        try { window.dispatchEvent(new Event('dsh-wb-pins')); } catch (error) {}
+      };
+      ctx.inject(['contextMenus'], (scope) => {
+        scope.effect(() => scope.contextMenus.register({
+          id: 'workbench.seat-pin',
+          target: 'session',
+          order: 150,
+          observe: () => [ctx.locale],
+          resolve: (target) => {
+            const sid = target && target.sessionId != null ? String(target.sessionId) : '';
+            if (sid === '') return [];
+            const pinned = readWbMap(PIN_KEY)[sid];
+            if (typeof pinned === 'string' && TRIGRAMS.indexOf(pinned) >= 0) {
+              return [{
+                id: 'unpin',
+                label: translate('unpinSeat'),
+                run: () => { setSeatPin(sid, ''); },
+              }];
+            }
+            const seat = readWbMap(SEAT_KEY)[sid];
+            if (typeof seat !== 'string' || TRIGRAMS.indexOf(seat) < 0) return [];
+            return [{
+              id: 'pin',
+              label: translate('pinSeat'),
+              run: () => { setSeatPin(sid, seat); },
+            }];
+          },
+        }), 'workbench: session seat pin menu');
+      });
 
       /* 回盘这件事不能再靠猜。每一次判断都写一行给宿主，出问题时看一眼就知道卡在哪。 */
       const reportIdle = (entry) => {

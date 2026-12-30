@@ -110,16 +110,17 @@ ok(/function xiuSlots\(/.test(disk), '宿位入口：xiuSlots 存在');
 ok(/data-xslotsel=/.test(disk), '宿位入口：设置盘用下拉框选功能');
 ok(/class="xs-hit"/.test(disk), '宿位入口：星图中心有放大热区');
 ok(/\.xiu \.xs\.entry \.star\{ filter: drop-shadow/.test(disk), '宿位入口：挂上的宿有辉光');
-ok(/function zhiEntryMap\(/.test(disk), '十二支：落点单独一份');
-ok(/var ZHI_ENTRY_ON = true;/.test(disk), '十二支：入口已启用');
-ok(/data-zshisel=/.test(disk), '十二支：设置盘用下拉框选功能');
+ok(/zhiWs: \{\}/.test(disk) && /function zhiSlots\(\)/.test(disk) && /settingsNow\(\)\.zhiWs/.test(disk), '十二支：工作区落点存在设置里（zhiWs）');
+ok(/function placeZhiWorkspace\(name, idx\)/.test(disk) && /data-zzhiwsel=/.test(disk), '十二支：设置盘用下拉框选工作区');
+ok(/kind: 'zhiws'/.test(disk) && /payload\.kind === 'zhiws'/.test(clientSrc) && /wsById\(payload\.id\)/.test(clientSrc), '十二支：主盘上左键新开会话、右键工作区菜单');
 ok(/data-zquadsel=/.test(disk), '四象：设置盘用下拉框选工作区');
 ok(/data-zxorgin=/.test(disk) && /function xsOriginSecNow/.test(disk), '星宿：回盘呼吸节奏可调');
 ok(/xiuOrigin = /.test(disk), '星宿：从功能入口回盘标在对应宿');
 ok(/data-zswitchin=/.test(disk) && /data-zbreathin=/.test(disk) && /data-zflyin=/.test(disk), '数字型设置：可手填');
 ok(/inject: \['slots', 'locale', 'layout', 'uiWorkspace', 'sessions', 'shortcuts'\]/.test(clientSrc) && /ctx\.shortcuts\.register\(/.test(clientSrc) && /id: 'workbench\.open'/.test(clientSrc), '快捷键：同素材架写法注册回八卦盘');
 ok(/'desktop:windows': \{ code: 'ArrowUp', modifiers: \['alt'\] \}/.test(clientSrc), '快捷键：Windows 桌面版默认 Alt+↑');
-ok(/var ZHI_ENTRY_ON = true;/.test(disk), '十二支：入口开关已启用');
+ok(!/zhiEntryMap|ZHI_ENTRY_ON|data-zshisel/.test(disk), '十二支：旧的功能入口存档与开关已移除');
+ok(/dsh-wb-zhi-entries-v2/.test(disk) && /oldZhi/.test(disk), '十二支：旧入口表里的功能迁回星宿（清掉原来的 -2）');
 ok(/SEAT_RING\[/.test(disk), '六十四卦：溢出按环形邻近落座');
 ok(/data-zwbreathsec=/.test(disk) && /function waitBreathSecNow/.test(disk) && !/data-zbreathsec=/.test(disk) && !/function breathSecNow/.test(disk), '经卦区：只留候旨呼吸时长，运行呼吸时长设置与代码已删');
 ok(/\.wb\.is-live \.gua\.wait\{ animation: waitBreathe var\(--wait-breath-dur, 2s\) ease-in-out infinite; \}/.test(disk) && /\.wb\.is-live \.g64\.wait\{ animation: waitBreathe var\(--wait-breath-dur, 2s\)/.test(disk), '候旨呼吸：经卦与重卦都读 --wait-breath-dur');
@@ -184,6 +185,12 @@ ok(/bg: \(x\.bg === 1/.test(disk), '后台动画：会话带 bg 标记');
 ok(/jobs: bgJobCounts\(\)/.test(read('index.js')) && /registry\.events\.subscribe\(\{ owners: 'all' \}/.test(read('index.js')) && /!job\.attached/.test(read('index.js')), '后台动画：Host 从后台任务名单取标记（不含仍附着前台的）');
 ok(/const nextJobs = \{\}/.test(clientSrc) && /sameJobs\(current\.jobs, nextJobs\)/.test(clientSrc) && /useActivity\(true\)/.test(clientSrc) && /bg: bgCount > 0 \? 1 : 0/.test(clientSrc), '后台动画：盘开着一直问、带 bg 下发给盘');
 ok(/if \(x\.bg && x\.seat && x\.s === "done" && !x\.unread\) COUNT\.bg\+\+/.test(disk) && /COUNT\.live \+ COUNT\.wait \+ COUNT\.unread \+ COUNT\.bg/.test(disk) && /else if \(turnNow \|\| DATA\.ripple \|\| COUNT\.bg > 0\) diskEl\.unpauseAnimations\(\)/.test(disk), '后台动画：只有灰卦位带着后台任务时也把 SMIL 跑起来');
+ok(/function xiuSlots\(/.test(disk) && !/zhiNow\[id\]/.test(disk), '星宿：功能落位只看星宿自己的表，不再理十二支');
+
+/* 16. 四象↔64 卦位：旧席在别象时自动按本象重落；经卦位固定 */
+ok(/var QX_OF = \{\}/.test(disk) && /QX_OF\[QX\[q\]\[qi\]\] = q/.test(disk) && /QX_OF\[cseat\.charAt\(0\)\] !== tq/.test(disk) && /delete memo\[cellId\]/.test(disk), '四象：旧席在别象且该在本象的会话按本象重落位');
+ok(/var PIN_KEY = "dsh-wb-pins-v1"/.test(disk) && /function pinMem\(\)/.test(disk) && /var fixedMap = pinMem\(\)/.test(disk) && /if \(fixedMap\[holder\]\) continue;/.test(disk) && /if \(pinMem\(\)\[sid\]\) return;/.test(disk), '经卦位固定：固定位优先坐下、不参与让位、也踢不动');
+ok(/id: 'workbench\.seat-pin'/.test(clientSrc) && /target: 'session'/.test(clientSrc) && /ctx\.inject\(\['contextMenus'\]/.test(clientSrc) && /dsh-wb-pins/.test(clientSrc) && /pinSeat: '固定到八卦位'/.test(clientSrc) && /unpinSeat: '解除固定'/.test(clientSrc), '经卦位固定：右键会话菜单里有固定/解除固定，盘收到事件重算');
 
 console.log(failed ? ('\n' + failed + ' 项失败') : '\n全部通过');
 process.exit(failed ? 1 : 0);
