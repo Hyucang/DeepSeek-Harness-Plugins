@@ -113,6 +113,9 @@ ok(/\.xiu \.xs\.entry \.star\{ filter: drop-shadow/.test(disk), '宿位入口：
 ok(/zhiWs: \{\}/.test(disk) && /function zhiSlots\(\)/.test(disk) && /settingsNow\(\)\.zhiWs/.test(disk), '十二支：工作区落点存在设置里（zhiWs）');
 ok(/function placeZhiWorkspace\(name, idx\)/.test(disk) && /data-zzhiwsel=/.test(disk), '十二支：设置盘用下拉框选工作区');
 ok(/kind: 'zhiws'/.test(disk) && /payload\.kind === 'zhiws'/.test(clientSrc) && /wsById\(payload\.id\)/.test(clientSrc), '十二支：主盘上左键新开会话、右键工作区菜单');
+ok(/var ZHI_QUAD = \['xuan','xuan','qing','qing','qing','zhu','zhu','zhu','su','su','su','xuan'\]/.test(disk), '十二支：分属四象按传统（寅卯辰青龙、巳午未朱雀、申酉戌白虎、亥子丑玄武）');
+ok(/function zhiColorVar\(zi\)\{ return 'var\(--s-' \+ \(ZHI_QUAD\[zi\] \|\| 'xuan'\) \+ '\)'; \}/.test(disk) && /\(ziHas \? ';fill:' \+ zhiColorVar\(zi\) : ''\)/.test(disk) && /\(zjHas \? ';fill:' \+ zhiColorVar\(zj\) : ''\)/.test(disk) && /\(ziHas \? ' style="stroke:' \+ zhiColorVar\(zi\)/.test(disk), '十二支：放了工作区的支按所属四象色上色');
+ok(!/zhiColorNow|data-zzhicolor|data-zzhiin|data-zzhidef/.test(disk), '十二支：不再单独设色，颜色跟四象');
 ok(/data-zquadsel=/.test(disk), '四象：设置盘用下拉框选工作区');
 ok(/data-zxorgin=/.test(disk) && /function xsOriginSecNow/.test(disk), '星宿：回盘呼吸节奏可调');
 ok(/xiuOrigin = /.test(disk), '星宿：从功能入口回盘标在对应宿');
@@ -121,9 +124,9 @@ ok(/inject: \['slots', 'locale', 'layout', 'uiWorkspace', 'sessions', 'shortcuts
 ok(/'desktop:windows': \{ code: 'ArrowUp', modifiers: \['alt'\] \}/.test(clientSrc), '快捷键：Windows 桌面版默认 Alt+↑');
 ok(!/zhiEntryMap|ZHI_ENTRY_ON|data-zshisel/.test(disk), '十二支：旧的功能入口存档与开关已移除');
 ok(/dsh-wb-zhi-entries-v2/.test(disk) && /oldZhi/.test(disk), '十二支：旧入口表里的功能迁回星宿（清掉原来的 -2）');
-ok(/SEAT_RING\[/.test(disk), '六十四卦：溢出按环形邻近落座');
+ok(/SEAT_RING\[/.test(disk) && /!seatHasAny\(cu \+ cl\)/.test(disk), '六十四卦：先铺满本象 16 卦位，满了按爻找位');
 ok(/data-zwbreathsec=/.test(disk) && /function waitBreathSecNow/.test(disk) && !/data-zbreathsec=/.test(disk) && !/function breathSecNow/.test(disk), '经卦区：只留候旨呼吸时长，运行呼吸时长设置与代码已删');
-ok(/\.wb\.is-live \.gua\.wait\{ animation: waitBreathe var\(--wait-breath-dur, 2s\) ease-in-out infinite; \}/.test(disk) && /\.wb\.is-live \.g64\.wait\{ animation: waitBreathe var\(--wait-breath-dur, 2s\)/.test(disk), '候旨呼吸：经卦与重卦都读 --wait-breath-dur');
+ok(/\.wb\.is-live \.gua\.wait\{ animation: waitBreathe var\(--wait-breath-dur, 2s\) ease-in-out infinite; \}/.test(disk) && /\.wb\.is-live \.g64 \.g64-y\.wait\{ animation: waitBreathe var\(--wait-breath-dur, 2s\)/.test(disk), '候旨呼吸：经卦与重卦都读 --wait-breath-dur（重卦按会话所在的爻呼吸）');
 ok(/var CELL_KEY = "dsh-wb-cells-v2"/.test(disk), '六十四卦：换新席记忆键，老会话按新规则重排');
 ok(/\.si-name\{\\n\s*font-family: \\"Source Han Serif CN\\", var\(--serif\);[^}]*font-weight: 700;[^}]*opacity: \.85;/.test(disk), '四象名：思源宋体 Bold（真实字重）、0.85 浓度');
 ok(/\.zhi\{\\n\s*font-family: \\"Source Han Serif CN\\", var\(--serif\);[^}]*font-weight: 700;/.test(disk) && !/\.zhi\{[^}]*opacity:/.test(disk), '十二支：思源宋体 Bold、灰字、无额外透明度');
@@ -188,7 +191,15 @@ ok(/if \(x\.bg && x\.seat && x\.s === "done" && !x\.unread\) COUNT\.bg\+\+/.test
 ok(/function xiuSlots\(/.test(disk) && !/zhiNow\[id\]/.test(disk), '星宿：功能落位只看星宿自己的表，不再理十二支');
 
 /* 16. 四象↔64 卦位：旧席在别象时自动按本象重落；经卦位固定 */
-ok(/var QX_OF = \{\}/.test(disk) && /QX_OF\[QX\[q\]\[qi\]\] = q/.test(disk) && /QX_OF\[cseat\.charAt\(0\)\] !== tq/.test(disk) && /delete memo\[cellId\]/.test(disk), '四象：旧席在别象且该在本象的会话按本象重落位');
+ok(/function targetQuadOf\(x\)/.test(disk) && /var seatOk = false;/.test(disk) && /if \(home\[hx\]\[0\] === mup && home\[hx\]\[1\] === mlow\)\{ seatOk = true; break; \}/.test(disk), '四象：旧席在别象且该在本象的会话按本象重落位');
+ok(/function targetQuadOf\(x\)/.test(disk) && /ZHI_QUAD\[zi\] \|\| ''/.test(disk) && /QX\[q\]\) return String\(q\)/.test(disk), '归属：小类工作区按所在十二支归四象，四象区是大类');
+ok(/s2\.quad\[name\] = 'none'/.test(disk) && /delete s2\.zhiWs\[name\]/.test(disk), '归属：同一个工作区不能同时在四象区和十二支');
+ok(/var inZhi = Object\.prototype\.hasOwnProperty\.call\(zhiMap, fwn\)/.test(disk) && /typeof zhiMap\[ws\.name\] === 'number'\) return 'none'/.test(clientSrc), '归属：挂在十二支的工作区不算四象区的大类');
+ok(/var occ = \{\}/.test(disk) && /function freeYaoOf\(seat\)/.test(disk) && /!seatHasAny\(cu \+ cl\)/.test(disk) && /wsInSeat\[sk1\]\[wsName\]/.test(disk), '64卦：先铺满本象 16 卦位；满了按爻找空位、同工作区优先同卦位空爻');
+ok(/id: key, up: up, low: low, yao: yaoIdx, s: st, pin: pin,/.test(disk) && /ycls = 'g64-y ' \+ yst/.test(disk) && /data-yao-id="/.test(disk) && /var occRec = byYao\[qy\] \|\| null;/.test(disk), '64卦：一条会话坐一爻，只染它那一爻、其余浅灰');
+ok(/gr0\.mode = \(gr0\.members\.length <= gr0\.cap\) \? 'gua' : 'yao'/.test(disk) && /\(QMODE\[SX_OF\[upG\]\] \|\| 0\) <= 16/.test(disk) && /for \(var gy0 = 0; gy0 < 6; gy0\+\+\) byYao\[gy0\] = recs\[0\];/.test(disk), '64卦：本象 ≤16 条按卦位（整卦点亮），>16 条按爻（只染一爻）');
+ok(/for \(var round = 0; round < gr2\.home\.length; round\+\+\)/.test(disk) && /if \(!emptySeat \|\| !donorSeat\) break;/.test(disk) && /for \(var yJ = 5; yJ >= 0; yJ--\)/.test(disk), '64卦：数量回落到 ≤16 时摊回空卦位');
+ok(/seatPop\.addEventListener\('click'/.test(disk) && /seatPop\.addEventListener\('contextmenu'/.test(disk) && /p\.ids && p\.ids\.length > 1\) showSeatPop\(p, event\)/.test(disk) && /Array\.isArray\(payload\.ids\) && payload\.ids\.length > 1\) \{ setTip\(null\)/.test(clientSrc), '64卦：一个卦位多条会话时悬停弹标题浮窗，左键进会话、右键菜单');
 ok(/var PIN_KEY = "dsh-wb-pins-v1"/.test(disk) && /function pinMem\(\)/.test(disk) && /var fixedMap = pinMem\(\)/.test(disk) && /if \(fixedMap\[holder\]\) continue;/.test(disk) && /if \(pinMem\(\)\[sid\]\) return;/.test(disk), '经卦位固定：固定位优先坐下、不参与让位、也踢不动');
 ok(/id: 'workbench\.seat-pin'/.test(clientSrc) && /target: 'session'/.test(clientSrc) && /ctx\.inject\(\['contextMenus'\]/.test(clientSrc) && /dsh-wb-pins/.test(clientSrc) && /pinSeat: '固定到八卦位'/.test(clientSrc) && /unpinSeat: '解除固定'/.test(clientSrc), '经卦位固定：右键会话菜单里有固定/解除固定，盘收到事件重算');
 

@@ -1,6 +1,6 @@
 {
   "name": "@local/plugin-requests",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": true,
   "type": "module",
   "description": "插件需求箱：按插件随手记录功能想法和问题，可贴图、直接发到会话，也能让 AI 直接读取和处理。",
@@ -16,7 +16,7 @@
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
-    "README.md",
+    "docs/DETAIL.md",
     "test.mjs"
   ],
   "scripts": {

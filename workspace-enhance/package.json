@@ -1,9 +1,9 @@
 {
   "name": "@local/workspace-enhance",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "Workspace enhancements: new sessions default to the small-task workspace, each session gets its own folder, the built-in reveal opens that folder, and sessions can be deleted completely.",
+  "description": "Workspace enhancements: new sessions default to the small-task workspace, any workspace can switch between per-session folders and one shared folder from its context menu, the built-in reveal opens the session folder, and sessions can be deleted completely.",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -15,7 +15,8 @@
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
-    "icon.svg"
+    "icon.svg",
+    "docs/DETAIL.md"
   ],
   "dsh": {
     "bundle": {

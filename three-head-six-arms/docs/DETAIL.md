@@ -1,43 +1,28 @@
 # Three Heads Six Arms
 
-**One plugin, two entries, the same switches.**
+## One-line description
 
-| Entry | Scope | What it looks like |
-|---|---|---|
-| Sidebar → More → Three Heads Six Arms | every session | a full page with MCP / Skills / Tools tabs |
-| The "Three Heads Six Arms" button in the composer | the current session only | the same tabs in a popup |
+Three switches for what the assistant can use — external tool services, skills and tools: the left sidebar controls everything, the composer controls the current session. Switched-off things are not used by default, but can still be called by name.
 
-Both share one promise: **what you switch off leaves that layer's session context but stays callable by name.** The model will not reach for it on its own; when you name it, it still works.
+## What it does
 
-## Global: the sidebar
+- **Left sidebar "Three Heads Six Arms"**: one page, three tabs — "MCP", "Skills", "Tools" — controlling all sessions.
+- **"MCP"**: one server per row. A switch only takes it out of sessions; "Disable / Enable" really disconnects or reloads it.
+- **"Skills"**: built-in and external skills grouped; whole groups can be switched. A switched-off skill is no longer in the available list, but can still be used when you name it.
+- **"Tools"**: grouped by source; each row shows call counts, "Details" shows Chinese usage, double-clicking the text lets you write your own note; "Categories" can create, rename and delete categories, and move tools in batches.
+- **The composer "Three Heads Six Arms"**: same tabs, affects only the current session; rows switched off globally can be switched on here, but a really disabled server can only be re-enabled in the left sidebar.
+- **Counting scope**: the Tools tab can show "This session / This workspace / All".
 
-- **MCP servers**: one card per server. The switch takes its tools out of sessions (connection untouched); stop/start really unloads and reloads it.
-- **Skills**: built-in and third-party blocks, each with a master switch. A disabled skill is not offered in any session; `/name` still injects it by hand.
-- **Tools**: built-in tools flat, MCP tools grouped per server. A disabled tool leaves the context and stays callable by name. Each row shows its call count (zero-use rows are tagged "never used"); "Details" reveals the Chinese usage note and return note.
+## How to use
 
-## Tool ledger
+1. Click "Three Heads Six Arms" in the left sidebar and switch things on or off in the three tabs.
+2. To change only the current session, click "Three Heads Six Arms" next to the composer; that changes this session only.
+3. Switched-off skills, tools and servers simply stop showing up automatically; they still work when you name them.
+4. To write your own note, open "Details" on a tool row, double-click the text, edit and save; "Reset" removes your note.
+5. Example: switch off an uncommon tool globally and turn it on only in the current session; group tools by project and move the usual group to the top.
 
-- **Usage includes history**: live calls count as they happen, and a background scan of the local session logs (current store plus the archive) merges past calls into the totals; unchanged logs are skipped.
-- **Three scopes**: the session panel switches between "this session", "this workspace", and "all"; the sidebar has no session, so it shows "all".
-- **Where the notes come from**: the Chinese note is looked up by tool name; tools without an entry fall back to their English description.
-- **Double-click to write your own note**: expand "Details" and double-click the text to edit; notes save to `~/.dsh/tool-manager/notes.json` and win over the built-in text, and "Restore default" removes yours. Tools without a dictionary entry fall back to their English description instead of a blank.
-- **Custom categories**: "Manage categories" creates, renames, and deletes groups (one level of subgroups), and drag ⠿ reorders them; "Batch" selects several tools and moves them to a target group at once. Duplicate names are rejected, and deleting a group sends its tools to "Unclassified".
-- **Read-only**: the ledger view issues no writes and changes no schema.
+## Related
 
-## Session: the composer
-
-The composer button opens the same panel, but writes the **current session's** policy:
-
-- **MCP / Skills / Tools**: same switches, scoped to this session. Rows that are already off globally are tagged "off globally" and cannot be toggled here.
-- Taking an MCP server out of a session only hides its tools from that session; stopping the server is still a sidebar action.
-
-## Three boundaries
-
-- **State stays where it was**: skills in `~/.dsh/skill-manager/state.json`, tools in `~/.dsh/tool-manager/state.json`, tool usage in `~/.dsh/tool-manager/tool-stats.json`, custom categories in `~/.dsh/tool-manager/categories.json`, your notes in `~/.dsh/tool-manager/notes.json`, the MCP hidden list in `~/.dsh/three-head-six-arms/mcp-hidden.json`, session policies in `~/.dsh/three-head-six-arms/sessions.json`.
-- **The old context guard migrates**: on first start the session switches move over from `~/.dsh/context-guard/state.json`.
-- **Nothing else is touched**: skill files and other config keys stay as they are; MCP enablement is written only through the Host's plugin manager.
-
-## Self-test
-
-`node test.mjs` (temporary HOME, never touches your real config). Covers session catalogs, per-session tool/MCP/skill shadows, global re-enable not dropping session shadows, the legacy migration, usage counting across three scopes, and the persisted cache.
-
+- Two entries: "Three Heads Six Arms" in the left sidebar and the same-named button right of the composer.
+- Settings live on this computer and survive refresh and restart; turning the plugin off makes these switches and settings stop working together, and tools and skills go back to defaults.
+- To really disable an external tool server, go to its page in the left sidebar and click Disable.

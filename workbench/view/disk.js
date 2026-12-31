@@ -30,7 +30,7 @@
 })(typeof window !== 'undefined' ? window : this, function () {
   'use strict';
 
-  var CSS = "\n  :host{\n    /* 全部继承 DSH 语义变量，不另立底色 —— 嵌回插件即同一块底 */\n    --bg:    var(--dsw-alias-bg-base, #ffffff);\n    --ink:   var(--dsw-alias-label-primary, #16171a);\n    --ink2:  var(--dsw-alias-label-secondary, #7b7c81);\n    --brand: var(--live, #6E97F0);\n    --warn:  var(--dsw-alias-state-warn-primary, #c9882f);\n\n    --hair:  color-mix(in oklab, var(--ink) 12%, transparent);\n    --hair2: color-mix(in oklab, var(--ink) 7%, transparent);\n\n    /* 四象之色，取矿物颜料，也是「工作区」之色：\n       石青（东·青龙）、朱砂（南·朱雀）、月白（西·白虎）、玄靛（北·玄武）。\n       白虎本是白色，在白纸上不可见，故以月白当之 ——\n       冷银一线，方显「白」而非「脏」。原来那格暖灰褐（#716E67）\n       与空位的浅暖灰同族，看着像「还没上色」，故弃之。 */\n    --s-qing: #35A87E;\n    --s-xuan: #4A3C63;\n    --s-su:   #C9A227;\n    --s-zhu:  #C63A26;\n    /* 地支入口色：放了工作区的那几支用它。默认靛青 ——\n       盘上那种亮蓝是「正在运行」，入口不能借它，否则分不清「有东西」与「在跑」。 */\n    --zhi-ent: #2E5A8A;\n\n    /* 会话四色：一卦一席，席以色言其状。\n       空者浅灰、有者深灰；运行取浅蓝、待确认取浅棕黄 ——\n       后二者会呼吸，而棕黄的呼吸更深更急：它在等你。 */\n    --live:   #6E97F0;\n    --live2:  #A8C2F9;\n    --live3:  #4A72DE;   /* 充能那道短线：比运行蓝再深一档 */\n    --waitc:  #f29f21;\n    --g-empty:#D8D5CC;\n    --g-idle: #8A8780;\n    --g-void: #BDB9AD;   /* 浅灰：这一位空着 */\n    --g-stale:#57534D;   /* 深灰：跑完且已读，仍占着卦位 */\n\n    --sans: -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\",\n            \"Microsoft YaHei\", \"Hiragino Sans GB\", sans-serif;\n    --serif: \"Songti SC\", \"Source Han Serif SC\", \"Noto Serif SC\",\n             \"STSong\", \"SimSun\", serif;\n    --mono: \"JetBrains Mono\", ui-monospace, SFMono-Regular,\n            \"Cascadia Code\", Consolas, monospace;\n  }\n\n  *{ margin:0; padding:0; box-sizing:border-box; }\n  html,body{ height:100%; }\n  body{\n    background: var(--bg);\n    color: var(--ink);\n    font-family: var(--sans);\n    -webkit-font-smoothing: antialiased;\n    text-rendering: optimizeLegibility;\n    overflow: hidden;\n  }\n\n  .wb{\n    position: relative;\n    height: 100%;\n    display: flex;\n    flex-direction: column;\n    background: var(--bg);\n  }\n\n  /* 首份会话还没到：先不露面。冷启动时宿主还在读工作区、拉会话列表，\n     盘要是照旧画一遍，出来就是一张全灰的空盘，几百毫秒后才上色。\n     藏这一下，换成「晚一步出现、一出现就是有色的」。 */\n  .wb #disk{ transition: opacity .18s ease-out; }\n  .wb.is-wait-first #disk{ opacity: 0; }\n\n  /* 极淡点阵 —— 延续原插件的 grid 语言，压到几乎看不见 */\n  .wb::before{\n    content: \"\";\n    position: absolute; inset: 0; z-index: 0;\n    pointer-events: none;\n    background-image: radial-gradient(var(--hair2) .55px, transparent .55px);\n    background-size: 23px 23px;\n    background-position: -1px -1px;\n    -webkit-mask-image: radial-gradient(66% 62% at 50% 48%, #000 6%, transparent 82%);\n            mask-image: radial-gradient(66% 62% at 50% 48%, #000 6%, transparent 82%);\n  }\n\n  /* ───────────────────────── 顶栏 ───────────────────────── */\n  .hd{\n    position: relative; z-index: 3; flex: none;\n    height: 56px; padding: 0 30px;\n    display: flex; align-items: center; justify-content: space-between;\n  }\n  .hd::after{\n    content: \"\"; position: absolute; left: 30px; right: 30px; bottom: 0;\n    height: 1px;\n    background: linear-gradient(90deg, transparent, var(--hair), transparent);\n  }\n  .hd-l{ display: flex; align-items: baseline; gap: 11px; }\n\n  .mark{\n    align-self: center;\n    width: 17px; height: 17px;\n    border: 1px solid color-mix(in oklab, var(--ink) 38%, transparent);\n    display: grid; place-items: center;\n  }\n  .mark i{\n    width: 5px; height: 5px;\n    background: var(--ink);\n    transform: rotate(45deg);\n  }\n\n  .hd-t{ font-size: 13px; font-weight: 600; letter-spacing: .18em; }\n  .hd-e{\n    font-family: var(--mono); font-size: 9px;\n    letter-spacing: .3em; color: var(--ink2); opacity: .68;\n  }\n\n  .stats{ display: flex; align-items: center; gap: 20px; }\n  .st{\n    display: inline-flex; align-items: center; gap: 7px;\n    font-family: var(--sans);\n    font-size: 11px; letter-spacing: .06em;\n    color: var(--ink2);\n    background: none; border: 0; padding: 0;\n    cursor: default;\n  }\n  .st i{\n    width: 5px; height: 5px;\n    background: currentColor;\n    transform: rotate(45deg);\n    opacity: .38;\n  }\n  .st b{\n    font-family: var(--mono); font-size: 11px; font-weight: 500;\n    letter-spacing: .04em; color: var(--ink);\n  }\n  .st.live{ color: var(--brand); }\n  .st.live i{\n    opacity: 1;\n    animation: dotPulse 2.4s ease-in-out infinite;\n  }\n  .st.live b{ color: var(--brand); }\n  .st.wait{ color: var(--warn); }\n  .st.wait i{ opacity: .9; animation: dotPulse 3.2s ease-in-out infinite; }\n  .st.wait b{ color: var(--warn); }\n\n  button.st.tg{ cursor: pointer; }\n  button.st.tg:hover b{ opacity: .6; }\n  button.st.tg:focus-visible{ outline: 2px solid var(--brand); outline-offset: 4px; }\n\n  @keyframes dotPulse{\n    0%,100%{ box-shadow: 0 0 0 3px color-mix(in oklab, currentColor 16%, transparent); }\n    50%    { box-shadow: 0 0 0 5px color-mix(in oklab, currentColor 4%, transparent); }\n  }\n\n  /* ───────────────────────── 主盘 ───────────────────────── */\n  /* 派发时的雷达扫描与太极红闪：单独一层盖在盘上，\n     不参与主 SVG 的重绘 —— 否则每次轮询重画，波纹就断了节拍。 */\n  .scan-layer{\n    /* 位置与大小由 JS 跟着 #disk 现量，见 fitScanLayer()。\n       早先写的是 inset:0 —— 那是内边距盒，比盘那块 svg 大一圈（960 对 912），\n       于是扫描层的 272 和盘上的 272 差出十几个像素，蓝光跑到刻度线外面去。 */\n    position: absolute; pointer-events: none; z-index: 3; display: none;\n  }\n  .wb.is-scan .scan-layer, .wb.is-fail .scan-layer, .wb.is-refine .scan-layer{ display: block; }\n  /* 「找到了」那一层：收束、选中、传送。摆法与扫描层同（位置由 JS 现量），\n     但一直可见 —— 有没有东西由内容说话，不靠状态类。 */\n  .spot-layer{ position: absolute; pointer-events: none; z-index: 4; overflow: visible; }\n  /* 被选中 / 被传送的那一格：先把它的呼吸按停（同一个属性不能两人抢），\n     再提亮一档。演完摘掉类，呼吸接着走。 */\n  .g64.is-spot, .gua.is-spot{ animation: none !important;\n    filter: brightness(1.6) saturate(1.3);\n    transition: filter .16s linear; }\n  .g64.is-spot .seat-echo, .gua.is-spot .gua-echo{ display: none; }\n  /* 传送起手时把本体藏起来：让「由一点炸开」的那一份演完，再露出来。 */\n  .g64.is-hidden, .gua.is-hidden{ opacity: 0 !important; }\n  /* 传送中段：这一格里的人被抽走了，格子与卦名还留着；演完摘掉，恢复原样。 */\n  .g64.is-gone line, .g64.is-gone circle{ opacity: 0 !important; }\n  /* 精炼只留太极外圈那一口气：琥珀色、闪、不推开。推的那两颗环在这一态里不出现。 */\n  /* 色与粗细都从变量来：设置盘「太极」那一格能改。没设时仍取 --warn、2.6。 */\n  .wb.is-refine .scan-rim{ stroke: var(--refine-c, var(--warn)); stroke-width: var(--refine-w, 2.6); }\n  .wb.is-refine .scan-rim-glow{ stroke: var(--refine-c, var(--warn)); stroke-width: var(--refine-gw, 7); }\n  .wb.is-refine .scan-wave, .wb.is-refine .scan-push, .wb.is-refine .scan-push-soft{ display: none; }\n  .wb.is-fail .scan-wave{ display: none; }\n  .wb.is-fail .scan-fail{ animation: failFlash .46s steps(1, end) 5; }\n  @keyframes failFlash{\n    0%, 100%{ opacity: 0; }\n    50%     { opacity: 1; }\n  }\n\n  /* 上弦：不去「定住」任何一层 —— 底下的自转照跑，JS 只在它之上叠一段会归零的旋转\n     （WAAPI composite:add，见 launchFrames）。收尾时叠加量正好是 0，\n     盘在转就并入转速，盘停着就停在原位，两种情形都不用算角度。 */\n\n  /* 设置：点右下角「易」印开出来的一层。纸色、细线，与盘同一套语言。 */\n  .seal{ cursor: pointer; }\n  .seal:hover{ opacity: .75; }\n  .set-veil{\n    position: fixed; inset: 0; z-index: 40;\n    display: flex; align-items: center; justify-content: center;\n    background: color-mix(in oklab, var(--bg) 74%, transparent);\n  }\n  .set-veil[hidden]{ display: none; }\n  .set-box{\n    width: min(460px, calc(100vw - 48px)); max-height: min(72vh, 560px);\n    display: flex; flex-direction: column;\n    background: var(--bg); color: var(--ink);\n    border: 1px solid var(--hair2); border-radius: 10px;\n    box-shadow: 0 18px 48px rgba(0, 0, 0, .14);\n    overflow: hidden; position: relative;\n  }\n  .set-head{\n    display: flex; align-items: center; justify-content: space-between;\n    padding: 12px 14px 10px; border-bottom: 1px solid var(--hair2);\n    font-family: var(--serif); font-size: 14px; letter-spacing: .08em;\n  }\n  .set-x{ border: 0; background: transparent; color: inherit; font-size: 18px;\n    line-height: 1; cursor: pointer; opacity: .55; padding: 0 4px; }\n  .set-x:hover{ opacity: 1; }\n  .set-note{ padding: 10px 14px 0; font-size: 11.5px; line-height: 1.65; opacity: .55; }\n  .set-list{ padding: 8px 10px 12px; overflow: auto; }\n  .set-row{\n    display: grid; grid-template-columns: 1fr auto auto auto auto;\n    gap: 6px; align-items: center; padding: 7px 6px; border-radius: 6px;\n  }\n  .set-row:hover{ background: color-mix(in oklab, var(--ink) 4%, transparent); }\n  .set-name{ font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n  .set-pos{ font-size: 11.5px; opacity: .5; white-space: nowrap; }\n  .set-btn{ border: 1px solid var(--hair2); background: transparent; color: inherit;\n    font-size: 11px; padding: 2px 7px; border-radius: 5px; cursor: pointer; }\n  .set-btn:hover{ border-color: color-mix(in oklab, var(--ink) 35%, transparent); }\n  .set-reset{ opacity: .6; }\n\n  .set-empty{ padding: 14px; font-size: 12px; opacity: .5; }\n  .set-foot{ display: flex; align-items: center; gap: 10px;\n    padding: 9px 14px; border-top: 1px solid var(--hair2); }\n  .set-msg{ flex: 1 1 auto; min-width: 0; font-size: 11.5px; opacity: .62;\n    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n  .set-btn.is-primary{ border-color: color-mix(in oklab, var(--ink) 42%, transparent);\n    padding: 3px 14px; }\n  .set-row[data-pick]{ cursor: pointer; }\n  .set-row-motion{ display: flex; align-items: center; gap: 5px; padding: 5px 8px; }\n  .set-row-motion .set-name{ flex: 1 1 auto; }\n  .set-row-motion .set-btn{ flex: none; padding: 2px 9px; }\n  .set-row-motion .set-pos{ flex: none; min-width: 46px; text-align: center;\n    font-variant-numeric: tabular-nums; }\n\n  /* 盘在静时是全停的 —— 改哪一层的转速，就只让那一层自己转三秒给人看。 */\n  .wb.is-preview[data-pv='out'] .ring-out,\n  .wb.is-preview[data-pv='r28'] .ring28,\n  .wb.is-preview[data-pv='r64'] .ring64,\n  .wb.is-preview[data-pv='r64'] .ring64 text,\n  .wb.is-preview[data-pv='zhi'] .zodiac-ring,\n  .wb.is-preview[data-pv='zhi'] .zodiac-ring .zhi{ animation-play-state: running !important; }\n\n  /* flex 里的可滚区域必须给 min-height:0，否则它不肯缩，整块被盒子的 overflow:hidden 裁掉 */\n  .set-body{ padding: 4px 10px 12px; overflow: auto; flex: 1 1 auto; min-height: 0; }\n  .set-sec{ font-family: var(--serif); font-size: 12px; letter-spacing: .1em;\n    opacity: .62; padding: 12px 6px 4px; border-top: 1px solid var(--hair2); margin-top: 6px; }\n  .set-body > .set-sec:first-child{ border-top: 0; margin-top: 0; padding-top: 8px; }\n  .set-tip{ font-size: 10.5px; letter-spacing: 0; opacity: .85; margin-left: 8px; }\n  .set-row-color{ grid-template-columns: 1fr auto auto auto auto auto; }\n  .set-swatches{ display: inline-flex; gap: 4px; }\n  .set-sw{ width: 15px; height: 15px; padding: 0; border-radius: 3px; border: 1px solid var(--hair2); cursor: pointer; }\n  .set-sw:hover{ transform: scale(1.15); }\n  .set-diag{ margin: 0; padding: 6px 4px; white-space: pre-wrap; font-family: var(--mono); font-size: 10.5px; line-height: 1.7; opacity: .82; }\n  .set-color{ width: 34px; height: 22px; padding: 0; border: 1px solid var(--hair2);\n    border-radius: 4px; background: transparent; cursor: pointer; }\n  .set-btn.is-on{ border-color: color-mix(in oklab, var(--ink) 46%, transparent); opacity: 1; }\n  /* 拾取层：就在盒子里浮起来，不另开一窗 */\n  .set-pick{ position: absolute; left: 10px; right: 10px; bottom: 10px; max-height: 64%;\n    background: var(--bg); border: 1px solid var(--hair2); border-radius: 8px;\n    box-shadow: 0 -8px 28px rgba(0, 0, 0, .10); padding: 10px; overflow: auto; }\n  .set-pick[hidden]{ display: none; }\n  .pick-cells{ display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }\n  .pick-cell{ display: grid; place-items: center; height: 42px; padding: 0;\n    border: 1px solid var(--hair2); border-radius: 7px; background: none;\n    color: var(--ink2); cursor: pointer; transition: opacity .15s, border-color .15s; }\n  .pick-cell:hover{ color: var(--ink); border-color: color-mix(in oklab, var(--ink) 30%, transparent); }\n  .pick-cell.is-taken{ opacity: .30; }\n  .pick-cell.is-taken:hover{ opacity: .62; border-color: var(--warn); }\n  .xiu-shape{ display: block; }\n  .xiu-shape line{ stroke: currentColor; stroke-width: 1; opacity: .45; }\n  .xiu-shape circle{ fill: currentColor; }\n  .pick-gname{ font-size: 10.5px; opacity: .48; letter-spacing: .12em; margin: 7px 0 3px; }\n  .pick-q i{ display: block; font-size: 10px; opacity: .6; font-style: normal; margin-top: 2px; }\n  .pick-q.is-taken{ opacity: .34; }\n  .pick-q.is-taken:hover{ opacity: .62; border-color: var(--warn); }\n  .pick-ask{ display: flex; align-items: center; gap: 8px; margin-top: 8px;\n    padding: 7px 10px; border-top: 1px solid var(--hair2); font-size: 11.5px; }\n  .pick-ask span{ flex: 1 1 auto; }\n\n  /* ───────────────── 设置盘与浮层 ───────────────── */\n  .sdk-veil{ position:fixed; inset:0; z-index:60; display:grid; place-items:center;\n    pointer-events:auto;\n    background: color-mix(in oklab, var(--bg) 80%, transparent); }\n  .sdk-veil[hidden], .sdk-pop[hidden]{ display: none; }\n  .sdk{ position:relative; width:min(820px, 96%); height:min(690px, 94%);\n    display:flex; flex-direction:column; background:var(--bg);\n    border:1px solid var(--hair); border-radius:16px; overflow:hidden;\n    box-shadow:0 18px 60px color-mix(in oklab, var(--ink) 14%, transparent); }\n  .sdk-head{ flex:none; display:flex; align-items:baseline; gap:10px;\n    padding:10px 14px; border-bottom:1px solid var(--hair2); }\n  .sdk-t{ font-size:12.5px; letter-spacing:.14em; font-weight:600; }\n  .sdk-hint{ font-size:11px; color:var(--ink2); opacity:.8; flex:1 1 auto; }\n  .sdk-stage{ position:relative; flex:1 1 auto; min-height:0; }\n  .sdk-pop{ position:absolute; z-index:5; max-height:72%; overflow:auto;\n    padding:8px 10px 10px; font-size:11.5px; background:var(--bg);\n    border:1px solid var(--hair); border-radius:11px;\n    box-shadow:0 10px 30px color-mix(in oklab, var(--ink) 13%, transparent); }\n  .pk-h{ display:flex; align-items:baseline; gap:8px; padding-bottom:6px; }\n  .pk-h b{ font-size:12px; letter-spacing:.06em; }\n  .pk-x{ margin-left:auto; background:none; border:0; color:var(--ink2);\n    font-size:15px; line-height:1; cursor:pointer; }\n  .pk-sub{ font-size:10.5px; color:var(--ink2); opacity:.8; padding-bottom:5px; }\n  .pk-list{ display:flex; flex-direction:column; gap:2px; max-height:230px; overflow:auto; }\n  .pk-pick{ display:flex; align-items:center; gap:7px; width:100%; text-align:left;\n    background:none; border:0; border-radius:7px; padding:5px 7px;\n    color:inherit; font-size:11.5px; cursor:pointer; }\n  .pk-pick:hover{ background: color-mix(in oklab, var(--ink) 6%, transparent); }\n  .pk-pick.is-on{ background: color-mix(in oklab, var(--ink) 9%, transparent); }\n  .pk-dot{ width:6px; height:6px; border-radius:50%; flex:none; background:var(--c, var(--ink2)); }\n  .pk-t{ flex:1 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }\n  .pk-pick em{ font-style:normal; font-size:10px; color:var(--ink2); opacity:.85; }\n  .pk-pick em.pk-else{ opacity:.5; }\n  .pk-row{ display:flex; align-items:center; gap:5px; padding:5px 0; }\n  .pk-lb{ width:38px; flex:none; font-size:10.5px; color:var(--ink2); }\n  .pk-motion{ margin-top:6px; padding-top:7px; border-top:1px solid var(--hair2); }\n  /* 一组里的第二行不再画线：颜色、幅度这类配套项归在一起 */\n  .pk-group{ margin-top:6px; padding-top:7px; border-top:1px solid var(--hair2); }\n  .pk-motion.pk-flat{ margin-top:0; padding-top:0; border-top:0; }\n\n  .pk-b{ padding:2px 6px; font-size:11px; color:var(--ink2); cursor:pointer;\n    background:none; border:1px solid var(--hair2); border-radius:6px; }\n  .pk-b:hover{ color:var(--ink); border-color: color-mix(in oklab, var(--ink) 26%, transparent); }\n  .pk-b.is-on{ color:var(--ink); border-color: color-mix(in oklab, var(--ink) 34%, transparent); }\n  .pk-num{ min-width:38px; text-align:center; font-size:11px; font-variant-numeric:tabular-nums; }\n  /* 秒数手打：去掉上下箭头，框宽按四位数留 */\n  .pk-num-in{ width:46px; padding:2px 4px; font:inherit; font-size:11px; text-align:center;\n    font-variant-numeric:tabular-nums; color:inherit; background:none; outline:none;\n    border:1px solid var(--hair2); border-radius:5px; -moz-appearance:textfield; }\n  .pk-num-in:focus{ border-color: color-mix(in oklab, var(--ink) 45%, transparent); }\n  .pk-num-in::-webkit-outer-spin-button,\n  .pk-num-in::-webkit-inner-spin-button{ -webkit-appearance:none; margin:0; }\n  .pk-unit{ font-size:10px; color:var(--ink2); opacity:.85; }\n  .pk-hint{ font-size:10px; color:var(--ink2); opacity:.7; }\n  .pk-sel{ flex:1 1 auto; min-width:0; padding:3px 6px; font:inherit; font-size:11.5px; color:inherit; background:var(--bg); border:1px solid var(--hair2); border-radius:6px; }\n  /* 踢位那一组：会话名截断、按钮靠右 —— 八行竖排，名字长了会把浮层撑开 */\n  .pk-kick .pk-tk{ flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }\n  .pk-kick .pk-b{ flex:none; }\n  .pk-kick-hint{ flex:1 1 auto; }\n  .pk-sws{ display:flex; gap:3px; flex:1 1 auto; }\n  .pk-sw{ width:14px; height:14px; border-radius:4px; cursor:pointer;\n    background:var(--c); border:1px solid var(--hair2); }\n  .pk-sw.is-on{ outline:1.5px solid color-mix(in oklab, var(--ink) 55%, transparent); outline-offset:1px; }\n  .pk-cin{ width:20px; height:16px; padding:0; background:none;\n    border:1px solid var(--hair2); border-radius:4px; }\n  .pk-wide{ width:100%; margin-top:5px; padding:4px; font-size:11px; color:var(--ink2);\n    background:none; border:1px solid var(--hair2); border-radius:6px; cursor:pointer; }\n  .pk-foot{ margin-top:8px; padding-top:8px; border-top:1px solid var(--hair2); }\n  .pk-foot-hint{ display:block; margin-bottom:5px; font-size:10px; color:var(--ink2); opacity:.7; text-align:right; }\n  .pk-ok{ width:100%; padding:6px; font-size:11.5px; letter-spacing:.1em; cursor:pointer;\n    color:var(--ink); background: color-mix(in oklab, var(--ink) 8%, transparent);\n    border:1px solid color-mix(in oklab, var(--ink) 22%, transparent); border-radius:7px; }\n  .pk-ok:hover{ background: color-mix(in oklab, var(--ink) 13%, transparent); }\n  .pk-save{ font-size:10px; color: var(--s-qing); opacity:.9; }\n  .pk-empty{ padding:6px 2px; font-size:11px; color:var(--ink2); opacity:.75; }\n  .pick-head{ display: flex; align-items: center; justify-content: space-between;\n    gap: 8px; font-size: 12px; opacity: .78; padding-bottom: 8px; }\n  .pick-head span{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n  .pick-wrap{ display: flex; flex-wrap: wrap; gap: 6px; }\n  .pick-group{ display: flex; flex-wrap: wrap; gap: 4px; align-items: center;\n    width: 100%; padding: 5px 0; border-top: 1px dashed var(--hair2); }\n  .pick-group:first-child{ border-top: 0; }\n  .pick-qname, .pick-q{ font-family: var(--serif); font-size: 11.5px; letter-spacing: .06em;\n    border: 1px solid var(--hair2); background: transparent; color: inherit;\n    padding: 3px 9px; border-radius: 999px; cursor: pointer; opacity: .82; }\n  .pick-qname:hover, .pick-q:hover{ opacity: 1;\n    border-color: color-mix(in oklab, var(--ink) 40%, transparent); }\n  .pick-chip{ font-size: 12px; border: 1px solid var(--hair2); background: transparent;\n    color: inherit; padding: 3px 8px; border-radius: 6px; cursor: pointer; }\n  .pick-chip:hover{ background: color-mix(in oklab, var(--ink) 6%, transparent); }\n  /* 搜会话：盘外双击叫出来 */\n  .find-veil{ position: fixed; inset: 0; z-index: 45; display: flex;\n    align-items: flex-start; justify-content: center; padding-top: 15vh;\n    background: color-mix(in oklab, var(--bg) 60%, transparent); }\n  .find-veil[hidden]{ display: none; }\n  .find-box{ width: min(520px, calc(100vw - 60px)); background: var(--bg);\n    border: 1px solid var(--hair2); border-radius: 10px;\n    box-shadow: 0 18px 48px rgba(0, 0, 0, .16); overflow: hidden; }\n  .find-input{ width: 100%; box-sizing: border-box; border: 0;\n    border-bottom: 1px solid var(--hair2); background: transparent; color: inherit;\n    font-size: 14px; padding: 12px 14px; outline: none; }\n  .find-input::placeholder{ opacity: .4; }\n  .find-list{ max-height: min(46vh, 320px); overflow: auto; padding: 6px; }\n  .find-hit{ display: block; width: 100%; text-align: left; border: 0;\n    background: transparent; color: inherit; font-size: 13px; padding: 8px 10px;\n    border-radius: 6px; cursor: pointer; }\n  .find-hit:hover, .find-hit.is-first{ background: color-mix(in oklab, var(--ink) 6%, transparent); }\n  .find-title{ display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n  .find-empty{ padding: 12px; font-size: 12px; opacity: .5; }\n  /* 搜会话按工作区分组：标题行可点折叠，名字截断，右边给条数 */\n  .find-group{ display: flex; align-items: center; gap: 6px; width: 100%; border: 0;\n    background: transparent; color: inherit; font-size: 11.5px; text-align: left;\n    padding: 8px 10px 4px; border-radius: 6px; cursor: pointer; opacity: .88; }\n  .find-group:hover{ opacity: 1; background: color-mix(in oklab, var(--ink) 4%, transparent); }\n  .find-group-mark{ width: 10px; flex: none; font-size: 9px; opacity: .7; }\n  .find-group-name{ flex: 1 1 auto; font-family: var(--serif); letter-spacing: .06em;\n    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n  .find-group-count{ flex: none; font-size: 10px; color: var(--ink2); opacity: .7; }\n  .wb.is-launch .ur{ animation-play-state: paused; }\n  /* 设置盘：一切静止，鼠标点哪儿都不动。\n     不逐个点名字 —— 点漏一个就漏一股转劲（地支那圈就是这么漏进来的），\n     故整块盘里一个动画都不许有：转是「在跑」，静才是「可点」。 */\n  .wb.is-set *, .wb.is-set *::before, .wb.is-set *::after{ animation: none !important; }\n  .wb.is-set [data-scale], .wb.is-set .scale-hit,\n  .wb.is-set [data-zhi], .wb.is-set .zhi-hit{ cursor: pointer; }\n  .stage{\n    position: relative; z-index: 1; flex: 1; min-height: 0;\n    display: flex; align-items: center; justify-content: center;\n    padding: 8px 24px 6px;\n  }\n  #disk{\n    display: block;\n    width: 100%; height: 100%;\n    max-width: 100%; max-height: 100%;\n    color: var(--ink);\n    overflow: visible;\n  }\n\n  /* 各层运动：不同周期，叠出机关感 */\n  /* 盘本身不动。刻度自转、点环逆行、太极运转，各依其速即已足；\n     整盘一摆，机关的精密感反而散了 —— 机关之动在齿，不在盘。 */\n  .ring-out{ transform-box: view-box; transform-origin: 520px 420px;\n             animation: spin 130s linear infinite;\n             will-change: transform; backface-visibility: hidden; }\n\n  @keyframes spin{ to{ transform: rotate(360deg); } } @keyframes spinR{ to{ transform: rotate(-360deg); } }\n\n  /* 卦位三爻 —— 切向直棒，传统卦象 */\n  .gua{ transform-box: view-box; transform-origin: 520px 420px; }\n  /* 轴：辐条、流光、蓄能、汇点、八卦、卦名合为一层。\n     它们本就是一根轴上的东西，启动时得一起转 —— 分开转，卦位转了轴不转，\n     看着就是「有一层卡住了」。原点同八卦，都是盘心。 */\n  .axle{ transform-box: view-box; transform-origin: 520px 420px; }\n  /* 太极在 translate 里画，局部原点即盘心，故原点写 0 0 */\n  .taiji{ transform-box: view-box; transform-origin: 0 0; }\n  /* 太极两半各是一件事：白的派发、黑的精炼，两枚鱼眼开规矩与记录。都可点。 */\n  .taiji .taiji-half, .taiji .taiji-eye{ cursor: pointer; }\n  .gua line{\n    stroke: currentColor;\n    stroke-width: 7;\n    stroke-linecap: butt;\n  }\n  /* 八位皆在：分别只在「有无会话」的浓淡与颜色上，\n     不能淡到读不出卦象——残缺和留白是两回事 */\n  /* 卦位只言「此位有无会话、会话在做什么」，色与六十四卦同规 */\n  .gua.void{ color: var(--g-void); opacity: .9; }\n  .gua.idle{ color: var(--g-void); }\n  .gua.live{ color: var(--live);   }\n  .gua.wait{ color: var(--waitc);  }\n  .gua.void line{ opacity: .85; }\n  .gua.idle line{ opacity: .9;  }\n  .gua.live line{ opacity: 1;   }\n  .gua.wait line{ opacity: 1;   } .wb{ --bgjob-part: color-mix(in oklab, var(--g-stale) 55%, #fff); --bgjob-deep: color-mix(in oklab, var(--g-stale) 72%, #000); }\n  \n\n  /* 运行中的卦位只换色，不位移。\n     爻一摆，读起来像整圈在摇，机关的精密感全无 ——\n     机关之动在齿（刻度、点环、流光），不在卦本身。 */\n\n  /* 呼吸：运行缓，待确认急。同一口气，深浅不同 ——\n     运行是「在跑」，待确认是「停下等你」，后者要跳出来。 */\n  /* 八位各错半拍：整圈一起明灭，看着像盘在闪烁；\n     错开了才像各自在呼吸。幅度也不再压到 .22 —— 淡到快没了，就不是呼吸是闪断。 */\n  /* 经卦位运行中不再呼吸（只换色，不动明暗）；候旨仍照旧呼吸，提示在等你。 */\n  .wb.is-live .gua.wait{ animation: waitBreathe var(--wait-breath-dur, 2s) ease-in-out infinite; }\n  @keyframes liveBreathe{\n    0%,100%{ opacity: .52; }\n    50%    { opacity: 1;   }\n  }\n  @keyframes waitBreathe{\n    0%,100%{ opacity: var(--breath-w, .49); }\n    50%    { opacity: 1;   }\n  }\n\n  /* 辐条：八位各一根轴，皆自卦位直通中心秒轨 ——\n     轴是位的骨，位空着，轴也在。机关的样子是「齿都在，只几处转」，\n     不是「空的地方连轴都没有」。\n     故空位之轴取浅灰，通到中心而无光；有会话者深一档；\n     运行与候旨才染色，才有流光。 */\n  /* 轴与圆同一支笔：同为 currentColor、同 .65 之细、同在 .15~.3 之浓淡。\n     盘上的线只有一个笔法，轴才不像后来贴上去的。\n     状态不靠粗细区分（一粗一细，整盘就花了），只靠色与浓淡。 */\n  .spoke{ stroke: currentColor; stroke-width: .65; opacity: .2;  }\n  .spoke-idle{ stroke: currentColor; stroke-width: .65; opacity: .38; }\n  .spoke-wait{ stroke: var(--waitc); stroke-width: .65; opacity: .62; }\n  .spoke-live{ stroke: var(--live);   stroke-width: .65; opacity: .62; }\n\n  /* ── 动线：流 ──\n     一粒光走完整条道：自卦位里滑出来，进到秒轨上变成一个点，\n     再沿轨慢慢地往前挪，走到针脚下那一瞬被收走。\n     不是「射」—— 射有爆发、有击中的一瞬；这里要的是「流」，\n     所以全程匀速，不加速、不闪、不炸。\n     针六秒一周，故这粒光也六秒一轮：它走完那一刻，针正好转到它身上。 */\n\n  /* 底流：通道常在。极淡极慢的一道。\n     七秒二周而不用六 —— 与针同为六秒就会锁相，两样东西永远同步，反而假。 */\n  .spoke-flow-b{\n    stroke: var(--live); stroke-width: 1.35;\n    stroke-linecap: round;\n    stroke-dasharray: 9 31;\n    opacity: .4;\n  }\n  .wb.is-live .spoke-flow-b{ animation: sinkB 7.2s linear infinite; }\n  .wb:not(.is-live) .spoke-flow-b{ display: none; }\n  @keyframes sinkB{\n    from{ stroke-dashoffset: 0;   }\n    to  { stroke-dashoffset: -40; }\n  }\n\n  /* 轨上那粒光：位置全由 SMIL 给（径向 cx + 绕心 rotate），\n     CSS 不参与 —— SVG 组上的 transform-origin 靠不住，这是老账。 */\n  .mt{ pointer-events: none; }\n\n  /* 尾巴：跟在光后头的一小段弧。没有它，光点看着是「浮」在环上的；\n     有了它，才看得出它是在轨道上「走」。 */\n  /* 尾巴：一块实心彗形，颜色由 markup 里的渐变给（尾透明 → 头实色），\n     故这里只管不与它抢地方：不描边、不设色。 */\n  .mt-tail{\n    stroke: none; opacity: 0;\n  }\n\n  /* 秒针：六秒一周的一枚笔锋。\n     等粗的一段弧读作虚线，只有锥形才读作「正在指」——\n     故不做线，做一块柳叶形的实心锋：锋收成一点，腰最丰，尾化开；\n     外沿多出、内沿少入（零点七二对零点二八），针是「伏在轨上」，不是「就是轨」。\n     锋身用一道沿针轴的渐变，由尾部的水色收到锋头的墨色。 */\n  .wb:not(.is-live) .needle{ opacity: 1; }\n  .needle .st0{ stop-color: var(--live2); stop-opacity: 0;   }\n  .needle .st1{ stop-color: var(--brand); stop-opacity: .5;  }\n  .needle .st2{ stop-color: var(--brand); stop-opacity: .9;  }\n  .needle .st3{ stop-color: var(--brand); stop-opacity: 1;   }\n\n  /* 停摆时：机关归静。色不动（色是状态，不是动作），\n     动的只有呼吸与流光 —— 那些才是「在跑」的证据 */\n  .wb:not(.is-turn) .ring-out,\n  .wb:not(.is-turn) .ring28,\n  .wb:not(.is-turn) .ring64,\n  .wb:not(.is-turn) .ring64 text{ animation-play-state: paused; }\n\n  /* 指到「可点的东西」时，它所在的那一圈就地停住 —— 转着的字与席位，指不准、点不中。\n     判据是那东西自己的 cursor 成了手（见 holdFor），不是按圈名点名单：\n     地支挂了功能才可点、重卦席坐着人才可点、星宿现在空着所以不可点。\n     星宿这一闸先备着：以后往那圈放入口，它自己会跟着停。\n     不能整面板一悬停就停：这块面板几乎通身是盘，鼠标落在纸上也算悬停，\n     那样盘几乎就不转了 —— 而且点开一次设置回来，恰好停在原处不动，看着像坏了。\n     刻度的秒针不停：它不是可点的东西；预览那三秒也不停：那三秒本就是要看清它在转。\n     设置盘本来就是静的，故一并排除。 */\n  .wb.is-hold-zhi .zodiac-ring,\n  .wb.is-hold-zhi .zodiac-ring .zhi{ animation-play-state: paused !important; }\n  .wb.is-hold-cell .ring64,\n  .wb.is-hold-cell .ring64 text{ animation-play-state: paused !important; }\n  .wb.is-hold-pick .ring64,\n  .wb.is-hold-pick .ring64 text{ animation-play-state: paused !important; }\n  .wb.is-hold-slot .ring28{ animation-play-state: paused !important; }\n  .wb:not(.is-live) .gua,\n  .wb:not(.is-live) .g64, .wb:not(.is-live) .ur{ animation: none; }\n  .wb:not(.is-live) .gua.live,\n  .wb:not(.is-live) .gua.wait{ opacity: 1; }\n\n  /* 字 */\n  .gua-name{\n    font-family: var(--serif);\n    font-size: 13.5px;\n    letter-spacing: .1em;\n    fill: var(--ink);\n  }\n  /* 十二支：一圈十二字，字距按三十度排开，故不再加宽字距 */\n  .zhi{\n    font-family: \"Source Han Serif CN\", var(--serif);\n    font-size: 15px;\n    font-weight: 700;\n    letter-spacing: .04em;\n    fill: var(--ink2);\n  }\n  .zhi.zhi-main{ fill: var(--ink2); }\n  /* 放了工作区的支：上色；空着的仍是灰 —— 灰是「这儿还没有东西」，不是坏了。\n     色只一个，十二支共用，来自设置盘的「入口色」。\n     四正（zhi-main）原本要重一档，上了色就只认色、不再另加浓淡，免得两头打架。 */\n  .zhi.zhi-has, .zhi.zhi-main.zhi-has, .zhi.is-has{ fill: var(--zhi-ent); }\n  .zic.is-has{ stroke: var(--zhi-ent); }\n  /* 支位的落点：一道透明的圆，压在地支字上接点击 ——\n     支与支之间那条约八十九单位宽的弧，圆占中间四十，剩下的缝归整圈热区。 */\n  .wb:not(.is-set) .zhi-seat[data-zws]{ cursor: pointer; }\n  .wb.is-set .zhi-seat{ cursor: pointer; }\n  /* 生肖图标：笔画与色都在这里给，图标本身不带 stroke/fill。 */\n  .zic{ fill: none; stroke: var(--ink2); stroke-width: 1.25;\n        stroke-linecap: round; stroke-linejoin: round; }\n  /* 地支（或动物名）那一圈：有会话在跑时逆时针自转。\n     转速由设置盘的「地支」给，写在行内的 --zspin 上 —— 环与字共用同一个变量；停就加 is-off。 */\n  .zodiac-ring{ transform-box: view-box; transform-origin: 520px 420px;\n                animation: zhiRev var(--zspin, 90s) linear infinite;\n                animation-play-state: paused; }\n  .wb.is-turn .zodiac-ring{ animation-play-state: running; }\n  .zodiac-ring.is-off{ animation: none; }\n  /* 顺时针：把两条动画一起倒放 —— 环倒放即顺时针，字的反向补偿也跟着倒，仍相互抵掉。 */\n  .zodiac-ring.is-cw{ animation-direction: reverse; }\n  .zodiac-ring.is-cw .zhi{ animation-direction: reverse; }\n  @keyframes zhiRev{ from{ transform: rotate(0deg); } to{ transform: rotate(-360deg); } }\n  /* 字得正立：环逆时针转多少，字就绕自己那一点顺时针补多少 ——\n     两个动画同时长、同缓动（都是 linear），故始终相互抵掉：字只随环走位，不随环歪头。\n     转轴用行内 transform-origin 给到每字自己的落点（view-box 坐标系），故不画小圈。 */\n  .zodiac-ring .zhi{ transform-box: view-box;\n                     animation: zhiUpright var(--zspin, 90s) linear infinite;\n                     animation-play-state: paused; }\n  .wb.is-turn .zodiac-ring:not(.is-off) .zhi{ animation-play-state: running; }\n  .zodiac-ring.is-off .zhi{ animation: none; }\n  @keyframes zhiUpright{ from{ transform: rotate(0deg); } to{ transform: rotate(360deg); } }\n  /* 十二支的来处提醒：不闪、不扩 —— 环一转，残影扩出去就看不见了。\n     直接把那个字换成提醒色（默认紫），一直亮到来处被清掉。纯静态，不抖。 */\n  .zhi.is-origin{ fill: var(--zhi-origin-c, #7C5CD6) !important; }\n  .zic.is-origin{ stroke: var(--zhi-origin-c, #7C5CD6) !important; }\n  /* 经卦区的来处提醒：只有一种 —— 这三爻原样扩出去、慢慢淡掉，一直循环。\n     颜色不另给：line 的 stroke 是 currentColor，这一卦本来什么色就扩什么色\n     （在跑亮蓝、候旨棕黄、安静按四象本色）。\n     扩到多大由 --gua-pw 定，设置盘里「扩散」那一行调。 */\n  @keyframes guaEcho{\n    0%   { scale: 1; opacity: .5; }\n    18%  { scale: calc(1 + (var(--gua-pw, 1.58) - 1) * .38); opacity: .3; }\n    60%  { scale: calc(1 + (var(--gua-pw, 1.58) - 1) * .72); opacity: .1; }\n    100% { scale: var(--gua-pw, 1.58); opacity: 0; }\n  }\n  .gua.is-origin .gua-echo{\n    transform-box: fill-box; transform-origin: center;\n    animation: guaEcho 1.6s ease-out infinite;\n    pointer-events: none;\n  }\n  .gua-name.void{ fill: var(--g-void); opacity: .85; }\n  .gua-name.idle{ fill: var(--g-void); opacity: .85; }\n  .gua-name.live{ fill: var(--live);   opacity: .95; }\n  .gua-name.wait{ fill: var(--waitc);  opacity: .95; }\n\n  /* 六十四卦：八卦两两相重而来。\n     内三爻为下卦、外三爻为上卦，中间留一道窄缝 ——\n     那道缝就是「重」这件事本身，两个三爻卦叠成一卦。 */\n  .g64.live line{ stroke-width: 2.8; }\n  .g64 line{\n    stroke: currentColor;\n    stroke-width: 2;\n    stroke-linecap: butt;\n  }\n  .g64 text{\n    font-family: var(--serif);\n    font-size: 8.4px;\n    letter-spacing: 0;\n    fill: currentColor;\n  }\n\n  /* 二十八宿：不作字，作星官图。一宿即一小片星野，\n     以点标星、以线连象，连法依《仪象考成》诸图 ——\n     认得出来的才是星图，随手折线只是纹样。\n     左青龙、上朱雀、右白虎、下玄武，各居一正。 */\n  .xiu line{\n    stroke: currentColor;\n    stroke-width: 1;\n    stroke-linecap: round;\n    opacity: .62;\n  }\n  /* 星点三层：外晕、近晕、实核。\n     纸上的辉光不是亮色堆出来的，是深色往四周化开 ——\n     同色三层由淡至浓，才像一颗星在发亮，而不是一颗色点被描了圈。 */\n  .xiu .halo{ fill: currentColor; opacity: .19; }\n  .xiu .halo2{ fill: currentColor; opacity: .1; }\n  .xiu .star{ fill: currentColor; opacity: 1; }\n  /* 近宿：四象之首（角斗奎井）处星野自深一档 */\n  .xiu .xbound{ stroke: currentColor; stroke-width: .5; opacity: .26; }\n  .xiu .xbound.is-q{ stroke-width: .8; opacity: .36; }\n\n  /* 宿即入口：一宿一器（插件、MCP、技能）。\n     悬停时浮起一圈淡光与一道细框，不作按钮，只作「此处可入」。 */\n  .xiu .xs.entry{ cursor: pointer; }\n  .xiu .ent-pool{ fill: currentColor; opacity: 0;\n                  transition: opacity .18s ease; }\n  .xiu .ent-ring{ fill: none; stroke: currentColor; stroke-width: .5;\n                  opacity: 0; transition: opacity .18s ease; }\n  .xiu .xs.entry:hover .ent-pool{ opacity: .07; }\n  .xiu .xs.entry:hover .ent-ring{ opacity: .45; }\n  /* 挂上入口的宿：星点与连线常亮一层光晕，空宿仍素净；热区圆放大了星图的点击范围 */\n  .xiu .xs.entry .star{ filter: drop-shadow(0 0 2px currentColor) drop-shadow(0 0 5px currentColor); }\n  .xiu .xs.entry line{ opacity: .85; stroke-width: 1.2; }\n  .wb.is-set .xs-hit{ cursor: pointer; }\n\n  /* 四象之名：点环之外、经卦之内，一线之地，四正各一。\n     不作兽形 —— 寸许之内画龙虎，只会画出四团墨；\n     也不悬于盘外 —— 盘外本是留白，放字则夺其静。\n     名在此，形在星野（二十八宿即是四象之形），字与星互为表里。 */\n  .si-name[data-workspace]{ cursor: pointer; } .g64.seat, .gua{ cursor: pointer; } .g64 text, .gua-name{ pointer-events: none; } .gua[data-empty]{ cursor: default; } .si-name{\n    font-family: \"Source Han Serif CN\", var(--serif);\n    font-size: 11.5px;\n    font-weight: 700;\n    letter-spacing: 0;\n    fill: currentColor;\n    opacity: .85;\n  }\n\n  .xs.qing{ color: var(--s-qing); }\n  .xs.xuan{ color: var(--s-xuan); }\n  .xs.su  { color: var(--s-su);   }\n  .xs.zhu { color: var(--s-zhu);  }\n  /* 六爻恒为墨色：外圈是经卷，不是灯带。\n     状态只染卦名 —— 否则一整区四十五度都被着色，压过中段的星野 */\n  /* 一卦一席，席以色言其状。六爻与卦名同色，\n     因为它们是同一件事：这个位上坐着一个会话。 */\n  /* 席之「色相」不在此定：色相归工作区（四象），由行内 style 给。\n     此处只管一席「有没有人、人在做什么」——\n     空者淡到只剩一道影，有者半浓，运行与候旨交给呼吸去说。\n     色相一套、浓淡一套，两套并行，才不会一种颜色兼两种意思。 */\n  .g64{ opacity: .56; }\n  .g64.void{ opacity: .2; }\n  .g64.wait{ }\n\n  /* 蓄：整个卦位在充能时，那三根爻本身由浅转深。\n     不另外在爻底下垫一层淡蓝 —— 爻本来就是蓝的，垫了也看不出；\n     而是把同一块再描一遍，蓄能时由透明升到实。\n     宽比原爻多 0.4，故读作「变粗加深」，不是「边缘露白」。 */\n  .chg-bar{ pointer-events: none; } .chg-bar line{\n    stroke: var(--brand); stroke-width: 7.4;\n    stroke-linecap: butt; fill: none;\n  }\n\n  /* 候旨之席另有一圈光垫：静态也看得出「这处等你」。\n     运行只是一个呼吸，候旨是呼吸加一圈托底的光 —— 一虚一实。 */\n  .g64 line.h{\n    stroke: currentColor; stroke-width: 5.2;\n    stroke-linecap: butt; opacity: .17;\n    display: none;\n  }\n  .g64.wait line.h{ display: inline; }\n\n  \n  .wb.is-live .g64.wait{ animation: waitBreathe var(--wait-breath-dur, 2s) ease-in-out infinite; }\n\n  .ws-l{ font-family: var(--mono); font-size: 8px;\n         letter-spacing: .14em; fill: var(--ink2); opacity: .62; }\n  .ws-t{ font-family: \"Source Han Serif CN\", var(--serif); font-weight: 700; font-size: 11.5px;\n         letter-spacing: .04em; fill: var(--ink); opacity: .92; }\n  .ws-m{ font-family: var(--mono); font-size: 8.5px;\n         letter-spacing: .08em; fill: var(--ink2); opacity: .68; }\n  .ws-m.is-wait{ fill: var(--warn); opacity: .88; }\n\n  /* 窄面板：只留卦名与爻，文字收起 */\n  .wb.compact .ws-t,\n  .wb.compact .ws-m{ display: none; }\n  /* 窄面板把舞台边距收窄，盘才占得满 */\n  .wb.compact .stage{ padding: 4px 10px; }\n\n  /* ───────────────────────── 底栏 ───────────────────────── */\n  .ft{\n    position: relative; z-index: 3; flex: none;\n    height: 44px; padding: 0 30px;\n    display: flex; align-items: center; justify-content: space-between;\n    font-size: 10.5px; letter-spacing: .11em; color: var(--ink2);\n  }\n  .ft::before{\n    content: \"\"; position: absolute; left: 30px; right: 30px; top: 0;\n    height: 1px;\n    background: linear-gradient(90deg, transparent, var(--hair), transparent);\n  }\n  .ft-r{ display: inline-flex; align-items: center; gap: 8px; flex: none; }\n  /* 窄面板下长句宁可截断，也不许折行——一行说明是这条底栏的底线 */\n  .ft \u003e span:first-child{\n    min-width: 0; overflow: hidden; white-space: nowrap;\n    text-overflow: ellipsis;\n  }\n  .ft-dot{\n    width: 4px; height: 4px; border-radius: 50%;\n    background: var(--ink2); opacity: .5;\n  }\n  .wb.is-live .ft-dot{\n    background: var(--brand); opacity: 1;\n    animation: deadPulse 2s ease-in-out infinite;\n  }\n  @keyframes deadPulse{\n    0%,100%{ transform: scale(1); opacity: 1; }\n    50%    { transform: scale(.55); opacity: .35; }\n  }\n  #ts{ font-family: var(--mono); font-size: 10px; letter-spacing: .1em; }\n\n  @media (prefers-reduced-motion: reduce){\n    .ring-out,.ring28,.ring64,.ring64 text,\n    .gua,.g64,.spoke-flow-b,.mt,\n    .st i,.ft-dot{ animation: none !important; }\n  }\n\n  /* ───────────── 三层差速：机关之动在齿 ─────────────\n     外圈刻度已是二百一十秒一周；再给两层，一逆一顺、一快一慢。\n     同向同速只会像一张图在平移；差速才有「咬合」——\n     而且最内的星官环最快、最外的刻度居中、中间六十四卦最慢，\n     内快外慢，读作一套减速齿轮。\n\n     六十四卦的字必须反补：环转过去，字不能跟着躺下。\n     父层 spin、子层 spinR，同一时长同时起步，净旋转为零，\n     字的位置随环走，字身始终正着。 */\n  .ring28{\n    transform-box: view-box; transform-origin: 520px 420px;\n    animation: spin 450s linear infinite;\n    will-change: transform; backface-visibility: hidden;\n  }\n  /* 六十四卦逆时针：与星盘相反。两层反向，才读得出「咬合」；\n     若同向，只是整张图在平移。 */\n  .ring64{\n    transform-box: view-box; transform-origin: 520px 420px;\n    animation: spinR 620s linear infinite;\n    will-change: transform; backface-visibility: hidden;\n  }\n  /* 卦名反补：父层逆时针、子层顺时针，同一时长，净旋转为零 ——\n     环转过去，字身始终正立。方向必须与父层相反，同向会越补越歪。 */\n  .ring64 text{\n    transform-box: fill-box; transform-origin: 50% 50%;\n    animation: spin 620s linear infinite;\n  }\n\n  /* 背景点阵：原样留着，只把它从「看不见」提到「看得见」。\n     百分之七的墨落在白纸上、直径半像素，屏幕上就是一片纯白 ——\n     那不是去掉了，是被压没了。提到百分之十二、直径零点七。 */\n  .wb::before{\n    background-image: radial-gradient(\n      color-mix(in oklab, var(--ink) 12%, transparent) .7px, transparent .7px);\n    background-size: 23px 23px;\n  }\n\n  /* 停摆：三环原地冻结，停在哪儿就留在哪儿。判据是 is-turn 不是 is-live：\n     跑完亮绿点时 is-live 还在，但机关该停了 */\n  .wb:not(.is-turn) .ring28,\n  .wb:not(.is-turn) .ring64,\n  .wb:not(.is-turn) .ring64 text{ animation-play-state: paused; }\n\n  :host{ --edge: color-mix(in oklab, var(--ink) 18%, transparent); }\n\n  /* 四角回纹：双线包角，薄薄一笔 —— 是「页」的边，不是「框」的边 */\n  .rtl{\n    position: absolute; width: 32px; height: 32px;\n    pointer-events: none; z-index: 3;\n    color: color-mix(in oklab, var(--ink) 24%, transparent);\n  }\n  .rtl.tl{ left: 16px; top: 14px; }\n  .rtl.tr{ right: 16px; top: 14px; }\n  .rtl.bl{ left: 16px; bottom: 12px; }\n  .rtl.br{ right: 16px; bottom: 12px; }\n\n  /* 旁注：竖排右起，一条引线交代它说的是哪一层。\n     字不贴盘边 —— 贴上去就与六十四卦的字抢同一条视觉边界。 */\n  .gloss{\n    position: absolute; z-index: 3; top: 50%; transform: translateY(-50%);\n    display: flex; align-items: center; gap: 9px;\n    pointer-events: none; color: var(--ink2);\n  }\n  .gloss .g-t{\n    writing-mode: vertical-rl;\n    font-family: \"Source Han Serif CN\", var(--serif); font-weight: 700; font-size: 12px;\n    letter-spacing: .2em; line-height: 1;\n    color: color-mix(in oklab, var(--ink) 56%, transparent);\n  }\n  .gloss .g-s{\n    writing-mode: vertical-rl;\n    font-family: \"Source Han Serif CN\", var(--serif); font-weight: 700; font-size: 9.5px;\n    letter-spacing: .16em; line-height: 1;\n    opacity: .62;\n  }\n  .gloss .g-l{\n    display: block; flex: none;\n    width: 38px; height: 1px;\n    background: linear-gradient(90deg, var(--edge), transparent);\n  }\n  /* 左旁注的次序：竖排右起，右列先读 ——\n     故「觀象」须在右、贴引线；「六十四席」在外侧。写反了就成了\n     「六十四席 觀象」，读着不通。 */\n  .gloss.l{ left: 40px; }\n  .gloss.l .g-s{ order: 1; }\n  .gloss.l .g-t{ order: 2; }\n  .gloss.l .g-l{ order: 3; }\n  .gloss.r{ right: 40px; flex-direction: row-reverse; }\n  .gloss.r .g-l{ background: linear-gradient(270deg, var(--edge), transparent); }\n\n  /* 右旁注兼作 DSH 设置的入口：点它开的是 DSH 自己的设置，不是这块盘的（盘设置是右下那枚「易」印）。\n     不给它画按钮框 —— 这块盘上的东西都是「纸上的字」，圈出个框就成了网页控件。\n     只让墨色在悬停时上浮一档、引线跟着变深，够看得出「这儿能点」。\n     两段字都要变：原先「二十八宿」只提透明度（.62 → .9），字又小又浅，肉眼等于没反馈，\n     用户会以为那一半没挂入口。 */\n  .gloss.is-link{ pointer-events: auto; cursor: pointer; }\n  .gloss.is-link .g-t, .gloss.is-link .g-s{ transition: color .18s ease, opacity .18s ease; }\n  .gloss.is-link:hover .g-t{ color: var(--ink); }\n  .gloss.is-link:hover .g-s{ opacity: 1; color: color-mix(in oklab, var(--ink) 78%, transparent); }\n  .gloss.is-link:hover .g-l{ background: linear-gradient(270deg, var(--ink), transparent); }\n  .gloss.is-link:focus-visible{ outline: none; }\n  .gloss.is-link:focus-visible .g-t{ color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }\n\n  /* 朱印：右下角一枚，朱砂底、纸白字（白文印）。微旋一点，才像盖的 */\n  .seal{\n    position: absolute; z-index: 3; right: 34px; bottom: 30px;\n    width: 28px; height: 28px;\n    display: grid; place-items: center;\n    background: color-mix(in oklab, var(--s-zhu) 88%, transparent);\n    color: var(--bg);\n    font-family: \"Source Han Serif CN\", var(--serif); font-weight: 700; font-size: 17px; line-height: 1;\n    letter-spacing: 0; text-indent: .5px;\n    border-radius: 1.5px;\n    transform: rotate(-1.6deg);\n    opacity: .92;\n    pointer-events: auto;\n    cursor: pointer;\n  }\n\n  /* 底栏时辰：与秒针、与十二时辰 —— 快慢两套钟摆在同一栏里 */\n  .ft-sep{\n    display: inline-block; width: 1px; height: 9px; margin: 0 9px;\n    background: color-mix(in oklab, var(--ink) 20%, transparent);\n    vertical-align: -1px;\n  }\n  .sh{\n    font-family: var(--serif); font-size: 11px; font-weight: 400;\n    letter-spacing: .16em;\n    color: color-mix(in oklab, var(--ink) 78%, transparent);\n  }\n\n  /* 窄面板：旁注与印先撤，盘才不挤 */\n  .wb.compact .gloss, .wb.compact .seal{ display: none; }\n\n  /* ───────────── 完成 · 未读 ───────────── */\n  /* 全盘只有一处绿：充能点上那一点。\n       深灰说的是「做完了、看过了」，绿说的是「做完了、等你」—— 二者不同。\n       绿一旦铺开成片，这一点就不再是「唯一的信号」。 */\n  :host{ --urpulse:#17C079; }\n\n  .spoke-done  { stroke: var(--g-idle); stroke-width: .65; opacity: .34; }\n  .spoke-unread{ stroke: var(--live);   stroke-width: .7;  opacity: .44; }\n  /* 深灰：跑完且已读，仍坐在位上。轴跟着沉下去，但比空位实一分 */\n  .spoke-stale { stroke: var(--g-stale); stroke-width: .7;  opacity: .52; }\n\n  /* 四种状：浅灰空着、蓝在跑、橙候旨、深灰是跑完且已读。\n     深灰不退位 —— 一条会话做完、你也看过了，它仍坐在原处，只是沉下去，不再叫你。\n     八位满了，后来者才顶掉最早的那条深灰；再没有可顶的，就等位。\n     未读仍是运行的那支蓝（刚做完，余温未散），另加充能点上那粒绿 —— 全盘只此一处绿。 */\n  .gua.unread{ color: var(--live); }\n  .gua.done{ color: var(--g-idle); }\n  .gua.stale{ color: var(--g-stale); }\n  .gua-name.unread{ fill: var(--live); opacity: .95; }\n  .gua-name.done{ fill: var(--g-idle); }\n  .gua-name.stale{ fill: var(--g-stale); opacity: .92; }\n\n  /* 六十四卦那一圈：色由 inline 给（要按四象分区），此处只管浓淡。\n     未读的席位不呼吸 —— 一圈里几十席一起明灭是一片噪，\n     会盖过「哪一位前端在亮」。呼吸只留给充能点，一处亮才叫「叫你」。 */\n  /* 席位的色仍归四象（它要按区读），完成只改浓淡：\n     未读更实一点（这一席有东西），已读更淡（看过了）。 */\n  .g64.done  { opacity: .32; }\n  .g64.unread{ opacity: .58; }\n\n  /* 置顶：本色全亮，不压暗，另套一圈同色细环。\n     别的席都淡着，唯它满色 —— 一眼就在人堆里认出来。\n     运行时仍是蓝：环说的是「我把它标住了」，蓝说的是「它正在跑」，\n     两件事各自说各自的，不互相盖。 */\n  .g64.pin{ opacity: 1; }\n\n  /* 绿点：三层同相，3.4 秒一息。\n     用 CSS 而不是 SMIL，两个理由：\n       一、停摆时能跟着 .wb:not(.is-live) 一起停，与盘上其余动静同一套开关；\n       二、负的 animation-delay 能把它冻结到指定相位，验得了。\n     （SMIL 的 r 动画在无头环境里推不动时间，验不出强弱相位。） */\n  .ur{ transform-box: fill-box; transform-origin: center; }\n  /* 起手特效：闪的圈、推的环。环走「固定半径 + 缩放」，\\n     不用动画 r —— SVG 几何属性当 CSS 属性使，各家脾气不一样。 */\\n  .launch-flash, .launch-ring{ transform-box: fill-box; transform-origin: center; }\n  /* 派的推：这两颗要绕自己的圆心放大。不写这两行，SVG 会按 0,0 缩放，圈直接飞出去看不见。 */\n  .scan-push, .scan-push-soft{ transform-box: fill-box; transform-origin: center; }\n  /* 绿点自己呼吸：暗到四成、亮到满，顺带胀一点点。3 秒一息，不催人。 */\n  /* 自动切回时留下的来处：卦与宿位都只用扩散一说（描边那套已删）。 */\n  /* 重卦位的来处：与经卦同一套做法，各走各的幅度 ——\n     六十四格密得多，同一条倍数在这儿会扑到邻格上，故单给一条 --seat-pw。\n     色不另给，line 的 stroke 是 currentColor。 */\n  @keyframes seatEcho{\n    0%   { scale: 1; opacity: .5; }\n    18%  { scale: calc(1 + (var(--seat-pw, 2) - 1) * .38); opacity: .3; }\n    60%  { scale: calc(1 + (var(--seat-pw, 2) - 1) * .72); opacity: .1; }\n    100% { scale: var(--seat-pw, 2); opacity: 0; }\n  }\n  .g64.is-origin .seat-echo{\n    transform-box: fill-box; transform-origin: center;\n    animation: seatEcho 1.6s ease-out infinite;\n    pointer-events: none;\n  }\n  @keyframes originBreath{\n    0%,100%{ opacity: .45; }\n    50%    { opacity: 1;   }\n  }\n  /* 来处二：星宿。不加外框，让点与线自己发光 —— 星点是主体，连线跟着微亮。 */\n  .xs.is-origin .star{ animation: starGlow var(--xs-org, 3s) ease-in-out infinite; }\n  .xs.is-origin .halo{ animation: starHalo var(--xs-org, 3s) ease-in-out infinite; }\n  .xs.is-origin .halo2{ animation: starHalo2 var(--xs-org, 3s) ease-in-out infinite; }\n  .xs.is-origin line{ animation: xiuLineGlow var(--xs-org, 3s) ease-in-out infinite; }\n  @keyframes starGlow{\n    0%,100%{ opacity: .5; filter: none; }\n    50%    { opacity: 1; filter: drop-shadow(0 0 2.4px currentColor) drop-shadow(0 0 5px currentColor); }\n  }\n  @keyframes starHalo{\n    0%,100%{ opacity: .1; }\n    50%    { opacity: .62; }\n  }\n  @keyframes starHalo2{\n    0%,100%{ opacity: .06; }\n    50%    { opacity: .34; }\n  }\n  @keyframes xiuLineGlow{\n    0%,100%{ opacity: .35; }\n    50%    { opacity: .95; }\n  }\n  /* 调度台没有宿位，它的来处在太极那一圈上（本来就是圆的，描一圈正合适）。\n     经卦与重卦改用扩散后，「提醒色」那项设置已经撤了，这儿就写字面量：\n     要的就是原来那个默认浅橙，跟着 originBreath 明灭。 */\n  .taiji .taiji-origin{ stroke: #C39A5E; }\n  .taiji.is-origin .taiji-origin{ animation: originBreath 2.4s ease-in-out infinite; }\n  .wb.is-arrive{ animation: arriveIn .52s ease-out both; }\n  @keyframes arriveIn{\n    0%  { opacity: 0; }\n    100%{ opacity: 1; }\n  }\n  .ur-core{\n    animation: urBreathe 3s ease-in-out infinite;\n    transform-box: fill-box; transform-origin: center;\n  }\n  @keyframes urBreathe{\n    0%,100%{ opacity: .42; transform: scale(.88); }\n    50%    { opacity: 1;   transform: scale(1.12); }\n  }\n\n  /* 顶栏那一格：与盘上同一个节拍 */\n  .st.done{ color: var(--urpulse); }\n  .st.done i{ opacity: .9; animation: unreadDot 3.4s ease-in-out infinite; }\n  .st.done b{ color: var(--urpulse); }\n  @keyframes unreadDot{\n    0%,100%{ opacity: .34; transform: scale(.82); }\n    50%    { opacity: 1;   transform: scale(1);   }\n  }\n";
+  var CSS = "\n  :host{\n    /* 全部继承 DSH 语义变量，不另立底色 —— 嵌回插件即同一块底 */\n    --bg:    var(--dsw-alias-bg-base, #ffffff);\n    --ink:   var(--dsw-alias-label-primary, #16171a);\n    --ink2:  var(--dsw-alias-label-secondary, #7b7c81);\n    --brand: var(--live, #6E97F0);\n    --warn:  var(--dsw-alias-state-warn-primary, #c9882f);\n\n    --hair:  color-mix(in oklab, var(--ink) 12%, transparent);\n    --hair2: color-mix(in oklab, var(--ink) 7%, transparent);\n\n    /* 四象之色，取矿物颜料，也是「工作区」之色：\n       石青（东·青龙）、朱砂（南·朱雀）、月白（西·白虎）、玄靛（北·玄武）。\n       白虎本是白色，在白纸上不可见，故以月白当之 ——\n       冷银一线，方显「白」而非「脏」。原来那格暖灰褐（#716E67）\n       与空位的浅暖灰同族，看着像「还没上色」，故弃之。 */\n    --s-qing: #35A87E;\n    --s-xuan: #4A3C63;\n    --s-su:   #C9A227;\n    --s-zhu:  #C63A26;\n    /* 功能入口卡用的靛青（十二支已改跟四象色）——\n       盘上那种亮蓝是「正在运行」，入口不能借它，否则分不清「有东西」与「在跑」。 */\n    --zhi-ent: #2E5A8A;\n\n    /* 会话四色：一卦一席，席以色言其状。\n       空者浅灰、有者深灰；运行取浅蓝、待确认取浅棕黄 ——\n       后二者会呼吸，而棕黄的呼吸更深更急：它在等你。 */\n    --live:   #6E97F0;\n    --live2:  #A8C2F9;\n    --live3:  #4A72DE;   /* 充能那道短线：比运行蓝再深一档 */\n    --waitc:  #f29f21;\n    --g-empty:#D8D5CC;\n    --g-idle: #8A8780;\n    --g-void: #BDB9AD;   /* 浅灰：这一位空着 */\n    --g-stale:#57534D;   /* 深灰：跑完且已读，仍占着卦位 */\n\n    --sans: -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\",\n            \"Microsoft YaHei\", \"Hiragino Sans GB\", sans-serif;\n    --serif: \"Songti SC\", \"Source Han Serif SC\", \"Noto Serif SC\",\n             \"STSong\", \"SimSun\", serif;\n    --mono: \"JetBrains Mono\", ui-monospace, SFMono-Regular,\n            \"Cascadia Code\", Consolas, monospace;\n  }\n\n  *{ margin:0; padding:0; box-sizing:border-box; }\n  html,body{ height:100%; }\n  body{\n    background: var(--bg);\n    color: var(--ink);\n    font-family: var(--sans);\n    -webkit-font-smoothing: antialiased;\n    text-rendering: optimizeLegibility;\n    overflow: hidden;\n  }\n\n  .wb{\n    position: relative;\n    height: 100%;\n    display: flex;\n    flex-direction: column;\n    background: var(--bg);\n  }\n\n  /* 首份会话还没到：先不露面。冷启动时宿主还在读工作区、拉会话列表，\n     盘要是照旧画一遍，出来就是一张全灰的空盘，几百毫秒后才上色。\n     藏这一下，换成「晚一步出现、一出现就是有色的」。 */\n  .wb #disk{ transition: opacity .18s ease-out; }\n  .wb.is-wait-first #disk{ opacity: 0; }\n\n  /* 极淡点阵 —— 延续原插件的 grid 语言，压到几乎看不见 */\n  .wb::before{\n    content: \"\";\n    position: absolute; inset: 0; z-index: 0;\n    pointer-events: none;\n    background-image: radial-gradient(var(--hair2) .55px, transparent .55px);\n    background-size: 23px 23px;\n    background-position: -1px -1px;\n    -webkit-mask-image: radial-gradient(66% 62% at 50% 48%, #000 6%, transparent 82%);\n            mask-image: radial-gradient(66% 62% at 50% 48%, #000 6%, transparent 82%);\n  }\n\n  /* ───────────────────────── 顶栏 ───────────────────────── */\n  .hd{\n    position: relative; z-index: 3; flex: none;\n    height: 56px; padding: 0 30px;\n    display: flex; align-items: center; justify-content: space-between;\n  }\n  .hd::after{\n    content: \"\"; position: absolute; left: 30px; right: 30px; bottom: 0;\n    height: 1px;\n    background: linear-gradient(90deg, transparent, var(--hair), transparent);\n  }\n  .hd-l{ display: flex; align-items: baseline; gap: 11px; }\n\n  .mark{\n    align-self: center;\n    width: 17px; height: 17px;\n    border: 1px solid color-mix(in oklab, var(--ink) 38%, transparent);\n    display: grid; place-items: center;\n  }\n  .mark i{\n    width: 5px; height: 5px;\n    background: var(--ink);\n    transform: rotate(45deg);\n  }\n\n  .hd-t{ font-size: 13px; font-weight: 600; letter-spacing: .18em; }\n  .hd-e{\n    font-family: var(--mono); font-size: 9px;\n    letter-spacing: .3em; color: var(--ink2); opacity: .68;\n  }\n\n  .stats{ display: flex; align-items: center; gap: 20px; }\n  .st{\n    display: inline-flex; align-items: center; gap: 7px;\n    font-family: var(--sans);\n    font-size: 11px; letter-spacing: .06em;\n    color: var(--ink2);\n    background: none; border: 0; padding: 0;\n    cursor: default;\n  }\n  .st i{\n    width: 5px; height: 5px;\n    background: currentColor;\n    transform: rotate(45deg);\n    opacity: .38;\n  }\n  .st b{\n    font-family: var(--mono); font-size: 11px; font-weight: 500;\n    letter-spacing: .04em; color: var(--ink);\n  }\n  .st.live{ color: var(--brand); }\n  .st.live i{\n    opacity: 1;\n    animation: dotPulse 2.4s ease-in-out infinite;\n  }\n  .st.live b{ color: var(--brand); }\n  .st.wait{ color: var(--warn); }\n  .st.wait i{ opacity: .9; animation: dotPulse 3.2s ease-in-out infinite; }\n  .st.wait b{ color: var(--warn); }\n\n  button.st.tg{ cursor: pointer; }\n  button.st.tg:hover b{ opacity: .6; }\n  button.st.tg:focus-visible{ outline: 2px solid var(--brand); outline-offset: 4px; }\n\n  @keyframes dotPulse{\n    0%,100%{ box-shadow: 0 0 0 3px color-mix(in oklab, currentColor 16%, transparent); }\n    50%    { box-shadow: 0 0 0 5px color-mix(in oklab, currentColor 4%, transparent); }\n  }\n\n  /* ───────────────────────── 主盘 ───────────────────────── */\n  /* 派发时的雷达扫描与太极红闪：单独一层盖在盘上，\n     不参与主 SVG 的重绘 —— 否则每次轮询重画，波纹就断了节拍。 */\n  .scan-layer{\n    /* 位置与大小由 JS 跟着 #disk 现量，见 fitScanLayer()。\n       早先写的是 inset:0 —— 那是内边距盒，比盘那块 svg 大一圈（960 对 912），\n       于是扫描层的 272 和盘上的 272 差出十几个像素，蓝光跑到刻度线外面去。 */\n    position: absolute; pointer-events: none; z-index: 3; display: none;\n  }\n  .wb.is-scan .scan-layer, .wb.is-fail .scan-layer, .wb.is-refine .scan-layer{ display: block; }\n  /* 「找到了」那一层：收束、选中、传送。摆法与扫描层同（位置由 JS 现量），\n     但一直可见 —— 有没有东西由内容说话，不靠状态类。 */\n  .spot-layer{ position: absolute; pointer-events: none; z-index: 4; overflow: visible; }\n  /* 被选中 / 被传送的那一格：先把它的呼吸按停（同一个属性不能两人抢），\n     再提亮一档。演完摘掉类，呼吸接着走。 */\n  .g64.is-spot, .gua.is-spot{ animation: none !important;\n    filter: brightness(1.6) saturate(1.3);\n    transition: filter .16s linear; }\n  .g64.is-spot .seat-echo, .gua.is-spot .gua-echo{ display: none; } .g64.is-spot .g64-y{ animation: none !important; }\n  /* 传送起手时把本体藏起来：让「由一点炸开」的那一份演完，再露出来。 */\n  .g64.is-hidden, .gua.is-hidden{ opacity: 0 !important; }\n  /* 传送中段：这一格里的人被抽走了，格子与卦名还留着；演完摘掉，恢复原样。 */\n  .g64.is-gone line, .g64.is-gone circle{ opacity: 0 !important; }\n  /* 精炼只留太极外圈那一口气：琥珀色、闪、不推开。推的那两颗环在这一态里不出现。 */\n  /* 色与粗细都从变量来：设置盘「太极」那一格能改。没设时仍取 --warn、2.6。 */\n  .wb.is-refine .scan-rim{ stroke: var(--refine-c, var(--warn)); stroke-width: var(--refine-w, 2.6); }\n  .wb.is-refine .scan-rim-glow{ stroke: var(--refine-c, var(--warn)); stroke-width: var(--refine-gw, 7); }\n  .wb.is-refine .scan-wave, .wb.is-refine .scan-push, .wb.is-refine .scan-push-soft{ display: none; }\n  .wb.is-fail .scan-wave{ display: none; }\n  .wb.is-fail .scan-fail{ animation: failFlash .46s steps(1, end) 5; }\n  @keyframes failFlash{\n    0%, 100%{ opacity: 0; }\n    50%     { opacity: 1; }\n  }\n\n  /* 上弦：不去「定住」任何一层 —— 底下的自转照跑，JS 只在它之上叠一段会归零的旋转\n     （WAAPI composite:add，见 launchFrames）。收尾时叠加量正好是 0，\n     盘在转就并入转速，盘停着就停在原位，两种情形都不用算角度。 */\n\n  /* 设置：点右下角「易」印开出来的一层。纸色、细线，与盘同一套语言。 */\n  .seal{ cursor: pointer; }\n  .seal:hover{ opacity: .75; }\n  .set-veil{\n    position: fixed; inset: 0; z-index: 40;\n    display: flex; align-items: center; justify-content: center;\n    background: color-mix(in oklab, var(--bg) 74%, transparent);\n  }\n  .set-veil[hidden]{ display: none; }\n  .set-box{\n    width: min(460px, calc(100vw - 48px)); max-height: min(72vh, 560px);\n    display: flex; flex-direction: column;\n    background: var(--bg); color: var(--ink);\n    border: 1px solid var(--hair2); border-radius: 10px;\n    box-shadow: 0 18px 48px rgba(0, 0, 0, .14);\n    overflow: hidden; position: relative;\n  }\n  .set-head{\n    display: flex; align-items: center; justify-content: space-between;\n    padding: 12px 14px 10px; border-bottom: 1px solid var(--hair2);\n    font-family: var(--serif); font-size: 14px; letter-spacing: .08em;\n  }\n  .set-x{ border: 0; background: transparent; color: inherit; font-size: 18px;\n    line-height: 1; cursor: pointer; opacity: .55; padding: 0 4px; }\n  .set-x:hover{ opacity: 1; }\n  .set-note{ padding: 10px 14px 0; font-size: 11.5px; line-height: 1.65; opacity: .55; }\n  .set-list{ padding: 8px 10px 12px; overflow: auto; }\n  .set-row{\n    display: grid; grid-template-columns: 1fr auto auto auto auto;\n    gap: 6px; align-items: center; padding: 7px 6px; border-radius: 6px;\n  }\n  .set-row:hover{ background: color-mix(in oklab, var(--ink) 4%, transparent); }\n  .set-name{ font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n  .set-pos{ font-size: 11.5px; opacity: .5; white-space: nowrap; }\n  .set-btn{ border: 1px solid var(--hair2); background: transparent; color: inherit;\n    font-size: 11px; padding: 2px 7px; border-radius: 5px; cursor: pointer; }\n  .set-btn:hover{ border-color: color-mix(in oklab, var(--ink) 35%, transparent); }\n  .set-reset{ opacity: .6; }\n\n  .set-empty{ padding: 14px; font-size: 12px; opacity: .5; }\n  .set-foot{ display: flex; align-items: center; gap: 10px;\n    padding: 9px 14px; border-top: 1px solid var(--hair2); }\n  .set-msg{ flex: 1 1 auto; min-width: 0; font-size: 11.5px; opacity: .62;\n    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n  .set-btn.is-primary{ border-color: color-mix(in oklab, var(--ink) 42%, transparent);\n    padding: 3px 14px; }\n  .set-row[data-pick]{ cursor: pointer; }\n  .set-row-motion{ display: flex; align-items: center; gap: 5px; padding: 5px 8px; }\n  .set-row-motion .set-name{ flex: 1 1 auto; }\n  .set-row-motion .set-btn{ flex: none; padding: 2px 9px; }\n  .set-row-motion .set-pos{ flex: none; min-width: 46px; text-align: center;\n    font-variant-numeric: tabular-nums; }\n\n  /* 盘在静时是全停的 —— 改哪一层的转速，就只让那一层自己转三秒给人看。 */\n  .wb.is-preview[data-pv='out'] .ring-out,\n  .wb.is-preview[data-pv='r28'] .ring28,\n  .wb.is-preview[data-pv='r64'] .ring64,\n  .wb.is-preview[data-pv='r64'] .ring64 text,\n  .wb.is-preview[data-pv='zhi'] .zodiac-ring,\n  .wb.is-preview[data-pv='zhi'] .zodiac-ring .zhi{ animation-play-state: running !important; }\n\n  /* flex 里的可滚区域必须给 min-height:0，否则它不肯缩，整块被盒子的 overflow:hidden 裁掉 */\n  .set-body{ padding: 4px 10px 12px; overflow: auto; flex: 1 1 auto; min-height: 0; }\n  .set-sec{ font-family: var(--serif); font-size: 12px; letter-spacing: .1em;\n    opacity: .62; padding: 12px 6px 4px; border-top: 1px solid var(--hair2); margin-top: 6px; }\n  .set-body > .set-sec:first-child{ border-top: 0; margin-top: 0; padding-top: 8px; }\n  .set-tip{ font-size: 10.5px; letter-spacing: 0; opacity: .85; margin-left: 8px; }\n  .set-row-color{ grid-template-columns: 1fr auto auto auto auto auto; }\n  .set-swatches{ display: inline-flex; gap: 4px; }\n  .set-sw{ width: 15px; height: 15px; padding: 0; border-radius: 3px; border: 1px solid var(--hair2); cursor: pointer; }\n  .set-sw:hover{ transform: scale(1.15); }\n  .set-diag{ margin: 0; padding: 6px 4px; white-space: pre-wrap; font-family: var(--mono); font-size: 10.5px; line-height: 1.7; opacity: .82; }\n  .set-color{ width: 34px; height: 22px; padding: 0; border: 1px solid var(--hair2);\n    border-radius: 4px; background: transparent; cursor: pointer; }\n  .set-btn.is-on{ border-color: color-mix(in oklab, var(--ink) 46%, transparent); opacity: 1; }\n  /* 拾取层：就在盒子里浮起来，不另开一窗 */\n  .set-pick{ position: absolute; left: 10px; right: 10px; bottom: 10px; max-height: 64%;\n    background: var(--bg); border: 1px solid var(--hair2); border-radius: 8px;\n    box-shadow: 0 -8px 28px rgba(0, 0, 0, .10); padding: 10px; overflow: auto; }\n  .set-pick[hidden]{ display: none; }\n  .pick-cells{ display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }\n  .pick-cell{ display: grid; place-items: center; height: 42px; padding: 0;\n    border: 1px solid var(--hair2); border-radius: 7px; background: none;\n    color: var(--ink2); cursor: pointer; transition: opacity .15s, border-color .15s; }\n  .pick-cell:hover{ color: var(--ink); border-color: color-mix(in oklab, var(--ink) 30%, transparent); }\n  .pick-cell.is-taken{ opacity: .30; }\n  .pick-cell.is-taken:hover{ opacity: .62; border-color: var(--warn); }\n  .xiu-shape{ display: block; }\n  .xiu-shape line{ stroke: currentColor; stroke-width: 1; opacity: .45; }\n  .xiu-shape circle{ fill: currentColor; }\n  .pick-gname{ font-size: 10.5px; opacity: .48; letter-spacing: .12em; margin: 7px 0 3px; }\n  .pick-q i{ display: block; font-size: 10px; opacity: .6; font-style: normal; margin-top: 2px; }\n  .pick-q.is-taken{ opacity: .34; }\n  .pick-q.is-taken:hover{ opacity: .62; border-color: var(--warn); }\n  .pick-ask{ display: flex; align-items: center; gap: 8px; margin-top: 8px;\n    padding: 7px 10px; border-top: 1px solid var(--hair2); font-size: 11.5px; }\n  .pick-ask span{ flex: 1 1 auto; }\n\n  /* ───────────────── 设置盘与浮层 ───────────────── */\n  .sdk-veil{ position:fixed; inset:0; z-index:60; display:grid; place-items:center;\n    pointer-events:auto;\n    background: color-mix(in oklab, var(--bg) 80%, transparent); }\n  .sdk-veil[hidden], .sdk-pop[hidden]{ display: none; }\n  .sdk{ position:relative; width:min(820px, 96%); height:min(690px, 94%);\n    display:flex; flex-direction:column; background:var(--bg);\n    border:1px solid var(--hair); border-radius:16px; overflow:hidden;\n    box-shadow:0 18px 60px color-mix(in oklab, var(--ink) 14%, transparent); }\n  .sdk-head{ flex:none; display:flex; align-items:baseline; gap:10px;\n    padding:10px 14px; border-bottom:1px solid var(--hair2); }\n  .sdk-t{ font-size:12.5px; letter-spacing:.14em; font-weight:600; }\n  .sdk-hint{ font-size:11px; color:var(--ink2); opacity:.8; flex:1 1 auto; }\n  .sdk-stage{ position:relative; flex:1 1 auto; min-height:0; }\n  .sdk-pop{ position:absolute; z-index:5; max-height:72%; overflow:auto;\n    padding:8px 10px 10px; font-size:11.5px; background:var(--bg);\n    border:1px solid var(--hair); border-radius:11px;\n    box-shadow:0 10px 30px color-mix(in oklab, var(--ink) 13%, transparent); }\n  .pk-h{ display:flex; align-items:baseline; gap:8px; padding-bottom:6px; }\n  .pk-h b{ font-size:12px; letter-spacing:.06em; }\n  .pk-x{ margin-left:auto; background:none; border:0; color:var(--ink2);\n    font-size:15px; line-height:1; cursor:pointer; }\n  .pk-sub{ font-size:10.5px; color:var(--ink2); opacity:.8; padding-bottom:5px; }\n  .pk-list{ display:flex; flex-direction:column; gap:2px; max-height:230px; overflow:auto; }\n  .pk-pick{ display:flex; align-items:center; gap:7px; width:100%; text-align:left;\n    background:none; border:0; border-radius:7px; padding:5px 7px;\n    color:inherit; font-size:11.5px; cursor:pointer; }\n  .pk-pick:hover{ background: color-mix(in oklab, var(--ink) 6%, transparent); }\n  .pk-pick.is-on{ background: color-mix(in oklab, var(--ink) 9%, transparent); }\n  .pk-dot{ width:6px; height:6px; border-radius:50%; flex:none; background:var(--c, var(--ink2)); }\n  .pk-t{ flex:1 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }\n  .pk-pick em{ font-style:normal; font-size:10px; color:var(--ink2); opacity:.85; }\n  .pk-pick em.pk-else{ opacity:.5; }\n  .pk-row{ display:flex; align-items:center; gap:5px; padding:5px 0; }\n  .pk-lb{ width:38px; flex:none; font-size:10.5px; color:var(--ink2); }\n  .pk-motion{ margin-top:6px; padding-top:7px; border-top:1px solid var(--hair2); }\n  /* 一组里的第二行不再画线：颜色、幅度这类配套项归在一起 */\n  .pk-group{ margin-top:6px; padding-top:7px; border-top:1px solid var(--hair2); }\n  .pk-motion.pk-flat{ margin-top:0; padding-top:0; border-top:0; }\n\n  .pk-b{ padding:2px 6px; font-size:11px; color:var(--ink2); cursor:pointer;\n    background:none; border:1px solid var(--hair2); border-radius:6px; }\n  .pk-b:hover{ color:var(--ink); border-color: color-mix(in oklab, var(--ink) 26%, transparent); }\n  .pk-b.is-on{ color:var(--ink); border-color: color-mix(in oklab, var(--ink) 34%, transparent); }\n  .pk-num{ min-width:38px; text-align:center; font-size:11px; font-variant-numeric:tabular-nums; }\n  /* 秒数手打：去掉上下箭头，框宽按四位数留 */\n  .pk-num-in{ width:46px; padding:2px 4px; font:inherit; font-size:11px; text-align:center;\n    font-variant-numeric:tabular-nums; color:inherit; background:none; outline:none;\n    border:1px solid var(--hair2); border-radius:5px; -moz-appearance:textfield; }\n  .pk-num-in:focus{ border-color: color-mix(in oklab, var(--ink) 45%, transparent); }\n  .pk-num-in::-webkit-outer-spin-button,\n  .pk-num-in::-webkit-inner-spin-button{ -webkit-appearance:none; margin:0; }\n  .pk-unit{ font-size:10px; color:var(--ink2); opacity:.85; }\n  .pk-hint{ font-size:10px; color:var(--ink2); opacity:.7; }\n  .pk-sel{ flex:1 1 auto; min-width:0; padding:3px 6px; font:inherit; font-size:11.5px; color:inherit; background:var(--bg); border:1px solid var(--hair2); border-radius:6px; }\n  /* 踢位那一组：会话名截断、按钮靠右 —— 八行竖排，名字长了会把浮层撑开 */\n  .pk-kick .pk-tk{ flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }\n  .pk-kick .pk-b{ flex:none; }\n  .pk-kick-hint{ flex:1 1 auto; }\n  .pk-sws{ display:flex; gap:3px; flex:1 1 auto; }\n  .pk-sw{ width:14px; height:14px; border-radius:4px; cursor:pointer;\n    background:var(--c); border:1px solid var(--hair2); }\n  .pk-sw.is-on{ outline:1.5px solid color-mix(in oklab, var(--ink) 55%, transparent); outline-offset:1px; }\n  .pk-cin{ width:20px; height:16px; padding:0; background:none;\n    border:1px solid var(--hair2); border-radius:4px; }\n  .pk-wide{ width:100%; margin-top:5px; padding:4px; font-size:11px; color:var(--ink2);\n    background:none; border:1px solid var(--hair2); border-radius:6px; cursor:pointer; }\n  .pk-foot{ margin-top:8px; padding-top:8px; border-top:1px solid var(--hair2); }\n  .pk-foot-hint{ display:block; margin-bottom:5px; font-size:10px; color:var(--ink2); opacity:.7; text-align:right; }\n  .pk-ok{ width:100%; padding:6px; font-size:11.5px; letter-spacing:.1em; cursor:pointer;\n    color:var(--ink); background: color-mix(in oklab, var(--ink) 8%, transparent);\n    border:1px solid color-mix(in oklab, var(--ink) 22%, transparent); border-radius:7px; }\n  .pk-ok:hover{ background: color-mix(in oklab, var(--ink) 13%, transparent); }\n  .pk-save{ font-size:10px; color: var(--s-qing); opacity:.9; }\n  .pk-empty{ padding:6px 2px; font-size:11px; color:var(--ink2); opacity:.75; }\n  .pick-head{ display: flex; align-items: center; justify-content: space-between;\n    gap: 8px; font-size: 12px; opacity: .78; padding-bottom: 8px; }\n  .pick-head span{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n  .pick-wrap{ display: flex; flex-wrap: wrap; gap: 6px; }\n  .pick-group{ display: flex; flex-wrap: wrap; gap: 4px; align-items: center;\n    width: 100%; padding: 5px 0; border-top: 1px dashed var(--hair2); }\n  .pick-group:first-child{ border-top: 0; }\n  .pick-qname, .pick-q{ font-family: var(--serif); font-size: 11.5px; letter-spacing: .06em;\n    border: 1px solid var(--hair2); background: transparent; color: inherit;\n    padding: 3px 9px; border-radius: 999px; cursor: pointer; opacity: .82; }\n  .pick-qname:hover, .pick-q:hover{ opacity: 1;\n    border-color: color-mix(in oklab, var(--ink) 40%, transparent); }\n  .pick-chip{ font-size: 12px; border: 1px solid var(--hair2); background: transparent;\n    color: inherit; padding: 3px 8px; border-radius: 6px; cursor: pointer; }\n  .pick-chip:hover{ background: color-mix(in oklab, var(--ink) 6%, transparent); }\n  /* 搜会话：盘外双击叫出来 */\n  .find-veil{ position: fixed; inset: 0; z-index: 45; display: flex;\n    align-items: flex-start; justify-content: center; padding-top: 15vh;\n    background: color-mix(in oklab, var(--bg) 60%, transparent); }\n  .find-veil[hidden]{ display: none; }\n  .find-box{ width: min(520px, calc(100vw - 60px)); background: var(--bg);\n    border: 1px solid var(--hair2); border-radius: 10px;\n    box-shadow: 0 18px 48px rgba(0, 0, 0, .16); overflow: hidden; }\n  .find-input{ width: 100%; box-sizing: border-box; border: 0;\n    border-bottom: 1px solid var(--hair2); background: transparent; color: inherit;\n    font-size: 14px; padding: 12px 14px; outline: none; }\n  .find-input::placeholder{ opacity: .4; }\n  .find-list{ max-height: min(46vh, 320px); overflow: auto; padding: 6px; }\n  .find-hit{ display: block; width: 100%; text-align: left; border: 0;\n    background: transparent; color: inherit; font-size: 13px; padding: 8px 10px;\n    border-radius: 6px; cursor: pointer; }\n  .find-hit:hover, .find-hit.is-first{ background: color-mix(in oklab, var(--ink) 6%, transparent); }\n  .find-title{ display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n  .find-empty{ padding: 12px; font-size: 12px; opacity: .5; }\n  /* 搜会话按工作区分组：标题行可点折叠，名字截断，右边给条数 */\n  .find-group{ display: flex; align-items: center; gap: 6px; width: 100%; border: 0;\n    background: transparent; color: inherit; font-size: 11.5px; text-align: left;\n    padding: 8px 10px 4px; border-radius: 6px; cursor: pointer; opacity: .88; }\n  .find-group:hover{ opacity: 1; background: color-mix(in oklab, var(--ink) 4%, transparent); }\n  .find-group-mark{ width: 10px; flex: none; font-size: 9px; opacity: .7; }\n  .find-group-name{ flex: 1 1 auto; font-family: var(--serif); letter-spacing: .06em;\n    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n  .find-group-count{ flex: none; font-size: 10px; color: var(--ink2); opacity: .7; }\n  .wb.is-launch .ur{ animation-play-state: paused; }\n  /* 设置盘：一切静止，鼠标点哪儿都不动。\n     不逐个点名字 —— 点漏一个就漏一股转劲（地支那圈就是这么漏进来的），\n     故整块盘里一个动画都不许有：转是「在跑」，静才是「可点」。 */\n  .wb.is-set *, .wb.is-set *::before, .wb.is-set *::after{ animation: none !important; }\n  .wb.is-set [data-scale], .wb.is-set .scale-hit,\n  .wb.is-set [data-zhi], .wb.is-set .zhi-hit{ cursor: pointer; }\n  .stage{\n    position: relative; z-index: 1; flex: 1; min-height: 0;\n    display: flex; align-items: center; justify-content: center;\n    padding: 8px 24px 6px;\n  }\n  #disk{\n    display: block;\n    width: 100%; height: 100%;\n    max-width: 100%; max-height: 100%;\n    color: var(--ink);\n    overflow: visible;\n  }\n\n  /* 各层运动：不同周期，叠出机关感 */\n  /* 盘本身不动。刻度自转、点环逆行、太极运转，各依其速即已足；\n     整盘一摆，机关的精密感反而散了 —— 机关之动在齿，不在盘。 */\n  .ring-out{ transform-box: view-box; transform-origin: 520px 420px;\n             animation: spin 130s linear infinite;\n             will-change: transform; backface-visibility: hidden; }\n\n  @keyframes spin{ to{ transform: rotate(360deg); } } @keyframes spinR{ to{ transform: rotate(-360deg); } }\n\n  /* 卦位三爻 —— 切向直棒，传统卦象 */\n  .gua{ transform-box: view-box; transform-origin: 520px 420px; }\n  /* 轴：辐条、流光、蓄能、汇点、八卦、卦名合为一层。\n     它们本就是一根轴上的东西，启动时得一起转 —— 分开转，卦位转了轴不转，\n     看着就是「有一层卡住了」。原点同八卦，都是盘心。 */\n  .axle{ transform-box: view-box; transform-origin: 520px 420px; }\n  /* 太极在 translate 里画，局部原点即盘心，故原点写 0 0 */\n  .taiji{ transform-box: view-box; transform-origin: 0 0; }\n  /* 太极两半各是一件事：白的派发、黑的精炼，两枚鱼眼开规矩与记录。都可点。 */\n  .taiji .taiji-half, .taiji .taiji-eye{ cursor: pointer; }\n  .gua line{\n    stroke: currentColor;\n    stroke-width: 7;\n    stroke-linecap: butt;\n  }\n  /* 八位皆在：分别只在「有无会话」的浓淡与颜色上，\n     不能淡到读不出卦象——残缺和留白是两回事 */\n  /* 卦位只言「此位有无会话、会话在做什么」，色与六十四卦同规 */\n  .gua.void{ color: var(--g-void); opacity: .9; }\n  .gua.idle{ color: var(--g-void); }\n  .gua.live{ color: var(--live);   }\n  .gua.wait{ color: var(--waitc);  }\n  .gua.void line{ opacity: .85; }\n  .gua.idle line{ opacity: .9;  }\n  .gua.live line{ opacity: 1;   }\n  .gua.wait line{ opacity: 1;   } .wb{ --bgjob-part: color-mix(in oklab, var(--g-stale) 55%, #fff); --bgjob-deep: color-mix(in oklab, var(--g-stale) 72%, #000); }\n  \n\n  /* 运行中的卦位只换色，不位移。\n     爻一摆，读起来像整圈在摇，机关的精密感全无 ——\n     机关之动在齿（刻度、点环、流光），不在卦本身。 */\n\n  /* 呼吸：运行缓，待确认急。同一口气，深浅不同 ——\n     运行是「在跑」，待确认是「停下等你」，后者要跳出来。 */\n  /* 八位各错半拍：整圈一起明灭，看着像盘在闪烁；\n     错开了才像各自在呼吸。幅度也不再压到 .22 —— 淡到快没了，就不是呼吸是闪断。 */\n  /* 经卦位运行中不再呼吸（只换色，不动明暗）；候旨仍照旧呼吸，提示在等你。 */\n  .wb.is-live .gua.wait{ animation: waitBreathe var(--wait-breath-dur, 2s) ease-in-out infinite; }\n  @keyframes liveBreathe{\n    0%,100%{ opacity: .52; }\n    50%    { opacity: 1;   }\n  }\n  @keyframes waitBreathe{\n    0%,100%{ opacity: var(--breath-w, .49); }\n    50%    { opacity: 1;   }\n  }\n\n  /* 辐条：八位各一根轴，皆自卦位直通中心秒轨 ——\n     轴是位的骨，位空着，轴也在。机关的样子是「齿都在，只几处转」，\n     不是「空的地方连轴都没有」。\n     故空位之轴取浅灰，通到中心而无光；有会话者深一档；\n     运行与候旨才染色，才有流光。 */\n  /* 轴与圆同一支笔：同为 currentColor、同 .65 之细、同在 .15~.3 之浓淡。\n     盘上的线只有一个笔法，轴才不像后来贴上去的。\n     状态不靠粗细区分（一粗一细，整盘就花了），只靠色与浓淡。 */\n  .spoke{ stroke: currentColor; stroke-width: .65; opacity: .2;  }\n  .spoke-idle{ stroke: currentColor; stroke-width: .65; opacity: .38; }\n  .spoke-wait{ stroke: var(--waitc); stroke-width: .65; opacity: .62; }\n  .spoke-live{ stroke: var(--live);   stroke-width: .65; opacity: .62; }\n\n  /* ── 动线：流 ──\n     一粒光走完整条道：自卦位里滑出来，进到秒轨上变成一个点，\n     再沿轨慢慢地往前挪，走到针脚下那一瞬被收走。\n     不是「射」—— 射有爆发、有击中的一瞬；这里要的是「流」，\n     所以全程匀速，不加速、不闪、不炸。\n     针六秒一周，故这粒光也六秒一轮：它走完那一刻，针正好转到它身上。 */\n\n  /* 底流：通道常在。极淡极慢的一道。\n     七秒二周而不用六 —— 与针同为六秒就会锁相，两样东西永远同步，反而假。 */\n  .spoke-flow-b{\n    stroke: var(--live); stroke-width: 1.35;\n    stroke-linecap: round;\n    stroke-dasharray: 9 31;\n    opacity: .4;\n  }\n  .wb.is-live .spoke-flow-b{ animation: sinkB 7.2s linear infinite; }\n  .wb:not(.is-live) .spoke-flow-b{ display: none; }\n  @keyframes sinkB{\n    from{ stroke-dashoffset: 0;   }\n    to  { stroke-dashoffset: -40; }\n  }\n\n  /* 轨上那粒光：位置全由 SMIL 给（径向 cx + 绕心 rotate），\n     CSS 不参与 —— SVG 组上的 transform-origin 靠不住，这是老账。 */\n  .mt{ pointer-events: none; }\n\n  /* 尾巴：跟在光后头的一小段弧。没有它，光点看着是「浮」在环上的；\n     有了它，才看得出它是在轨道上「走」。 */\n  /* 尾巴：一块实心彗形，颜色由 markup 里的渐变给（尾透明 → 头实色），\n     故这里只管不与它抢地方：不描边、不设色。 */\n  .mt-tail{\n    stroke: none; opacity: 0;\n  }\n\n  /* 秒针：六秒一周的一枚笔锋。\n     等粗的一段弧读作虚线，只有锥形才读作「正在指」——\n     故不做线，做一块柳叶形的实心锋：锋收成一点，腰最丰，尾化开；\n     外沿多出、内沿少入（零点七二对零点二八），针是「伏在轨上」，不是「就是轨」。\n     锋身用一道沿针轴的渐变，由尾部的水色收到锋头的墨色。 */\n  .wb:not(.is-live) .needle{ opacity: 1; }\n  .needle .st0{ stop-color: var(--live2); stop-opacity: 0;   }\n  .needle .st1{ stop-color: var(--brand); stop-opacity: .5;  }\n  .needle .st2{ stop-color: var(--brand); stop-opacity: .9;  }\n  .needle .st3{ stop-color: var(--brand); stop-opacity: 1;   }\n\n  /* 停摆时：机关归静。色不动（色是状态，不是动作），\n     动的只有呼吸与流光 —— 那些才是「在跑」的证据 */\n  .wb:not(.is-turn) .ring-out,\n  .wb:not(.is-turn) .ring28,\n  .wb:not(.is-turn) .ring64,\n  .wb:not(.is-turn) .ring64 text{ animation-play-state: paused; }\n\n  /* 指到「可点的东西」时，它所在的那一圈就地停住 —— 转着的字与席位，指不准、点不中。\n     判据是那东西自己的 cursor 成了手（见 holdFor），不是按圈名点名单：\n     地支挂了功能才可点、重卦席坐着人才可点、星宿现在空着所以不可点。\n     星宿这一闸先备着：以后往那圈放入口，它自己会跟着停。\n     不能整面板一悬停就停：这块面板几乎通身是盘，鼠标落在纸上也算悬停，\n     那样盘几乎就不转了 —— 而且点开一次设置回来，恰好停在原处不动，看着像坏了。\n     刻度的秒针不停：它不是可点的东西；预览那三秒也不停：那三秒本就是要看清它在转。\n     设置盘本来就是静的，故一并排除。 */\n  .wb.is-hold-zhi .zodiac-ring,\n  .wb.is-hold-zhi .zodiac-ring .zhi{ animation-play-state: paused !important; }\n  .wb.is-hold-cell .ring64,\n  .wb.is-hold-cell .ring64 text{ animation-play-state: paused !important; }\n  .wb.is-hold-pick .ring64,\n  .wb.is-hold-pick .ring64 text{ animation-play-state: paused !important; }\n  .wb.is-hold-slot .ring28{ animation-play-state: paused !important; }\n  .wb:not(.is-live) .gua,\n  .wb:not(.is-live) .g64, .wb:not(.is-live) .ur{ animation: none; }\n  .wb:not(.is-live) .gua.live,\n  .wb:not(.is-live) .gua.wait{ opacity: 1; }\n\n  /* 字 */\n  .gua-name{\n    font-family: var(--serif);\n    font-size: 13.5px;\n    letter-spacing: .1em;\n    fill: var(--ink);\n  }\n  /* 十二支：一圈十二字，字距按三十度排开，故不再加宽字距 */\n  .zhi{\n    font-family: \"Source Han Serif CN\", var(--serif);\n    font-size: 15px;\n    font-weight: 700;\n    letter-spacing: .04em;\n    fill: var(--ink2);\n  }\n  .zhi.zhi-main{ fill: var(--ink2); }\n  /* 放了工作区的支：上色；空着的仍是灰 —— 灰是「这儿还没有东西」，不是坏了。\n     色只一个，十二支共用，来自设置盘的「入口色」。\n     四正（zhi-main）原本要重一档，上了色就只认色、不再另加浓淡，免得两头打架。 */\n  .zhi.zhi-has, .zhi.zhi-main.zhi-has, .zhi.is-has{ fill: var(--zhi-ent); }\n  .zic.is-has{ stroke: var(--zhi-ent); }\n  /* 支位的落点：一道透明的圆，压在地支字上接点击 ——\n     支与支之间那条约八十九单位宽的弧，圆占中间四十，剩下的缝归整圈热区。 */\n  .wb:not(.is-set) .zhi-seat[data-zws]{ cursor: pointer; }\n  .wb.is-set .zhi-seat{ cursor: pointer; }\n  /* 生肖图标：笔画与色都在这里给，图标本身不带 stroke/fill。 */\n  .zic{ fill: none; stroke: var(--ink2); stroke-width: 1.25;\n        stroke-linecap: round; stroke-linejoin: round; }\n  /* 地支（或动物名）那一圈：有会话在跑时逆时针自转。\n     转速由设置盘的「地支」给，写在行内的 --zspin 上 —— 环与字共用同一个变量；停就加 is-off。 */\n  .zodiac-ring{ transform-box: view-box; transform-origin: 520px 420px;\n                animation: zhiRev var(--zspin, 90s) linear infinite;\n                animation-play-state: paused; }\n  .wb.is-turn .zodiac-ring{ animation-play-state: running; }\n  .zodiac-ring.is-off{ animation: none; }\n  /* 顺时针：把两条动画一起倒放 —— 环倒放即顺时针，字的反向补偿也跟着倒，仍相互抵掉。 */\n  .zodiac-ring.is-cw{ animation-direction: reverse; }\n  .zodiac-ring.is-cw .zhi{ animation-direction: reverse; }\n  @keyframes zhiRev{ from{ transform: rotate(0deg); } to{ transform: rotate(-360deg); } }\n  /* 字得正立：环逆时针转多少，字就绕自己那一点顺时针补多少 ——\n     两个动画同时长、同缓动（都是 linear），故始终相互抵掉：字只随环走位，不随环歪头。\n     转轴用行内 transform-origin 给到每字自己的落点（view-box 坐标系），故不画小圈。 */\n  .zodiac-ring .zhi{ transform-box: view-box;\n                     animation: zhiUpright var(--zspin, 90s) linear infinite;\n                     animation-play-state: paused; }\n  .wb.is-turn .zodiac-ring:not(.is-off) .zhi{ animation-play-state: running; }\n  .zodiac-ring.is-off .zhi{ animation: none; }\n  @keyframes zhiUpright{ from{ transform: rotate(0deg); } to{ transform: rotate(360deg); } }\n  /* 十二支的来处提醒：不闪、不扩 —— 环一转，残影扩出去就看不见了。\n     直接把那个字换成提醒色（默认紫），一直亮到来处被清掉。纯静态，不抖。 */\n  .zhi.is-origin{ fill: var(--zhi-origin-c, #7C5CD6) !important; }\n  .zic.is-origin{ stroke: var(--zhi-origin-c, #7C5CD6) !important; }\n  /* 经卦区的来处提醒：只有一种 —— 这三爻原样扩出去、慢慢淡掉，一直循环。\n     颜色不另给：line 的 stroke 是 currentColor，这一卦本来什么色就扩什么色\n     （在跑亮蓝、候旨棕黄、安静按四象本色）。\n     扩到多大由 --gua-pw 定，设置盘里「扩散」那一行调。 */\n  @keyframes guaEcho{\n    0%   { scale: 1; opacity: .5; }\n    18%  { scale: calc(1 + (var(--gua-pw, 1.58) - 1) * .38); opacity: .3; }\n    60%  { scale: calc(1 + (var(--gua-pw, 1.58) - 1) * .72); opacity: .1; }\n    100% { scale: var(--gua-pw, 1.58); opacity: 0; }\n  }\n  .gua.is-origin .gua-echo{\n    transform-box: fill-box; transform-origin: center;\n    animation: guaEcho 1.6s ease-out infinite;\n    pointer-events: none;\n  }\n  .gua-name.void{ fill: var(--g-void); opacity: .85; }\n  .gua-name.idle{ fill: var(--g-void); opacity: .85; }\n  .gua-name.live{ fill: var(--live);   opacity: .95; }\n  .gua-name.wait{ fill: var(--waitc);  opacity: .95; }\n\n  /* 六十四卦：八卦两两相重而来。\n     内三爻为下卦、外三爻为上卦，中间留一道窄缝 ——\n     那道缝就是「重」这件事本身，两个三爻卦叠成一卦。 */\n  .g64-y.live line{ stroke-width: 2.8; }\n  .g64-y line{\n    stroke: currentColor;\n    stroke-width: 2;\n    stroke-linecap: butt;\n  }\n  .g64 text{ opacity: .55;\n    font-family: var(--serif);\n    font-size: 8.4px;\n    letter-spacing: 0;\n    fill: currentColor;\n  }\n\n  /* 二十八宿：不作字，作星官图。一宿即一小片星野，\n     以点标星、以线连象，连法依《仪象考成》诸图 ——\n     认得出来的才是星图，随手折线只是纹样。\n     左青龙、上朱雀、右白虎、下玄武，各居一正。 */\n  .xiu line{\n    stroke: currentColor;\n    stroke-width: 1;\n    stroke-linecap: round;\n    opacity: .62;\n  }\n  /* 星点三层：外晕、近晕、实核。\n     纸上的辉光不是亮色堆出来的，是深色往四周化开 ——\n     同色三层由淡至浓，才像一颗星在发亮，而不是一颗色点被描了圈。 */\n  .xiu .halo{ fill: currentColor; opacity: .19; }\n  .xiu .halo2{ fill: currentColor; opacity: .1; }\n  .xiu .star{ fill: currentColor; opacity: 1; }\n  /* 近宿：四象之首（角斗奎井）处星野自深一档 */\n  .xiu .xbound{ stroke: currentColor; stroke-width: .5; opacity: .26; }\n  .xiu .xbound.is-q{ stroke-width: .8; opacity: .36; }\n\n  /* 宿即入口：一宿一器（插件、MCP、技能）。\n     悬停时浮起一圈淡光与一道细框，不作按钮，只作「此处可入」。 */\n  .xiu .xs.entry{ cursor: pointer; }\n  .xiu .ent-pool{ fill: currentColor; opacity: 0;\n                  transition: opacity .18s ease; }\n  .xiu .ent-ring{ fill: none; stroke: currentColor; stroke-width: .5;\n                  opacity: 0; transition: opacity .18s ease; }\n  .xiu .xs.entry:hover .ent-pool{ opacity: .07; }\n  .xiu .xs.entry:hover .ent-ring{ opacity: .45; }\n  /* 挂上入口的宿：星点与连线常亮一层光晕，空宿仍素净；热区圆放大了星图的点击范围 */\n  .xiu .xs.entry .star{ filter: drop-shadow(0 0 2px currentColor) drop-shadow(0 0 5px currentColor); }\n  .xiu .xs.entry line{ opacity: .85; stroke-width: 1.2; }\n  .wb.is-set .xs-hit{ cursor: pointer; }\n\n  /* 四象之名：点环之外、经卦之内，一线之地，四正各一。\n     不作兽形 —— 寸许之内画龙虎，只会画出四团墨；\n     也不悬于盘外 —— 盘外本是留白，放字则夺其静。\n     名在此，形在星野（二十八宿即是四象之形），字与星互为表里。 */\n  .si-name[data-workspace]{ cursor: pointer; } .g64.seat, .gua{ cursor: pointer; } .g64 text, .gua-name{ pointer-events: none; } .gua[data-empty]{ cursor: default; } .si-name{\n    font-family: \"Source Han Serif CN\", var(--serif);\n    font-size: 11.5px;\n    font-weight: 700;\n    letter-spacing: 0;\n    fill: currentColor;\n    opacity: .85;\n  }\n\n  .xs.qing{ color: var(--s-qing); }\n  .xs.xuan{ color: var(--s-xuan); }\n  .xs.su  { color: var(--s-su);   }\n  .xs.zhu { color: var(--s-zhu);  }\n  /* 六爻恒为墨色：外圈是经卷，不是灯带。\n     状态只染卦名 —— 否则一整区四十五度都被着色，压过中段的星野 */\n  /* 一卦一席，席以色言其状。六爻与卦名同色，\n     因为它们是同一件事：这个位上坐着一个会话。 */\n  /* 席之「色相」不在此定：色相归工作区（四象），由行内 style 给。\n     此处只管一席「有没有人、人在做什么」——\n     空者淡到只剩一道影，有者半浓，运行与候旨交给呼吸去说。\n     色相一套、浓淡一套，两套并行，才不会一种颜色兼两种意思。 */\n  .g64{ } .g64-y{ opacity: .56; } .g64-y.void{ opacity: .2; }\n  \n  .g64.wait{ }\n\n  /* 蓄：整个卦位在充能时，那三根爻本身由浅转深。\n     不另外在爻底下垫一层淡蓝 —— 爻本来就是蓝的，垫了也看不出；\n     而是把同一块再描一遍，蓄能时由透明升到实。\n     宽比原爻多 0.4，故读作「变粗加深」，不是「边缘露白」。 */\n  .chg-bar{ pointer-events: none; } .chg-bar line{\n    stroke: var(--brand); stroke-width: 7.4;\n    stroke-linecap: butt; fill: none;\n  }\n\n  /* 候旨之席另有一圈光垫：静态也看得出「这处等你」。\n     运行只是一个呼吸，候旨是呼吸加一圈托底的光 —— 一虚一实。 */\n  .g64-y line.h{\n    stroke: currentColor; stroke-width: 5.2;\n    stroke-linecap: butt; opacity: .17;\n    display: none;\n  }\n  .g64-y.wait line.h{ display: inline; }\n\n  \n  .wb.is-live .g64 .g64-y.wait{ animation: waitBreathe var(--wait-breath-dur, 2s) ease-in-out infinite; }\n\n  .ws-l{ font-family: var(--mono); font-size: 8px;\n         letter-spacing: .14em; fill: var(--ink2); opacity: .62; }\n  .ws-t{ font-family: \"Source Han Serif CN\", var(--serif); font-weight: 700; font-size: 11.5px;\n         letter-spacing: .04em; fill: var(--ink); opacity: .92; }\n  .ws-m{ font-family: var(--mono); font-size: 8.5px;\n         letter-spacing: .08em; fill: var(--ink2); opacity: .68; }\n  .ws-m.is-wait{ fill: var(--warn); opacity: .88; }\n\n  /* 窄面板：只留卦名与爻，文字收起 */\n  .wb.compact .ws-t,\n  .wb.compact .ws-m{ display: none; }\n  /* 窄面板把舞台边距收窄，盘才占得满 */\n  .wb.compact .stage{ padding: 4px 10px; }\n\n  /* ───────────────────────── 底栏 ───────────────────────── */\n  .ft{\n    position: relative; z-index: 3; flex: none;\n    height: 44px; padding: 0 30px;\n    display: flex; align-items: center; justify-content: space-between;\n    font-size: 10.5px; letter-spacing: .11em; color: var(--ink2);\n  }\n  .ft::before{\n    content: \"\"; position: absolute; left: 30px; right: 30px; top: 0;\n    height: 1px;\n    background: linear-gradient(90deg, transparent, var(--hair), transparent);\n  }\n  .ft-r{ display: inline-flex; align-items: center; gap: 8px; flex: none; }\n  /* 窄面板下长句宁可截断，也不许折行——一行说明是这条底栏的底线 */\n  .ft \u003e span:first-child{\n    min-width: 0; overflow: hidden; white-space: nowrap;\n    text-overflow: ellipsis;\n  }\n  .ft-dot{\n    width: 4px; height: 4px; border-radius: 50%;\n    background: var(--ink2); opacity: .5;\n  }\n  .wb.is-live .ft-dot{\n    background: var(--brand); opacity: 1;\n    animation: deadPulse 2s ease-in-out infinite;\n  }\n  @keyframes deadPulse{\n    0%,100%{ transform: scale(1); opacity: 1; }\n    50%    { transform: scale(.55); opacity: .35; }\n  }\n  #ts{ font-family: var(--mono); font-size: 10px; letter-spacing: .1em; }\n\n  @media (prefers-reduced-motion: reduce){\n    .ring-out,.ring28,.ring64,.ring64 text,\n    .gua,.g64,.g64-y,.spoke-flow-b,.mt,\n    .st i,.ft-dot{ animation: none !important; }\n  }\n\n  /* ───────────── 三层差速：机关之动在齿 ─────────────\n     外圈刻度已是二百一十秒一周；再给两层，一逆一顺、一快一慢。\n     同向同速只会像一张图在平移；差速才有「咬合」——\n     而且最内的星官环最快、最外的刻度居中、中间六十四卦最慢，\n     内快外慢，读作一套减速齿轮。\n\n     六十四卦的字必须反补：环转过去，字不能跟着躺下。\n     父层 spin、子层 spinR，同一时长同时起步，净旋转为零，\n     字的位置随环走，字身始终正着。 */\n  .ring28{\n    transform-box: view-box; transform-origin: 520px 420px;\n    animation: spin 450s linear infinite;\n    will-change: transform; backface-visibility: hidden;\n  }\n  /* 六十四卦逆时针：与星盘相反。两层反向，才读得出「咬合」；\n     若同向，只是整张图在平移。 */\n  .ring64{\n    transform-box: view-box; transform-origin: 520px 420px;\n    animation: spinR 620s linear infinite;\n    will-change: transform; backface-visibility: hidden;\n  }\n  /* 卦名反补：父层逆时针、子层顺时针，同一时长，净旋转为零 ——\n     环转过去，字身始终正立。方向必须与父层相反，同向会越补越歪。 */\n  .ring64 text{\n    transform-box: fill-box; transform-origin: 50% 50%;\n    animation: spin 620s linear infinite;\n  }\n\n  /* 背景点阵：原样留着，只把它从「看不见」提到「看得见」。\n     百分之七的墨落在白纸上、直径半像素，屏幕上就是一片纯白 ——\n     那不是去掉了，是被压没了。提到百分之十二、直径零点七。 */\n  .wb::before{\n    background-image: radial-gradient(\n      color-mix(in oklab, var(--ink) 12%, transparent) .7px, transparent .7px);\n    background-size: 23px 23px;\n  }\n\n  /* 停摆：三环原地冻结，停在哪儿就留在哪儿。判据是 is-turn 不是 is-live：\n     跑完亮绿点时 is-live 还在，但机关该停了 */\n  .wb:not(.is-turn) .ring28,\n  .wb:not(.is-turn) .ring64,\n  .wb:not(.is-turn) .ring64 text{ animation-play-state: paused; }\n\n  :host{ --edge: color-mix(in oklab, var(--ink) 18%, transparent); }\n\n  /* 四角回纹：双线包角，薄薄一笔 —— 是「页」的边，不是「框」的边 */\n  .rtl{\n    position: absolute; width: 32px; height: 32px;\n    pointer-events: none; z-index: 3;\n    color: color-mix(in oklab, var(--ink) 24%, transparent);\n  }\n  .rtl.tl{ left: 16px; top: 14px; }\n  .rtl.tr{ right: 16px; top: 14px; }\n  .rtl.bl{ left: 16px; bottom: 12px; }\n  .rtl.br{ right: 16px; bottom: 12px; }\n\n  /* 旁注：竖排右起，一条引线交代它说的是哪一层。\n     字不贴盘边 —— 贴上去就与六十四卦的字抢同一条视觉边界。 */\n  .gloss{\n    position: absolute; z-index: 3; top: 50%; transform: translateY(-50%);\n    display: flex; align-items: center; gap: 9px;\n    pointer-events: none; color: var(--ink2);\n  }\n  .gloss .g-t{\n    writing-mode: vertical-rl;\n    font-family: \"Source Han Serif CN\", var(--serif); font-weight: 700; font-size: 12px;\n    letter-spacing: .2em; line-height: 1;\n    color: color-mix(in oklab, var(--ink) 56%, transparent);\n  }\n  .gloss .g-s{\n    writing-mode: vertical-rl;\n    font-family: \"Source Han Serif CN\", var(--serif); font-weight: 700; font-size: 9.5px;\n    letter-spacing: .16em; line-height: 1;\n    opacity: .62;\n  }\n  .gloss .g-l{\n    display: block; flex: none;\n    width: 38px; height: 1px;\n    background: linear-gradient(90deg, var(--edge), transparent);\n  }\n  /* 左旁注的次序：竖排右起，右列先读 ——\n     故「觀象」须在右、贴引线；「六十四席」在外侧。写反了就成了\n     「六十四席 觀象」，读着不通。 */\n  .gloss.l{ left: 40px; }\n  .gloss.l .g-s{ order: 1; }\n  .gloss.l .g-t{ order: 2; }\n  .gloss.l .g-l{ order: 3; }\n  .gloss.r{ right: 40px; flex-direction: row-reverse; }\n  .gloss.r .g-l{ background: linear-gradient(270deg, var(--edge), transparent); }\n\n  /* 右旁注兼作 DSH 设置的入口：点它开的是 DSH 自己的设置，不是这块盘的（盘设置是右下那枚「易」印）。\n     不给它画按钮框 —— 这块盘上的东西都是「纸上的字」，圈出个框就成了网页控件。\n     只让墨色在悬停时上浮一档、引线跟着变深，够看得出「这儿能点」。\n     两段字都要变：原先「二十八宿」只提透明度（.62 → .9），字又小又浅，肉眼等于没反馈，\n     用户会以为那一半没挂入口。 */\n  .gloss.is-link{ pointer-events: auto; cursor: pointer; }\n  .gloss.is-link .g-t, .gloss.is-link .g-s{ transition: color .18s ease, opacity .18s ease; }\n  .gloss.is-link:hover .g-t{ color: var(--ink); }\n  .gloss.is-link:hover .g-s{ opacity: 1; color: color-mix(in oklab, var(--ink) 78%, transparent); }\n  .gloss.is-link:hover .g-l{ background: linear-gradient(270deg, var(--ink), transparent); }\n  .gloss.is-link:focus-visible{ outline: none; }\n  .gloss.is-link:focus-visible .g-t{ color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }\n\n  /* 朱印：右下角一枚，朱砂底、纸白字（白文印）。微旋一点，才像盖的 */\n  .seal{\n    position: absolute; z-index: 3; right: 34px; bottom: 30px;\n    width: 28px; height: 28px;\n    display: grid; place-items: center;\n    background: color-mix(in oklab, var(--s-zhu) 88%, transparent);\n    color: var(--bg);\n    font-family: \"Source Han Serif CN\", var(--serif); font-weight: 700; font-size: 17px; line-height: 1;\n    letter-spacing: 0; text-indent: .5px;\n    border-radius: 1.5px;\n    transform: rotate(-1.6deg);\n    opacity: .92;\n    pointer-events: auto;\n    cursor: pointer;\n  }\n\n  /* 底栏时辰：与秒针、与十二时辰 —— 快慢两套钟摆在同一栏里 */\n  .ft-sep{\n    display: inline-block; width: 1px; height: 9px; margin: 0 9px;\n    background: color-mix(in oklab, var(--ink) 20%, transparent);\n    vertical-align: -1px;\n  }\n  .sh{\n    font-family: var(--serif); font-size: 11px; font-weight: 400;\n    letter-spacing: .16em;\n    color: color-mix(in oklab, var(--ink) 78%, transparent);\n  }\n\n  /* 窄面板：旁注与印先撤，盘才不挤 */\n  .wb.compact .gloss, .wb.compact .seal{ display: none; }\n\n  /* ───────────── 完成 · 未读 ───────────── */\n  /* 全盘只有一处绿：充能点上那一点。\n       深灰说的是「做完了、看过了」，绿说的是「做完了、等你」—— 二者不同。\n       绿一旦铺开成片，这一点就不再是「唯一的信号」。 */\n  :host{ --urpulse:#17C079; }\n\n  .spoke-done  { stroke: var(--g-idle); stroke-width: .65; opacity: .34; }\n  .spoke-unread{ stroke: var(--live);   stroke-width: .7;  opacity: .44; }\n  /* 深灰：跑完且已读，仍坐在位上。轴跟着沉下去，但比空位实一分 */\n  .spoke-stale { stroke: var(--g-stale); stroke-width: .7;  opacity: .52; }\n\n  /* 四种状：浅灰空着、蓝在跑、橙候旨、深灰是跑完且已读。\n     深灰不退位 —— 一条会话做完、你也看过了，它仍坐在原处，只是沉下去，不再叫你。\n     八位满了，后来者才顶掉最早的那条深灰；再没有可顶的，就等位。\n     未读仍是运行的那支蓝（刚做完，余温未散），另加充能点上那粒绿 —— 全盘只此一处绿。 */\n  .gua.unread{ color: var(--live); }\n  .gua.done{ color: var(--g-idle); }\n  .gua.stale{ color: var(--g-stale); }\n  .gua-name.unread{ fill: var(--live); opacity: .95; }\n  .gua-name.done{ fill: var(--g-idle); }\n  .gua-name.stale{ fill: var(--g-stale); opacity: .92; }\n\n  /* 六十四卦那一圈：色由 inline 给（要按四象分区），此处只管浓淡。\n     未读的席位不呼吸 —— 一圈里几十席一起明灭是一片噪，\n     会盖过「哪一位前端在亮」。呼吸只留给充能点，一处亮才叫「叫你」。 */\n  /* 席位的色仍归四象（它要按区读），完成只改浓淡：\n     未读更实一点（这一席有东西），已读更淡（看过了）。 */\n  .g64-y.done  { opacity: .32; }\n  .g64-y.unread{ opacity: .58; }\n\n  /* 置顶：本色全亮，不压暗，另套一圈同色细环。\n     别的席都淡着，唯它满色 —— 一眼就在人堆里认出来。\n     运行时仍是蓝：环说的是「我把它标住了」，蓝说的是「它正在跑」，\n     两件事各自说各自的，不互相盖。 */\n  .g64-y.pin{ opacity: 1; }\n\n  /* 绿点：三层同相，3.4 秒一息。\n     用 CSS 而不是 SMIL，两个理由：\n       一、停摆时能跟着 .wb:not(.is-live) 一起停，与盘上其余动静同一套开关；\n       二、负的 animation-delay 能把它冻结到指定相位，验得了。\n     （SMIL 的 r 动画在无头环境里推不动时间，验不出强弱相位。） */\n  .ur{ transform-box: fill-box; transform-origin: center; }\n  /* 起手特效：闪的圈、推的环。环走「固定半径 + 缩放」，\\n     不用动画 r —— SVG 几何属性当 CSS 属性使，各家脾气不一样。 */\\n  .launch-flash, .launch-ring{ transform-box: fill-box; transform-origin: center; }\n  /* 派的推：这两颗要绕自己的圆心放大。不写这两行，SVG 会按 0,0 缩放，圈直接飞出去看不见。 */\n  .scan-push, .scan-push-soft{ transform-box: fill-box; transform-origin: center; }\n  /* 绿点自己呼吸：暗到四成、亮到满，顺带胀一点点。3 秒一息，不催人。 */\n  /* 自动切回时留下的来处：卦与宿位都只用扩散一说（描边那套已删）。 */\n  /* 重卦位的来处：与经卦同一套做法，各走各的幅度 ——\n     六十四格密得多，同一条倍数在这儿会扑到邻格上，故单给一条 --seat-pw。\n     色不另给，line 的 stroke 是 currentColor。 */\n  @keyframes seatEcho{\n    0%   { scale: 1; opacity: .5; }\n    18%  { scale: calc(1 + (var(--seat-pw, 2) - 1) * .38); opacity: .3; }\n    60%  { scale: calc(1 + (var(--seat-pw, 2) - 1) * .72); opacity: .1; }\n    100% { scale: var(--seat-pw, 2); opacity: 0; }\n  }\n  .g64.is-origin .seat-echo{\n    transform-box: fill-box; transform-origin: center;\n    animation: seatEcho 1.6s ease-out infinite;\n    pointer-events: none;\n  }\n  @keyframes originBreath{\n    0%,100%{ opacity: .45; }\n    50%    { opacity: 1;   }\n  }\n  /* 来处二：星宿。不加外框，让点与线自己发光 —— 星点是主体，连线跟着微亮。 */\n  .xs.is-origin .star{ animation: starGlow var(--xs-org, 3s) ease-in-out infinite; }\n  .xs.is-origin .halo{ animation: starHalo var(--xs-org, 3s) ease-in-out infinite; }\n  .xs.is-origin .halo2{ animation: starHalo2 var(--xs-org, 3s) ease-in-out infinite; }\n  .xs.is-origin line{ animation: xiuLineGlow var(--xs-org, 3s) ease-in-out infinite; }\n  @keyframes starGlow{\n    0%,100%{ opacity: .5; filter: none; }\n    50%    { opacity: 1; filter: drop-shadow(0 0 2.4px currentColor) drop-shadow(0 0 5px currentColor); }\n  }\n  @keyframes starHalo{\n    0%,100%{ opacity: .1; }\n    50%    { opacity: .62; }\n  }\n  @keyframes starHalo2{\n    0%,100%{ opacity: .06; }\n    50%    { opacity: .34; }\n  }\n  @keyframes xiuLineGlow{\n    0%,100%{ opacity: .35; }\n    50%    { opacity: .95; }\n  }\n  /* 调度台没有宿位，它的来处在太极那一圈上（本来就是圆的，描一圈正合适）。\n     经卦与重卦改用扩散后，「提醒色」那项设置已经撤了，这儿就写字面量：\n     要的就是原来那个默认浅橙，跟着 originBreath 明灭。 */\n  .taiji .taiji-origin{ stroke: #C39A5E; }\n  .taiji.is-origin .taiji-origin{ animation: originBreath 2.4s ease-in-out infinite; }\n  .wb.is-arrive{ animation: arriveIn .52s ease-out both; }\n  @keyframes arriveIn{\n    0%  { opacity: 0; }\n    100%{ opacity: 1; }\n  }\n  .ur-core{\n    animation: urBreathe 3s ease-in-out infinite;\n    transform-box: fill-box; transform-origin: center;\n  }\n  @keyframes urBreathe{\n    0%,100%{ opacity: .42; transform: scale(.88); }\n    50%    { opacity: 1;   transform: scale(1.12); }\n  }\n\n  /* 顶栏那一格：与盘上同一个节拍 */\n  .st.done{ color: var(--urpulse); }\n  .st.done i{ opacity: .9; animation: unreadDot 3.4s ease-in-out infinite; }\n  .st.done b{ color: var(--urpulse); }\n  @keyframes unreadDot{\n    0%,100%{ opacity: .34; transform: scale(.82); }\n    50%    { opacity: 1;   transform: scale(1);   }\n  }\n";
   var TPL = "\u003cdiv class=\"wb is-live\"\u003e\u003cmain class=\"stage\"\u003e\u003csvg class=\"rtl tl\" viewBox=\"0 0 34 34\" aria-hidden=\"true\"\u003e\u003cpath d=\"M2 32 L2 2 L32 2 M9.5 32 L9.5 9.5 L32 9.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1\"/\u003e\u003c/svg\u003e\u003csvg class=\"rtl tr\" viewBox=\"0 0 34 34\" aria-hidden=\"true\"\u003e\u003cpath d=\"M32 32 L32 2 L2 2 M24.5 32 L24.5 9.5 L2 9.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1\"/\u003e\u003c/svg\u003e\u003csvg class=\"rtl bl\" viewBox=\"0 0 34 34\" aria-hidden=\"true\"\u003e\u003cpath d=\"M2 2 L2 32 L32 32 M9.5 2 L9.5 24.5 L32 24.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1\"/\u003e\u003c/svg\u003e\u003csvg class=\"rtl br\" viewBox=\"0 0 34 34\" aria-hidden=\"true\"\u003e\u003cpath d=\"M32 2 L32 32 L2 32 M24.5 2 L24.5 24.5 L2 24.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1\"/\u003e\u003c/svg\u003e\u003cdiv class=\"gloss l\" aria-hidden=\"true\"\u003e\u003cspan class=\"g-t\"\u003e觀象\u003c/span\u003e\u003cspan class=\"g-s\"\u003e六十四席\u003c/span\u003e\u003cspan class=\"g-l\"\u003e\u003c/span\u003e\u003c/div\u003e\u003cdiv class=\"gloss r\" aria-hidden=\"true\"\u003e\u003cspan class=\"g-t\"\u003e制器\u003c/span\u003e\u003cspan class=\"g-s\"\u003e二十八宿\u003c/span\u003e\u003cspan class=\"g-l\"\u003e\u003c/span\u003e\u003c/div\u003e\u003cdiv class=\"seal\" role=\"button\" tabindex=\"0\" data-setting=\"1\" title=\"盘设置\"\u003e易\u003c/div\u003e\u003csvg id=\"disk\" viewBox=\"0 0 1040 840\" role=\"img\" aria-label=\"八卦盘：六十四卦每卦一席，八经卦纳运行，二十八宿为入口\"\u003e\u003c/svg\u003e\u003c/main\u003e\u003c/div\u003e";
 
   /* ── 相位账本（模块级，跨「重挂载」保留）──
@@ -115,7 +115,6 @@
        `--zhi-ent: undefined`、`--zhi-origin-c: undefined` 被写进内联样式 ——
        入口色与提醒色整盘失效，要等某次重绘才补上。
        设置盘只画一次、不重绘，所以它永远停在错的那一版（这才是「两盘不同步」的真因）。 */
-    var ZHI_ENT_DEF = '#2E5A8A';        /* 入口靛青：挂了功能的那几支 */
     var ZHI_ORIGIN_DEF = '#7C5CD6';     /* 来处紫：刚从某块面板回来 */
     var ECHO_MIN = 1.1, ECHO_MAX = 2.6; /* 两处扩散幅度的上下限 */
     var GUA_PW_DEF = 1.58, SEAT_PW_DEF = 2;
@@ -492,7 +491,20 @@ var CX = 520, CY = 420;
 
   /* 席位索引：卦名二字（上+下）即键 */
   var CELL = {};
-  SESS.forEach(function(x){ CELL[x.up + x.low] = x; });
+  SESS.forEach(function(x){
+    if (!x.up || !x.low || x.yao == null) return;
+    var ck = x.up + x.low;
+    if (!CELL[ck]) CELL[ck] = [];
+    CELL[ck].push(x);
+  });
+
+  /* 每个四象的 64 卦位显示方式：本象会话数 ≤16 以卦位为单位（整卦点亮），>16 以爻为单位 */
+  var QMODE = { qing: 0, zhu: 0, su: 0, xuan: 0 };
+  SESS.forEach(function(x){
+    if (!x.up) return;
+    var qm0 = SX_OF[x.up];
+    if (qm0) QMODE[qm0] += 1;
+  });
 
   /* 卦位之状：一位一条会话，看的就是这一条 ——
      浅灰无会话、蓝在跑、橙候旨、绿点未读、深灰是跑完且已读。
@@ -781,72 +793,67 @@ var CX = 520, CY = 420;
       var qc = Math.cos(qa * D2R), qs = Math.sin(qa * D2R);
       var qtx = -qs, qty = qc;          /* 切向 */
       var bits = YAO[lowG].concat(YAO[upG]);   /* 自初爻至上爻 */
-      var rec = CELL[upG + lowG];
-      var st  = rec ? ((rec.s === "done" && rec.unread) ? "unread" : rec.s) : "void";
-      var seg = [], hl = [];
-
-      /* 一根爻棒同画两遍：实的一根给眼，粗而淡的一根给「候旨」当光垫。
-         光垫要压在下头，故另置 hl，拼的时候摆在 seg 之前。 */
-      var bars = [];
-      function ln(x1, y1, x2, y2){
-        var at = f(x1) + '" y1="' + f(y1) + '" x2="' + f(x2) + '" y2="' + f(y2);
-        var mk = '<line x1="' + at + '"/>';
-        seg.push(mk);
-        bars.push(mk);
-        if (st === "wait") hl.push('<line class="h" x1="' + at + '"/>');
-      }
-
-      for (var qy = 0; qy < 6; qy++){
-        var rq = R64[qy];
-        var bx = CX + rq * qc, by = CY + rq * qs;
-        if (bits[qy]){
-          ln(bx + qtx * R64_HALF, by + qty * R64_HALF,
-             bx - qtx * R64_HALF, by - qty * R64_HALF);
-        } else {
-          ln(bx + qtx * R64_HALF, by + qty * R64_HALF,
-             bx + qtx * R64_GAP,  by + qty * R64_GAP);
-          ln(bx - qtx * R64_GAP,  by - qty * R64_GAP,
-             bx - qtx * R64_HALF, by - qty * R64_HALF);
+      var recs = (CELL[upG + lowG] || []).slice().sort(function(a, b){ return (a.yao || 0) - (b.yao || 0); });
+      var byYao = {};
+      if (recs.length && (QMODE[SX_OF[upG]] || 0) <= 16){
+        /* 卦位单位：一条会话占满一卦，6 条爻都是它的色 */
+        for (var gy0 = 0; gy0 < 6; gy0++) byYao[gy0] = recs[0];
+      } else {
+        for (var ry = 0; ry < recs.length; ry++){
+          if (recs[ry].yao != null && recs[ry].yao >= 0 && recs[ry].yao < 6) byYao[recs[ry].yao] = recs[ry];
         }
       }
+      var primary = recs.length ? recs[0] : null;
+      var yaoMarks = [], originMark = '';
+      for (var qy = 0; qy < 6; qy++){
+        var occRec = byYao[qy] || null;
+        var yst = occRec ? ((occRec.s === "done" && occRec.unread) ? "unread" : occRec.s) : "void";
+        var ycol = !occRec ? 'var(--g-empty)'
+                 : (yst === "live")   ? 'var(--live)'
+                 : (yst === "wait")   ? 'var(--waitc)'
+                 : (yst === "unread") ? 'var(--urpulse)'
+                 : 'var(' + SX_VAR[SX_OF[upG]] + ')';
+        var ycls = 'g64-y ' + yst + (occRec && occRec.pin ? ' pin' : '');
+        var yid = occRec ? ' data-yao-id="' + esc(String(occRec.id)) + '"' : '';
+        var rq = R64[qy];
+        var bx = CX + rq * qc, by = CY + rq * qs;
+        var hMark = '', segs = '';
+        function lmark(x1, y1, x2, y2){
+          var at2 = f(x1) + '" y1="' + f(y1) + '" x2="' + f(x2) + '" y2="' + f(y2);
+          segs += '<line x1="' + at2 + '"/>';
+          /* 候旨那圈光垫一直备着（CSS 里默认藏），状态变成候旨时就地翻出来 */
+          hMark += '<line class="h" x1="' + at2 + '"/>';
+        }
+        if (bits[qy]){
+          lmark(bx + qtx * R64_HALF, by + qty * R64_HALF,
+                bx - qtx * R64_HALF, by - qty * R64_HALF);
+        } else {
+          lmark(bx + qtx * R64_HALF, by + qty * R64_HALF,
+                bx + qtx * R64_GAP,  by + qty * R64_GAP);
+          lmark(bx - qtx * R64_GAP,  by - qty * R64_GAP,
+                bx - qtx * R64_HALF, by - qty * R64_HALF);
+        }
+        var ymark = '<g class="' + ycls + '"' + yid + ' style="color:' + ycol + '">' + hMark + segs + '</g>';
+        yaoMarks.push(ymark);
+        if (occRec && ORIGIN && ORIGIN.kind === "session" && String(occRec.id) === String(ORIGIN.id)) originMark = ymark;
+      }
 
-      /* 卦名：同心居中。曾试过按内缘对齐，想让一字名与二字名
-         到六爻的空隙一般宽 —— 但那是把字沿切向推走，
-         字离开了本格的中线，看上去像错位。宁可空隙不齐，不可字不正。
-         故仍取 R64_NAME 为字心，只把六十四卦那一带收窄，
-         让二字名也吃得下：外沿距刻度圈七分，内沿距六爻四分。 */
       var nx = CX + R64_NAME * qc, ny = CY + R64_NAME * qs;
-
-      seg.push('<text x="' + f(nx) + '" y="' + f(ny) +
+      var nameMark = '<text x="' + f(nx) + '" y="' + f(ny) +
                '" text-anchor="middle" dominant-baseline="central">' +
-               G64[upG][lowG] + '</text>');
+               G64[upG][lowG] + '</text>';
 
-      /* 一席之「色相」只由所属工作区决定，与人在不在无关 */
       var hr = (R64[0] + R64[5]) / 2;
       var hit = '<circle class="seat-hit" cx="' + f(CX + hr * qc) + '" cy="' + f(CY + hr * qs) + '" r="7.4" fill="transparent"/>';
+      var idList = recs.map(function(rr2){ return String(rr2.id); });
       var seatAttr = ' data-cell="1" data-seat="' + upG + lowG + '"' +
-                     (rec ? ' data-session="' + esc(String(rec.id)) + '"' : '');
-      /* 一格的色由三件事定：在跑换蓝，置顶压深，其余仍按所属四象的本色。
-         蓝比深急 —— 状态说的是「此刻」，置顶说的是「我认它」。 */
-      /* 与经卦同一条规矩：跑着的用运行蓝、候旨用候旨色、未读用未读绿；
-         这三样说的是「此刻」，两边必须同色。安静下来的才回到四象本色。 */
-      var colr = !rec ? 'var(--g-empty)'
-               : (st === "void")   ? 'var(--g-empty)'
-               : (st === "live")   ? 'var(--live)'
-               : (st === "wait")   ? 'var(--waitc)'
-               : (st === "unread") ? 'var(--urpulse)'
-               : 'var(' + SX_VAR[SX_OF[upG]] + ')';
-      var isOriginSeat = Boolean(rec) && ORIGIN && ORIGIN.kind === "session"
-        && String(rec.id) === String(ORIGIN.id);
-      var cls2 = 'g64 ' + st + (rec ? ' seat' : '') + (rec && rec.pin ? ' pin' : '')
-        + (isOriginSeat ? ' is-origin' : '');
-      /* 来处：与经卦同一套扩散 —— 这六根爻原样复制一份，从本格往外扩、
-         边扩边淡，一直循环。色不另给，currentColor 就是这个格子的色。
-         画在本体之前：扩出去的部分看得见，中心仍被爻与卦名压住。 */
-      var seatOriginEcho = isOriginSeat ? '<g class="seat-echo">' + bars.join("") + '</g>' : '';
+                     (primary ? ' data-session="' + esc(String(primary.id)) + '"' : '') +
+                     (idList.length ? ' data-ids="' + esc(idList.join(',')) + '"' : '');
+      var cls2 = 'g64' + (recs.length ? ' seat' : '') + (originMark ? ' is-origin' : '');
+      var seatOriginEcho = originMark ? '<g class="seat-echo">' + originMark + '</g>' : '';
       s.push('<g class="' + cls2 + '"' + seatAttr +
-             ' style="color:' + colr + '">' +
-             hit + seatOriginEcho + hl.join("") + seg.join("") + '</g>');
+             ' style="color:var(--g-empty)">' +
+             hit + seatOriginEcho + yaoMarks.join('') + nameMark + '</g>');
     }
   }
   s.push('</g>');
@@ -1297,15 +1304,19 @@ var CX = 520, CY = 420;
     s.push('<g class="' + ringCls + '"' + (RING === 'animal' ? ringSty : '') + '>');
     for (var zi = 0; zi < 12; zi++){
       var zp = P(R_ZHI, 90 + zi * 30);
-      var zt2 = (LAST_ZHI && LAST_ZHI[zi]) ? ' is-has' : '';
+      var ziHas = !!(LAST_ZHI && LAST_ZHI[zi]);
+      var zt2 = ziHas ? ' is-has' : '';
       var oz2 = zhiOriginCls(zi);
       if (RING === 'animal'){
         s.push('<text x="' + f(zp[0]) + '" y="' + f(zp[1]) +
-               '" style="transform-origin:' + f(zp[0]) + 'px ' + f(zp[1]) + 'px"' +
+               '" style="transform-origin:' + f(zp[0]) + 'px ' + f(zp[1]) + 'px' +
+               (ziHas ? ';fill:' + zhiColorVar(zi) : '') + '"' +
                ' class="zhi' + zt2 + oz2 + '" text-anchor="middle" dominant-baseline="central">' +
                ANIMAL[zi] + '</text>');
       } else {
-        s.push('<g class="zic' + zt2 + oz2 + '" transform="translate(' + f(zp[0]) + ' ' + f(zp[1]) +
+        s.push('<g class="zic' + zt2 + oz2 + '"' +
+               (ziHas ? ' style="stroke:' + zhiColorVar(zi) + '"' : '') +
+               ' transform="translate(' + f(zp[0]) + ' ' + f(zp[1]) +
                ') scale(1.72) translate(-12 -12)"><g class="zic-in">' + ZODIAC[ANIMAL[zi]] + '</g></g>');
       }
     }
@@ -1321,11 +1332,13 @@ var CX = 520, CY = 420;
     var ZHI = ['子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥'];
     for (var zj = 0; zj < 12; zj++){
       var zq = P(R_ZHI, 90 + zj * 30);
-      var zt3 = (LAST_ZHI && LAST_ZHI[zj]) ? ' zhi-has' : '';
+      var zjHas = !!(LAST_ZHI && LAST_ZHI[zj]);
+      var zt3 = zjHas ? ' zhi-has' : '';
       var oz3 = zhiOriginCls(zj);
       var zm = (zj % 3 === 0 ? ' zhi-main' : '');
       s.push('<text x="' + f(zq[0]) + '" y="' + f(zq[1]) +
-             '" style="transform-origin:' + f(zq[0]) + 'px ' + f(zq[1]) + 'px"' +
+             '" style="transform-origin:' + f(zq[0]) + 'px ' + f(zq[1]) + 'px' +
+             (zjHas ? ';fill:' + zhiColorVar(zj) : '') + '"' +
              ' class="zhi' + zm + zt3 + oz3 + '" text-anchor="middle" ' +
              'dominant-baseline="central">' + ZHI[zj] + '</text>');
     }
@@ -1687,6 +1700,10 @@ var CX = 520, CY = 420;
   var ZHI_N = 12;
   var XIU_N = 28;
   var ZHI_CH = ['子','丑','寅','卯','辰','巳','午','未','申','酉','戌','亥'];
+  /* 十二支分属四象（传统方位·四时）：寅卯辰东属青龙、巳午未南属朱雀、
+     申酉戌西属白虎、亥子丑北属玄武。盘上每 3 支正好落在那一象的区域里。 */
+  var ZHI_QUAD = ['xuan','xuan','qing','qing','qing','zhu','zhu','zhu','su','su','su','xuan'];
+  function zhiColorVar(zi){ return 'var(--s-' + (ZHI_QUAD[zi] || 'xuan') + ')'; }
   var ENTRY_MAP = null;
   function entryMap(){
     if (PENDING) return PENDING.entry;
@@ -1925,49 +1942,98 @@ var CX = 520, CY = 420;
 
 
   function normalize(list){
-    var used = {}, pinUp = {}, out = [], pins = 0;
+    var out = [], pinUp = {}, pins = 0;
     rr = 0;
 
-    /* ── 先把「名花有主」的格子圈起来 ──
-       记忆里记着某条会话坐某格，只要那条会话还在这一轮的名录里，这格就给它留着：
-       别人（尤其是刚新建、最急的那条）不许抢。若不圈，新会话按「本象第一个空位」
-       先挑走那一格，旧会话的 keepSeat 落空，只好去哈希落座 —— 看着就是挪窝。 */
-    var aliveCell = {}, heldCell = {}, ownCell = {};
-    /* 这条会话现在该归哪一象：设置盘里的四象覆盖优先，其次宿主算好的 sx。 */
+    /* 这条会话现在该归哪一象：
+       ① 工作区放在十二支里 → 跟那一支的四象（子丑亥玄武…）；
+       ② 否则看四象区（设置里的 quad）；
+       ③ 都没设 → 宿主算好的默认象限 sx。 */
     function targetQuadOf(x){
       if (!x) return '';
+      var wsName = x.ws ? String(x.ws) : '';
+      var s = settingsNow();
+      var zhiMap = s.zhiWs || {};
+      if (wsName && Object.prototype.hasOwnProperty.call(zhiMap, wsName)){
+        var zi = zhiMap[wsName];
+        if (typeof zi === 'number' && zi >= 0 && zi < ZHI_N) return ZHI_QUAD[zi] || '';
+      }
+      var q = (s.quad && wsName) ? s.quad[wsName] : '';
+      if (q && QX[q]) return String(q);
       var sx = x.sx ? String(x.sx) : '';
-      if (x.ws && settingsNow().quad && settingsNow().quad[String(x.ws)]) sx = String(settingsNow().quad[String(x.ws)]);
-      return QX[String(sx)] ? String(sx) : '';
+      return QX[sx] ? sx : '';
     }
-    (function(){
-      if (!list || list.length === 0) return;
-      var memo = cellMem(), li, cellId;
-      var rawById = {};
-      for (li = 0; li < list.length; li++){
-        var row = list[li];
-        var lid = row && row.id != null ? String(row.id) : '';
-        if (lid !== ''){ aliveCell[lid] = 1; rawById[lid] = row; }
+
+    /* ── 64 卦位：按本象会话数在「卦位」与「爻」两种最小单位间切换 ──
+       · 本象会话 ≤ 16 条：以卦位为单位，一条会话占满一个卦位（整卦点亮，6 爻同色）；
+       · 本象 > 16 条：以爻为单位，每条会话只占一条爻（只染那一条，其余浅灰），
+         16 个卦位先各坐一条，多出来的进空爻（同工作区优先进同卦位的空爻）。
+       数量回落 ≤ 16 时自动切回卦位单位：同卦位的会话摊到空卦位上，仍是一条一卦。
+       记忆：dsh-wb-cells-v2，值 = 上卦+下卦+爻序（0 初爻…5 上爻）；卦位单位时爻序记 0。 */
+    var groups = {};                 /* 四象（含 ''）→ { home, cap, members, mode } */
+    var QKEYS = ['qing', 'zhu', 'su', 'xuan'];
+    for (var qi0 = 0; qi0 < QKEYS.length; qi0++){
+      var qk0 = QKEYS[qi0], qhome = [];
+      for (var qf0 = 0; qf0 < FLAT.length; qf0++){
+        if (QX[qk0].indexOf(FLAT[qf0][0]) >= 0) qhome.push(FLAT[qf0]);
       }
-      for (cellId in memo){
-        if (!aliveCell[cellId]) continue;
-        var cseat = memo[cellId];
-        /* 旧席在别象、而它现在该在本象：这条旧席记忆作废，按本象重新落位。
-           平时席位不挪；只有工作区的四象被改了，已经坐在别象的会话才搬回来。 */
-        if (typeof cseat === 'string' && cseat.length === 2 && QX_OF[cseat.charAt(0)]){
-          var tq = targetQuadOf(rawById[cellId]);
-          if (tq && QX_OF[cseat.charAt(0)] !== tq){
-            delete memo[cellId];
-            continue;
-          }
-        }
-        heldCell[cseat] = 1;
+      groups[qk0] = { home: qhome, cap: 16, members: [] };
+    }
+    groups[''] = { home: FLAT, cap: 64, members: [] };
+    var rawById = {};
+    if (list){
+      for (var li0 = 0; li0 < list.length; li0++){
+        var row0 = list[li0];
+        var rid0 = row0 && row0.id != null ? String(row0.id) : '';
+        if (rid0 === '') continue;
+        rawById[rid0] = row0;
+        var tq0 = targetQuadOf(row0);
+        groups[tq0 in groups ? tq0 : ''].members.push(rid0);
       }
-    })();
-    function freeFor(cell, own){
-      if (used[cell]) return false;
-      if (!heldCell[cell]) return true;
-      return cell === (own || '');
+    }
+    for (var gk0 in groups){
+      var gr0 = groups[gk0];
+      gr0.mode = (gr0.members.length <= gr0.cap) ? 'gua' : 'yao';
+    }
+    var occ = {};            /* 卦位 → [6] 该爻上的会话 id（或空） */
+    var seatClaimed = {};    /* 卦位 → 1（有没有人坐） */
+    function occOf(seat){
+      var a = occ[seat];
+      if (!a){ a = [null, null, null, null, null, null]; occ[seat] = a; }
+      return a;
+    }
+    function seatHasAny(seat){ return !!seatClaimed[seat]; }
+    function freeYaoOf(seat){
+      var a = occOf(seat);
+      for (var i = 0; i < 6; i++) if (a[i] == null) return i;
+      return -1;
+    }
+    var wsInSeat = {};
+    function noteWsSeat(seat, wsName){
+      if (!wsName) return;
+      var m = wsInSeat[seat] || (wsInSeat[seat] = {});
+      m[String(wsName)] = 1;
+    }
+    function parseCellVal(v){
+      if (typeof v !== 'string' || v.length < 2) return null;
+      var seat = v.slice(0, 2);
+      if (!G64[seat.charAt(0)] || !G64[seat.charAt(0)][seat.charAt(1)]) return null;
+      var yao = -1;
+      if (v.length >= 3){
+        var d = v.charAt(2);
+        if (d >= '0' && d <= '5') yao = Number(d);
+      }
+      return { seat: seat, yao: yao };
+    }
+    var memoCell = {};
+    if (list && list.length){
+      var mem0 = cellMem();
+      for (var mid in mem0){
+        if (!Object.prototype.hasOwnProperty.call(mem0, mid)) continue;
+        var pm = parseCellVal(mem0[mid]);
+        if (!pm){ delete mem0[mid]; continue; }
+        memoCell[mid] = pm;
+      }
     }
 
     /* 急者先定席：运行、候旨排在前面，静者填缝 */
@@ -1983,126 +2049,107 @@ var CX = 520, CY = 420;
       return rank(a) - rank(b) || a.i - b.i;
     });
 
+    function placeSeat(x, seat, yao){
+      var sid = String(x.id);
+      occOf(seat)[yao] = sid;
+      seatClaimed[seat] = 1;
+      noteWsSeat(seat, x.ws || '');
+    }
+    function pickEmptySeat(home, pref, st0, keyStr, unread){
+      var i, n, cj, cu, cl;
+      var anyEmpty = false;
+      for (i = 0; i < home.length; i++){
+        if (!seatHasAny(home[i][0] + home[i][1])){ anyEmpty = true; break; }
+      }
+      if (!anyEmpty) return null;
+      if (pref && (st0 === "live" || st0 === "wait" || (st0 === "done" && unread))){
+        for (n = 0; n < pref.length; n++){
+          cu = pref[(rr + n) % pref.length];
+          for (cj = 0; cj < 8; cj++){
+            cl = ORDER8[cj];
+            if (!seatHasAny(cu + cl)){ rr = (rr + n + 1) % pref.length; return [cu, cl]; }
+          }
+        }
+      }
+      var hidx = hashStr(keyStr) % home.length;
+      for (i = 0; i < home.length; i++){
+        var ch = home[(hidx + i) % home.length];
+        if (!seatHasAny(ch[0] + ch[1])) return ch;
+      }
+      return null;
+    }
+
     seq.forEach(function(it){
       var x = it.x, i = it.i;
-      var up = x.up, low = x.low;
       var key = String(x.id != null ? x.id : (x.key || x.task || i));
+      var st0 = normSt(x.s || x.status);
+      var tq = targetQuadOf(x);
+      var gr = groups[tq in groups ? tq : ''];
+      var mode = gr.mode;
+      var pref = (tq && QX[tq]) ? QX[tq] : null;
+      var home = gr.home;
+      var up = '', low = '', yaoIdx = 0, placed = false;
+      var mi = memoCell[key];
 
-      if (!(up && low && G64[up] && G64[up][low])){
-        var st0 = normSt(x.s || x.status);
-        var placed = false;
-        /* 先认旧席：这条会话上一轮坐在哪儿，这一轮还坐哪儿 */
-        var keepSeat = cellMem()[key];
-        ownCell[key] = keepSeat || '';
-        if (keepSeat && typeof keepSeat === "string" && keepSeat.length === 2 &&
-            G64[keepSeat.charAt(0)] && G64[keepSeat.charAt(0)][keepSeat.charAt(1)] &&
-            !used[keepSeat]){
-          up = keepSeat.charAt(0); low = keepSeat.charAt(1); placed = true;
+      /* 先认旧席：卦位单位只认「这个席位空着」；爻单位认「这条爻空着」 */
+      if (mi){
+        var mseat = mi.seat, mup = mseat.charAt(0), mlow = mseat.charAt(1);
+        var seatOk = false;
+        for (var hx = 0; hx < home.length; hx++){
+          if (home[hx][0] === mup && home[hx][1] === mlow){ seatOk = true; break; }
         }
-        /* 工作区落在哪一象，就先在本象的两位（16 席）里找席；
-           若在设置里给这个工作区另选了象，以设置为准。
-           本象 16 席全满了，才允许去别的象找 —— 换象时优先挨着同工作区已坐下的会话。 */
-        var sxIn = x.sx || "";
-        if (x.ws && settingsNow().quad[String(x.ws)]) sxIn = settingsNow().quad[String(x.ws)];
-        var pref = QX[String(sxIn)] || null;
-        var home = [];
-        if (pref){
-          for (var pf = 0; pf < FLAT.length; pf++){
-            if (pref.indexOf(FLAT[pf][0]) >= 0) home.push(FLAT[pf]);
+        if (seatOk){
+          if (mode === 'gua'){
+            if (!seatClaimed[mseat]){
+              up = mup; low = mlow; yaoIdx = 0; placed = true;
+            }
+          } else {
+            var my = mi.yao;
+            if (my < 0 || my > 5 || occOf(mseat)[my] != null) my = freeYaoOf(mseat);
+            if (my >= 0){ up = mup; low = mlow; yaoIdx = my; placed = true; }
           }
         }
-        if (!placed && home.length){
-          /* 运行、候旨、未读：本象两位轮转，散开 */
-          if (st0 === "live" || st0 === "wait" || (st0 === "done" && x.unread)){
-            for (var n = 0; n < pref.length && !placed; n++){
-              var cu = pref[(rr + n) % pref.length];
-              for (var cj = 0; cj < 8; cj++){
-                var cl = ORDER8[cj];
-                if (freeFor(cu + cl, ownCell[key])){ up = cu; low = cl; rr = (rr + n + 1) % pref.length; placed = true; break; }
+      }
+      if (!placed){
+        if (mode === 'gua'){
+          var es = pickEmptySeat(home, pref, st0, key, !!x.unread);
+          if (es){ up = es[0]; low = es[1]; yaoIdx = 0; placed = true; }
+        } else {
+          /* 爻单位：本象还有空卦位就先坐空位（初爻）；16 个都有人了再进空爻 */
+          var es2 = pickEmptySeat(home, pref, st0, key, !!x.unread);
+          if (es2){ up = es2[0]; low = es2[1]; yaoIdx = 0; placed = true; }
+          else {
+            var wsName = x.ws ? String(x.ws) : '';
+            var seat2 = '';
+            if (wsName){
+              for (var si = 0; si < home.length; si++){
+                var sk1 = home[si][0] + home[si][1];
+                if (wsInSeat[sk1] && wsInSeat[sk1][wsName] && freeYaoOf(sk1) >= 0){ seat2 = sk1; break; }
               }
             }
-          }
-          /* 静者与余者：在本象 16 席里按哈希找 */
-          if (!placed){
-            var hidx = hashStr(key) % home.length;
-            for (var h = 0; h < home.length; h++){
-              var ch = home[(hidx + h) % home.length];
-              if (freeFor(ch[0] + ch[1], ownCell[key])){ up = ch[0]; low = ch[1]; placed = true; break; }
-            }
-          }
-        }
-        /* 没有归属的象：全盘按哈希找 */
-        if (!placed && !pref){
-          var aidx = hashStr(key) % FLAT.length;
-          for (var ak = 0; ak < FLAT.length; ak++){
-            var ac = FLAT[(aidx + ak) % FLAT.length];
-            if (freeFor(ac[0] + ac[1], ownCell[key])){ up = ac[0]; low = ac[1]; placed = true; break; }
-          }
-        }
-        /* 本象 16 席满了，溢出到别象：优先挨着同工作区已落座的会话，不乱放 */
-        if (!placed){
-          var cands = [];
-          for (var c0 = 0; c0 < FLAT.length; c0++){
-            var cell0 = FLAT[c0];
-            if (pref && pref.indexOf(cell0[0]) >= 0) continue;
-            if (freeFor(cell0[0] + cell0[1], ownCell[key])) cands.push(cell0);
-          }
-          if (cands.length){
-            var ownPos = [];
-            for (var oi = 0; oi < out.length; oi++){
-              if (String(out[oi].ws || '') === String(x.ws || '')){
-                var rp = SEAT_RING[out[oi].up + out[oi].low];
-                if (typeof rp === 'number') ownPos.push(rp);
+            if (!seat2){
+              var h2 = hashStr(key) % home.length;
+              for (var sj = 0; sj < home.length; sj++){
+                var c2 = home[(h2 + sj) % home.length];
+                var sk2 = c2[0] + c2[1];
+                if (freeYaoOf(sk2) >= 0){ seat2 = sk2; break; }
               }
             }
-            if (!ownPos.length && pref){
-              /* 自己工作区还没有别人坐着：就挨着本象的 16 席挑 */
-              for (var hp = 0; hp < home.length; hp++){
-                var rp2 = SEAT_RING[home[hp][0] + home[hp][1]];
-                if (typeof rp2 === 'number') ownPos.push(rp2);
-              }
-            }
-            var pick = null, pickD = 1e9;
-            for (var ci = 0; ci < cands.length; ci++){
-              var cc = cands[ci];
-              var cr = SEAT_RING[cc[0] + cc[1]];
-              if (typeof cr !== 'number') cr = 0;
-              var bd = 1e9;
-              for (var pi = 0; pi < ownPos.length; pi++){
-                var dd = Math.abs(cr - ownPos[pi]);
-                if (dd > 32) dd = 64 - dd;
-                if (dd < bd) bd = dd;
-              }
-              if (bd < pickD){ pickD = bd; pick = cc; }
-            }
-            if (pick){ up = pick[0]; low = pick[1]; placed = true; }
-          }
-          /* 全盘都被「还在名录里的会话」圈住了：宁可暂时借别人的，
-             也不能让这条会话凭空不上盘 */
-          if (!placed){
-            for (var k2 = 0; k2 < FLAT.length; k2++){
-              var cand2 = FLAT[k2];
-              if (!used[cand2[0] + cand2[1]]){ up = cand2[0]; low = cand2[1]; placed = true; break; }
+            if (seat2){
+              up = seat2.charAt(0); low = seat2.charAt(1);
+              yaoIdx = freeYaoOf(seat2);
+              placed = true;
             }
           }
         }
       }
-      if (!up || !low){
-        /* 六十四席坐满了：留下痕迹，别让人以为会话丢了 */
+      if (!placed){
         if (typeof console !== 'undefined' && console.warn) {
-          console.warn('[workbench] 没有空席可落，这条会话未上盘：' + key);
+          console.warn('[workbench] 64 卦位坐满了，这条会话未上盘：' + key);
         }
         return;
       }
-      var slot = up + low;
-      if (used[slot]){
-        if (typeof console !== 'undefined' && console.warn) {
-          console.warn('[workbench] 席位重复，后来者未上盘：' + key + ' @ ' + slot);
-        }
-        return;
-      }
-      used[slot] = 1;
-
+      placeSeat(x, up + low, yaoIdx);
       var st = normSt(x.s || x.status);
       var pin = 0;
       if (x.pin === 1 || x.pin === true){
@@ -2114,7 +2161,7 @@ var CX = 520, CY = 420;
       if (pin){ pins++; pinUp[up] = 1; }
 
       out.push({
-        id: key, up: up, low: low, s: st, pin: pin,
+        id: key, up: up, low: low, yao: yaoIdx, s: st, pin: pin,
         /* unread 只在 done 上有意义：别的状态带了它也不生效 */
         unread: (st === "done" && x.unread) ? 1 : 0,
         /* 后台还有任务在跑（含停止中）：只影响经卦位（灰卦位借此沿用充能→发射），六十四卦席不用 */
@@ -2122,7 +2169,7 @@ var CX = 520, CY = 420;
         task: x.task || x.title || "未命名会话",
         meta: x.meta || "",
         /* 象限与来序：定经卦八位时要用 —— 来序小的更新，深灰被顶时先顶来序大的 */
-        sx: (x.ws && settingsNow().quad[String(x.ws)]) || x.sx || "",
+        sx: tq || x.sx || "",
         ws: x.ws || "",
         /* 最近一次跑完的时间：经卦位满了，挤掉的就是它最早的那条 */
         at: Number(x.at) || 0,
@@ -2130,21 +2177,58 @@ var CX = 520, CY = 420;
       });
     });
 
-    /* 席位记忆按本次盘面重写：只留还坐着的，谁被顶掉了记录一并清掉。
-       从前是边算边写，一轮最多写六十四次盘。 */
-    (function(){
-      /* 列表为空：这一帧什么都不知道，一个字都别动 */
-      if (!list || list.length === 0) return;
-      var alive = {}, seated = {}, prev = CELL_MEM || {}, mi;
-      for (mi = 0; mi < list.length; mi++){
-        var lid = list[mi] && list[mi].id != null ? String(list[mi].id) : '';
-        if (lid !== '') alive[lid] = 1;
+    /* 爻单位里若有空出的卦位（删了会话），把一个多坐的会话挪过去，保证 16 卦位先坐满 */
+    for (var gk2 in groups){
+      var gr2 = groups[gk2];
+      if (gr2.mode !== 'yao') continue;
+      for (var round = 0; round < gr2.home.length; round++){
+        var emptySeat = '', donorSeat = '';
+        for (var hi = 0; hi < gr2.home.length; hi++){
+          var hs2 = gr2.home[hi][0] + gr2.home[hi][1];
+          if (!seatClaimed[hs2]){ if (!emptySeat) emptySeat = hs2; continue; }
+          if (!donorSeat){
+            var cc0 = 0;
+            for (var yc = 0; yc < 6; yc++) if (occOf(hs2)[yc] != null) cc0++;
+            if (cc0 > 1) donorSeat = hs2;
+          }
+        }
+        if (!emptySeat || !donorSeat) break;
+        var aFrom = occOf(donorSeat), moveYao = -1;
+        for (var yJ = 5; yJ >= 0; yJ--) if (aFrom[yJ] != null){ moveYao = yJ; break; }
+        if (moveYao < 0) break;
+        var moveId = aFrom[moveYao];
+        aFrom[moveYao] = null;
+        occOf(emptySeat)[0] = moveId;
+        seatClaimed[emptySeat] = 1;
+        for (var oi2 = 0; oi2 < out.length; oi2++){
+          if (String(out[oi2].id) === String(moveId)){
+            out[oi2].up = emptySeat.charAt(0); out[oi2].low = emptySeat.charAt(1); out[oi2].yao = 0;
+            break;
+          }
+        }
       }
-      for (mi = 0; mi < out.length; mi++) seated[String(out[mi].id)] = out[mi].up + out[mi].low;
-      var keep = mergeMem(prev, seated, alive);
-      var changed = !sameMem(prev, keep);
-      CELL_MEM = keep;
-      if (changed) saveCellMem(keep);
+    }
+
+    /* 席位记忆按本次盘面重写：记下卦位+爻；还活着但这一轮没上的，旧记忆先留着 */
+    (function(){
+      if (!list || list.length === 0) return;
+      var prev = CELL_MEM || cellMem();
+      var fresh = {};
+      for (var fk in occ){
+        var farr = occ[fk];
+        for (var fy = 0; fy < 6; fy++){
+          if (farr[fy] != null) fresh[String(farr[fy])] = fk + String(fy);
+        }
+      }
+      var alive = {};
+      for (var ai2 = 0; ai2 < list.length; ai2++){
+        var alId = list[ai2] && list[ai2].id != null ? String(list[ai2].id) : '';
+        if (alId !== '') alive[alId] = 1;
+      }
+      var keepM = mergeMem(prev, fresh, alive);
+      var changed = !sameMem(prev, keepM);
+      CELL_MEM = keepM;
+      if (changed) saveCellMem(keepM);
     })();
 
     /* ── 经卦八位：一位一条 · 上了位就不动 · 满了挤「跑完得最早」的那条 ──
@@ -2352,7 +2436,11 @@ var CX = 520, CY = 420;
       return { kind: 'cell', id: sk, name: sk, ids: [] };
     }
     var session = el.getAttribute('data-session');
-    if (session) return { kind: 'session', id: session, name: el.getAttribute('data-seat') || '', ids: [session] };
+    if (session){
+      var sIds = String(el.getAttribute('data-ids') || '').split(',').filter(Boolean);
+      if (sIds.indexOf(session) < 0) sIds.unshift(session);
+      return { kind: 'session', id: session, name: el.getAttribute('data-seat') || '', ids: sIds };
+    }
     /* 空席：只有格，没有人。点它什么也不该发生 —— 若不在这儿截住，
        点击会一路冒到外面那一区的经卦上，替他开了别的会话。 */
     if (el.getAttribute('data-cell')){
@@ -2413,6 +2501,94 @@ var CX = 520, CY = 420;
     return null;
   }
   function at(event){ return { x: event.clientX, y: event.clientY }; }
+
+  /* ── 一个卦位上坐了多条会话：悬停浮窗列出这几条的标题 ──
+     左键标题进那条会话；右键标题弹宿主的会话菜单。 */
+  var seatPop = document.createElement('div');
+  seatPop.className = 'seat-pop';
+  seatPop.hidden = true;
+  shadow.appendChild(seatPop);
+  var seatPopFor = '';
+  var seatPopHideTimer = 0;
+  (function(){
+    var st = document.createElement('style');
+    st.textContent =
+      '.seat-pop{position:fixed;z-index:71;min-width:160px;max-width:290px;padding:6px;' +
+      'border:1px solid var(--hair);border-radius:10px;background:color-mix(in oklab,var(--bg) 94%,transparent);' +
+      '-webkit-backdrop-filter:blur(10px) saturate(1.2);backdrop-filter:blur(10px) saturate(1.2);' +
+      'box-shadow:0 10px 28px color-mix(in oklab,var(--ink) 14%,transparent);' +
+      'font:12.5px/1.4 var(--sans);color:var(--ink);}' +
+      '.seat-pop[hidden]{display:none;}' +
+      '.seat-pop-t{font-size:10.5px;color:var(--ink2);opacity:.8;padding:2px 6px 4px;}' +
+      '.seat-pop-i{display:flex;align-items:center;gap:7px;padding:5px 7px;border-radius:7px;cursor:pointer;}' +
+      '.seat-pop-i:hover{background:color-mix(in oklab,var(--ink) 7%,transparent);}' +
+      '.seat-pop-i b{flex:0 0 auto;width:7px;height:7px;border-radius:50%;background:var(--c,var(--ink2));}' +
+      '.seat-pop-i span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}';
+    shadow.appendChild(st);
+  })();
+  function hideSeatPopNow(){
+    if (seatPopHideTimer){ clearTimeout(seatPopHideTimer); seatPopHideTimer = 0; }
+    seatPop.hidden = true; seatPopFor = '';
+  }
+  function hideSeatPopSoon(){
+    if (seatPopHideTimer) return;
+    seatPopHideTimer = setTimeout(function(){ seatPopHideTimer = 0; seatPop.hidden = true; seatPopFor = ''; }, 260);
+  }
+  function showSeatPop(p, event){
+    if (opts.settingsMode) return;
+    var ids = (p && p.ids) || [];
+    if (!p || p.kind !== 'session' || ids.length < 2) return;
+    var seatKey = String(p.name || '');
+    var sig = seatKey + '|' + ids.join(',');
+    if (seatPopFor !== sig){
+      var html = '<div class="seat-pop-t">这一卦坐了 ' + ids.length + ' 条会话</div>';
+      for (var i = 0; i < ids.length; i++){
+        var r = sessNow(ids[i]);
+        var title = r ? String(r.task || r.id) : String(ids[i]);
+        var col = r ? cellColorOf(r) : 'var(--ink2)';
+        html += '<div class="seat-pop-i" data-psess="' + esc(String(ids[i])) + '" data-pseat="' + esc(seatKey) + '">' +
+                '<b style="--c:' + col + '"></b><span>' + esc(title) + '</span></div>';
+      }
+      seatPop.innerHTML = html;
+      seatPopFor = sig;
+    }
+    if (seatPopHideTimer){ clearTimeout(seatPopHideTimer); seatPopHideTimer = 0; }
+    seatPop.hidden = false;
+    try {
+      var w = seatPop.offsetWidth || 210, h = seatPop.offsetHeight || 140;
+      var vw = window.innerWidth || 1280, vh = window.innerHeight || 800;
+      var left = event.clientX + 14, top = event.clientY + 16;
+      if (left + w > vw - 8) left = Math.max(8, event.clientX - w - 14);
+      if (top + h > vh - 8) top = Math.max(8, event.clientY - h - 16);
+      seatPop.style.left = left + 'px';
+      seatPop.style.top = top + 'px';
+    } catch (error) {}
+  }
+  seatPop.addEventListener('mouseenter', function(){
+    if (seatPopHideTimer){ clearTimeout(seatPopHideTimer); seatPopHideTimer = 0; }
+  });
+  seatPop.addEventListener('mouseleave', function(){ hideSeatPopSoon(); });
+  seatPop.addEventListener('click', function(event){
+    var row = event.target && event.target.closest ? event.target.closest('[data-psess]') : null;
+    if (!row) return;
+    var sid = row.getAttribute('data-psess');
+    var seatKey = row.getAttribute('data-pseat') || '';
+    hideSeatPopNow();
+    if (sessNow(sid) && typeof opts.onPick === 'function'){
+      opts.onPick({ kind: 'session', id: sid, name: seatKey, ids: [sid] }, at(event));
+    }
+  });
+  seatPop.addEventListener('contextmenu', function(event){
+    var row = event.target && event.target.closest ? event.target.closest('[data-psess]') : null;
+    if (!row) return;
+    event.preventDefault();
+    var sid = row.getAttribute('data-psess');
+    var seatKey = row.getAttribute('data-pseat') || '';
+    hideSeatPopNow();
+    if (typeof opts.onMenu === 'function'){
+      opts.onMenu({ kind: 'session', id: sid, name: seatKey, ids: [sid] }, at(event));
+    }
+  });
   var hoverKey = '';
   diskEl.addEventListener('click', function(event){
     var p = hitOf(event.target);
@@ -2487,6 +2663,9 @@ var CX = 520, CY = 420;
   diskEl.addEventListener('pointermove', function(event){
     holdFor(event.target);
     var p = hitOf(event.target);
+    /* 一个卦位坐了多条会话：弹浮窗列标题；单条仍走宿主那条普通提示 */
+    if (p && p.kind === 'session' && p.ids && p.ids.length > 1) showSeatPop(p, event);
+    else hideSeatPopSoon();
     if (!opts.onHover) return;
     var key = p ? (p.kind + ':' + p.id) : '';
     if (key !== hoverKey){
@@ -2499,6 +2678,7 @@ var CX = 520, CY = 420;
     holdEl = null;
     holdFor(null);
     hoverKey = '';
+    hideSeatPopSoon();
     if (opts.onLeave) opts.onLeave();
   });
 
@@ -2807,7 +2987,6 @@ var CX = 520, CY = 420;
           if (typeof p.flySpeed === 'number' && isFinite(p.flySpeed)) o.flySpeed = p.flySpeed;
           if (typeof p.ringSpin === 'number') o.ringSpin = p.ringSpin;
           if (p.ringDir === 1 || p.ringDir === -1) o.ringDir = p.ringDir;
-          if (typeof p.zhiColor === 'string') o.zhiColor = p.zhiColor;
           /* 来处提醒：十二支那支换成的颜色；两处扩散各扩到多大 */
           if (typeof p.zhiOriginColor === 'string') o.zhiOriginColor = p.zhiOriginColor;
           if (typeof p.guaOriginPower === 'number' && isFinite(p.guaOriginPower)) o.guaOriginPower = p.guaOriginPower;
@@ -2863,14 +3042,7 @@ var CX = 520, CY = 420;
     delete s2.motion[key].mul;
     return v;
   }
-  /* 地支入口的颜色：挂了功能的那几支用它，空着的仍是灰。
-     默认靛青 —— 盘上唯一那种亮蓝（--live）是「正在运行」，入口不能用它，
-     否则转起来分不清「这儿有东西」和「这儿在跑」。 */
-  /* 默认值在 mountDisk 开头就定了（那里有说明）：这儿只管读。 */
-  function zhiColorNow(){
-    var v = settingsNow().zhiColor;
-    return (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v)) ? v : ZHI_ENT_DEF;
-  }
+  /* 十二支的颜色跟所属四象走（四象色在四象区调），不再单独设色。 */
   /* 来处提醒的色：十二支那边不再用残影 —— 环一转，残影扩出去就看不见了。
      改成直接把这个字换成一个显眼的颜色。默认紫：与入口靛青、运行亮蓝都隔得开。 */
   function zhiOriginColorNow(){
@@ -2928,7 +3100,6 @@ var CX = 520, CY = 420;
       var q = QUAD[i];
       cssVar(wbEl, '--s-' + q, colorOf(q));
     }
-    cssVar(wbEl, '--zhi-ent', zhiColorNow());
     cssVar(wbEl, '--zhi-origin-c', zhiOriginColorNow());
     /* 两处扩散到多大：一条变量下到 keyframes 里，改它不用重建盘 */
     cssVar(wbEl, '--gua-pw', String(guaOriginPowerNow()));
@@ -3005,11 +3176,14 @@ var CX = 520, CY = 420;
     var fed = DATA.workspaces;
     if (fed && fed.length){
       var got = [];
+      var zhiMap = settingsNow().zhiWs || {};
       for (var fi = 0; fi < fed.length; fi++){
         var fw = fed[fi] || {};
         if (!fw.name) continue;
-        var ov = settingsNow().quad[String(fw.name)];
-        got.push({ name: String(fw.name), q: (ov === 'none' ? '' : (ov || fw.quadrant || '')) });
+        var fwn = String(fw.name);
+        var ov = settingsNow().quad[fwn];
+        var inZhi = Object.prototype.hasOwnProperty.call(zhiMap, fwn);
+        got.push({ name: fwn, q: inZhi ? '' : (ov === 'none' ? '' : (ov || fw.quadrant || '')) });
       }
       if (got.length) return got;
     }
@@ -3531,9 +3705,11 @@ var CX = 520, CY = 420;
     var zs = slotsNow();
     var has = (typeof idx === 'number' && idx >= 0 && idx < ZHI_N);
     var cur = (has && zs[idx] && zs[idx].name) ? String(zs[idx].name) : '';
-    var out = popHead(has ? ('地支 · ' + ZHI_CH[idx]) : '地支',
+    var quadKey = has ? (ZHI_QUAD[idx] || 'xuan') : '';
+    var quadName = quadKey ? (COLOR_NAME[quadKey] || '') : '';
+    var out = popHead(has ? ('地支 · ' + ZHI_CH[idx] + (quadName ? ' · ' + quadName : '')) : '地支',
       has ? (cur ? ('现在是「' + cur + '」') : '这一支还空着')
-          : '十二支各放一个工作区；放了才上色');
+          : '十二支各放一个工作区，颜色跟所属四象走');
 
     /* 工作区选择：和四象区一样是一个下拉框；选哪个就放到这一支，「空着」就撤下。 */
     if (has){
@@ -3554,21 +3730,10 @@ var CX = 520, CY = 420;
       out += '<div class="pk-row"><span class="pk-lb">工作区</span>' +
         '<select class="pk-sel" data-zzhiwsel="' + idx + '">' + opt + '</select></div>';
       if (!wss.length) out += '<div class="pk-empty">还没读到工作区</div>';
+      out += '<div class="pk-hint">属' + quadName + '，颜色跟这一象的四象色走（在四象区改颜色）</div>';
     } else {
       out += '<div class="pk-hint">点盘上某一支，再在下拉里选一个工作区。</div>';
     }
-
-    /* 颜色：十二支共用一个，不是每个工作区一色。 */
-    var curC = zhiColorNow(), sw = '';
-    var pal = ['#2E5A8A', '#35A87E', '#C9A227', '#C63A26'];
-    for (var j = 0; j < pal.length; j++){
-      sw += '<button type="button" class="pk-sw' + (String(pal[j]).toLowerCase() === curC.toLowerCase() ? ' is-on' : '') +
-        '" data-zzhicolor="' + pal[j] + '" style="--c:' + pal[j] + '"></button>';
-    }
-    out += '<div class="pk-row pk-colorrow"><span class="pk-lb">颜色</span>' +
-      '<span class="pk-sws">' + sw + '</span>' +
-      '<input type="color" class="pk-cin" data-zzhiin="1" value="' + curC + '">' +
-      '<button type="button" class="pk-b" data-zzhidef="1">默认</button></div>';
 
     /* 来处提醒色：从这一支的工作区会话回盘时，那一支的字换成这个颜色（纯静态）。
        与颜色分开：颜色说「这支有工作区」，提醒色说「你刚从那边的会话回来」。 */
@@ -3790,13 +3955,6 @@ var CX = 520, CY = 420;
       zoneOpen({ kind: 'slot', id: String(zSlotIdx), name: '' }, null);
       return;
     }
-    var zin = t.closest('[data-zzhiin]');
-    if (zin){
-      settingsNow().zhiColor = zin.value;
-      afterSettingChange(false);
-      zoneOpen({ kind: 'zhi', id: String(zZhiIdx) }, null);
-      return;
-    }
     var oin = t.closest('[data-zzhiorgin]');
     if (oin){
       settingsNow().zhiOriginColor = oin.value;
@@ -3831,21 +3989,6 @@ var CX = 520, CY = 420;
       }
       if (t.closest('[data-zclose]')){ cancelDraft(); closeZone(); return; }
 
-      /* 颜色：一个色，十二支共用 */
-      var zco = t.closest('[data-zzhicolor]');
-      if (zco){
-        settingsNow().zhiColor = zco.getAttribute('data-zzhicolor');
-        afterSettingChange(false);
-        zoneOpen({ kind: 'zhi', id: String(zZhiIdx) }, null);
-        return;
-      }
-      var zdf = t.closest('[data-zzhidef]');
-      if (zdf){
-        delete settingsNow().zhiColor;
-        afterSettingChange(false);
-        zoneOpen({ kind: 'zhi', id: String(zZhiIdx) }, null);
-        return;
-      }
       /* 来处提醒色：十二支那支换成的颜色 */
       var zog = t.closest('[data-zzhiorg]');
       if (zog){
@@ -4065,6 +4208,9 @@ var CX = 520, CY = 420;
         if (Object.prototype.hasOwnProperty.call(s2.zhiWs, k2) && s2.zhiWs[k2] === idx && k2 !== name) delete s2.zhiWs[k2];
       }
       s2.zhiWs[name] = idx;
+      /* 一个工作区不能两边都放：进了十二支，就从四象区撤下来 */
+      if (!s2.quad || typeof s2.quad !== 'object') s2.quad = {};
+      s2.quad[name] = 'none';
     }
     saveSettingsNow();
     if (!PENDING) build();
@@ -4083,6 +4229,8 @@ var CX = 520, CY = 420;
         if (wss[b].name !== name && wss[b].q === qid) s2.quad[wss[b].name] = 'none';
       }
       s2.quad[name] = qid;
+      /* 一个工作区不能两边都放：进了四象区，就从十二支撤下来 */
+      if (s2.zhiWs && typeof s2.zhiWs === 'object') delete s2.zhiWs[name];
     }
     saveSettingsNow();
     /* 席位是按象分的，改了象就得重新归一一次，否则就地不动。
@@ -4972,7 +5120,7 @@ var CX = 520, CY = 420;
     try { c = String(getComputedStyle(wbEl).getPropertyValue('--live') || '').trim(); } catch (error) { c = ''; }
     if (!c && diskEl){
       try {
-        var el = diskEl.querySelector('.g64.live') || diskEl.querySelector('.gua.live');
+        var el = diskEl.querySelector('.g64-y.live') || diskEl.querySelector('.gua.live');
         if (el) c = getComputedStyle(el).color || '';
       } catch (error) {}
     }
@@ -4981,7 +5129,7 @@ var CX = 520, CY = 420;
 
   function spotGeomOf(id){
     var cell = null, gua = null;
-    try { cell = diskEl.querySelector('.g64[data-session="' + id + '"]'); } catch (error) { cell = null; }
+    try { cell = cellOf(id); } catch (error) { cell = null; }
     if (diskEl){
       var gs = diskEl.querySelectorAll('.gua');
       for (var i = 0; i < gs.length; i++){
@@ -4995,7 +5143,10 @@ var CX = 520, CY = 420;
     if (cell){
       var sc = spotXY(cell.querySelector('.seat-hit') || cell);
       if (sc){ out.cx = sc.x; out.cy = sc.y; }
-      try { out.color = getComputedStyle(cell).color || ''; } catch (error) {}
+      try {
+        var yg0 = cell.querySelector('.g64-y[data-yao-id="' + id + '"]');
+        out.color = getComputedStyle(yg0 || cell).color || '';
+      } catch (error) {}
     }
     if (gua){
       var sg = spotXY(gua.querySelector('.gua-hit') || gua);
@@ -5150,6 +5301,14 @@ var CX = 520, CY = 420;
   }
   function cellOf(id){
     if (!diskEl) return null;
+    /* 一个卦位现在可以坐多条会话：按这条会话落在哪个卦位来找格子 */
+    var s0 = sessNow(id);
+    if (s0 && s0.up && s0.low){
+      try {
+        var bySeat = diskEl.querySelector('.g64[data-seat="' + s0.up + s0.low + '"]');
+        if (bySeat) return bySeat;
+      } catch (error) {}
+    }
     try { return diskEl.querySelector('.g64[data-session="' + id + '"]'); } catch (error) { return null; }
   }
   /* 一格的色：与 build 里那套一模一样（同一份数据、同一条规矩） */
@@ -5183,11 +5342,17 @@ var CX = 520, CY = 420;
     var s = sessNow(id);
     var st = s ? ((s.s === 'done' && s.unread) ? 'unread' : s.s) : 'void';
 
-    /* ① 重卦那一格 */
+    /* ① 重卦那一格：只翻这条会话占的那一爻，别把同卦位其它会话的爻也改了 */
     var cell = cellOf(id);
     if (cell && s){
-      swapSt(cell, st);
-      try { cell.style.color = cellColorOf(s); } catch (error) {}
+      var yg = null;
+      try { yg = cell.querySelector('.g64-y[data-yao-id="' + id + '"]'); } catch (error) { yg = null; }
+      if (yg){
+        yg.setAttribute('class', 'g64-y ' + st + (s.pin ? ' pin' : ''));
+        try { yg.style.color = cellColorOf(s); } catch (error) {}
+      } else {
+        try { cell.style.color = cellColorOf(s); } catch (error) {}
+      }
       try { cell.classList.add('seat'); } catch (error) {}
     }
 
@@ -5260,7 +5425,10 @@ var CX = 520, CY = 420;
     var sc = spotXY(cell.querySelector('.seat-hit') || cell);
     if (sc){ out.cx = sc.x; out.cy = sc.y; }
     if (gua){ var sg = spotXY(gua.querySelector('.gua-hit') || gua); if (sg){ out.gx = sg.x; out.gy = sg.y; } }
-    try { out.color = getComputedStyle(cell).color || ''; } catch (error) { out.color = ''; }
+    try {
+      var yg1 = cell.querySelector('.g64-y[data-yao-id="' + id + '"]');
+      out.color = getComputedStyle(yg1 || cell).color || '';
+    } catch (error) { out.color = ''; }
     if (!out.color) out.color = '#6E97F0';
     return out;
   }

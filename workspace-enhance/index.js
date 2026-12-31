@@ -13,19 +13,87 @@
  * 0.4 起工作区不再按目录判定归属：由工作区自己的 sessionIds 决定，
  * 新版本主目录要问 workspaceRegistry.environments.mainDirectory()。
  */
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { zstdDecompressSync } from 'node:zlib'
 
-/** 只有这个工作区做「一会话一文件夹」。默认放用户目录下，个人机器可用配置 smallTaskRoot 覆盖。 */
+/** 默认仍是「小任务」工作区做「一会话一文件夹」，其他工作区可在右键菜单里逐个切换。 */
 const DEFAULT_SMALL_TASK_ROOT = join(homedir(), 'DeepSeek工作区', '小任务')
 const SESSION_FOLDER_RE = /^\d{4}-\d{2}-\d{2}-[0-9a-z]{4}$/i
 const DELETE_ROUTE = '/workspace-enhance/delete'
 const CONFIG_ROUTE = '/workspace-enhance/config'
+const MODE_ROUTE = '/workspace-enhance/workspace-mode'
 
 function normalizePath(value) {
   return resolve(String(value)).toLowerCase()
+}
+
+/** 用户给工作区选过的文件夹模式：isolated = 单独文件夹，shared = 共享文件夹。 */
+export function normalizeModeState(value) {
+  const unique = (list) => [...new Set((Array.isArray(list) ? list : []).map(String).filter((id) => id !== ''))]
+  const isolated = unique(value?.isolated)
+  const shared = unique(value?.shared).filter((id) => !isolated.includes(id))
+  return { isolated, shared }
+}
+
+/**
+ * 判断一个工作区当前用哪种文件夹模式。
+ * 只有「小任务」根目录默认是单独文件夹，其余默认共享；用户明确选过的以用户选择为准。
+ */
+export function workspaceModeOf(state, workspaceId, mainDirectory, smallTaskRoot) {
+  const id = String(workspaceId ?? '')
+  if (id !== '' && state.isolated.includes(id)) return 'isolated'
+  if (id !== '' && state.shared.includes(id)) return 'shared'
+  if (smallTaskRoot !== '' && normalizePath(mainDirectory) === normalizePath(smallTaskRoot)) return 'isolated'
+  return 'shared'
+}
+
+/** 切换一个工作区的模式，返回新的状态（不改原对象）。 */
+export function setWorkspaceModeState(state, workspaceId, mode) {
+  const id = String(workspaceId ?? '')
+  if (id === '' || (mode !== 'isolated' && mode !== 'shared')) return state
+  const next = {
+    isolated: state.isolated.filter((item) => item !== id),
+    shared: state.shared.filter((item) => item !== id),
+  }
+  if (mode === 'isolated') next.isolated.push(id)
+  else next.shared.push(id)
+  return next
+}
+
+function workspaceModeStateFile() {
+  return join(dshHome(), 'workspace-enhance', 'state.json')
+}
+
+function loadWorkspaceModeState() {
+  try {
+    return normalizeModeState(JSON.parse(readFileSync(workspaceModeStateFile(), 'utf8')))
+  } catch {
+    return { isolated: [], shared: [] }
+  }
+}
+
+function persistWorkspaceModeState(state) {
+  const file = workspaceModeStateFile()
+  mkdirSync(dirname(file), { recursive: true })
+  const temp = `${file}.${process.pid}.${Date.now()}.tmp`
+  writeFileSync(temp, JSON.stringify(state, null, 2), 'utf8')
+  renameSync(temp, file)
+}
+
+function workspaceIdOf(workspace) {
+  return String((workspace && (workspace.id ?? workspace.workspaceId)) ?? '')
+}
+
+/** target 是不是 root 的直接子目录（和客户端 isDirectChild 同一判据）。 */
+function isDirectChildDirectory(root, target) {
+  const base = String(root).replace(/[\\/]+$/, '')
+  const real = String(target)
+  if (!real.toLowerCase().startsWith(base.toLowerCase() + '\\')) return false
+  const rest = real.slice(base.length + 1)
+  return rest !== '' && !rest.includes('\\') && !rest.includes('/')
 }
 
 /** 当前机器的 DSH 数据目录；测试可用 DSH_HOME 指向临时目录。 */
@@ -448,11 +516,17 @@ export function apply(ctx, config) {
   const configuredRoot = config && typeof config.smallTaskRoot === 'string' ? config.smallTaskRoot.trim() : ''
   const smallTaskRoot = resolve(configuredRoot || DEFAULT_SMALL_TASK_ROOT)
   const smallTaskNormalized = normalizePath(smallTaskRoot)
+  let modeState = loadWorkspaceModeState()
+
+  /** 某个工作区现在是不是「单独文件夹」模式。 */
+  const isWorkspaceIsolated = (registry, workspace) =>
+    workspaceModeOf(modeState, workspaceIdOf(workspace), workspaceMainDirectory(registry, workspace), smallTaskRoot)
+    === 'isolated'
   // ── 0) 会话归属不再按目录判定（0.4 workspace v3）─────────────
   //
   // 旧版覆写 workspaceRegistry.host.candidateMatches，把子目录里的会话算进父工作区；
   // 0.4 已没有 host/candidateMatches，归属只看工作区自己的 sessionIds。下面
-  // attachToSmallTask() 会在 agent/created 时显式登记，不再需要那段私有补丁。
+  // 会话登记进工作区在 agent/created 时显式完成（attachToWorkspace），不再需要那段私有补丁。
 
   // ── 1) 每个会话一个文件夹 ────────────────────────────────
   ctx.inject(['workingDirectory'], (scope) => {
@@ -462,12 +536,9 @@ export function apply(ctx, config) {
       return
     }
 
-    /** 把会话登记进「小任务」工作区（幂等，已在里面则无操作）。 */
-    async function attachToSmallTask(sessionId) {
-      const registry = typeof ctx.get === 'function' ? ctx.get('workspaceRegistry') : undefined
-      if (registry === undefined) return
-      const workspace = await findWorkspaceByDirectory(registry, smallTaskRoot)
-      if (workspace === undefined) return
+    /** 把会话登记进指定工作区（幂等，已在里面则无操作）。 */
+    async function attachToWorkspace(workspace, sessionId) {
+      if (workspace === undefined || workspace === null) return
       if (Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(sessionId)) return
       try {
         if (typeof workspace.attachSession === 'function') {
@@ -482,7 +553,7 @@ export function apply(ctx, config) {
           )
         }
       } catch (error) {
-        console.warn('[workspace-enhance] 会话登记进小任务失败：', error)
+        console.warn('[workspace-enhance] 会话登记进工作区失败：', error)
       }
     }
 
@@ -491,23 +562,61 @@ export function apply(ctx, config) {
         scope.on('agent/created', async ({ agent }) => {
           try {
             const cwd = await workingDirectory.ensure(agent)
-            // 只关心小任务工作区（根或它下面）
+            const registry = typeof ctx.get === 'function' ? ctx.get('workspaceRegistry') : undefined
+
+            if (registry !== undefined) {
+              // 优先按会话归属找工作区；新会话可能尚未登记，退回按目录匹配。
+              let owner
+              try {
+                owner = typeof registry.resolveBySession === 'function' ? registry.resolveBySession(agent.id) : undefined
+              } catch {
+                owner = undefined
+              }
+              if (owner === undefined || owner === null) {
+                let items = []
+                try {
+                  items = typeof registry.list === 'function' ? registry.list() : []
+                } catch {
+                  items = []
+                }
+                for (const workspace of items || []) {
+                  if (!isWorkspaceIsolated(registry, workspace)) continue
+                  const root = workspaceMainDirectory(registry, workspace)
+                  if (root === '') continue
+                  // 根目录 = 新建会话；直接子目录 = 子代理继承来的会话文件夹
+                  if (normalizePath(cwd) === normalizePath(root) || isDirectChildDirectory(root, cwd)) {
+                    owner = workspace
+                    break
+                  }
+                }
+              }
+              if (owner === undefined || !isWorkspaceIsolated(registry, owner)) return
+
+              const root = workspaceMainDirectory(registry, owner)
+              if (root !== '' && normalizePath(cwd) === normalizePath(root)) {
+                const target = join(root, sessionFolderName(agent.id))
+                await mkdir(target, { recursive: true })
+                await workingDirectory.set(agent, target)
+                console.log('[workspace-enhance] 会话目录已切换 →', target)
+              }
+
+              // 子代理会话继承的是子文件夹，不会走进上面的分支；
+              // 这里统一补登记，避免它掉进「未分组」。
+              await attachToWorkspace(owner, agent.id)
+              return
+            }
+
+            // 拿不到工作区注册表时退回旧判定：只有小任务根目录做独立文件夹。
             const inSmallTask =
               normalizePath(cwd) === smallTaskNormalized ||
               normalizePath(cwd).startsWith(smallTaskNormalized + '\\')
             if (!inSmallTask) return
-
-            // 还停在根目录 → 切到本会话的子文件夹
             if (normalizePath(cwd) === smallTaskNormalized) {
               const target = join(cwd, sessionFolderName(agent.id))
               await mkdir(target, { recursive: true })
               await workingDirectory.set(agent, target)
               console.log('[workspace-enhance] 会话目录已切换 →', target)
             }
-
-            // 子代理会话继承的是子文件夹，不会走进上面的分支；
-            // 这里统一补登记，避免它掉进「未分组」。
-            await attachToSmallTask(agent.id)
           } catch (error) {
             console.warn('[workspace-enhance] 会话目录处理失败：', error)
           }
@@ -530,6 +639,34 @@ export function apply(ctx, config) {
     const getRegistry = () => (typeof ctx.get === 'function' ? ctx.get('workspaceRegistry') : undefined)
     const getAgents = () => (typeof ctx.get === 'function' ? ctx.get('agents') : undefined)
 
+    /** 会话所属工作区如果是「单独文件夹」模式，返回它的根目录；否则 undefined。 */
+    const isolationRootOf = (sessionId) => {
+      const registry = getRegistry()
+      if (registry === undefined) return undefined
+      let workspace
+      try {
+        workspace = typeof registry.resolveBySession === 'function' ? registry.resolveBySession(sessionId) : undefined
+      } catch {
+        workspace = undefined
+      }
+      if (workspace === undefined || workspace === null) {
+        try {
+          for (const item of registry.list() || []) {
+            if (Array.isArray(item.sessionIds) && item.sessionIds.includes(sessionId)) {
+              workspace = item
+              break
+            }
+          }
+        } catch {
+          /* 归属判断失败不影响删除 */
+        }
+      }
+      if (workspace === undefined || workspace === null) return undefined
+      if (!isWorkspaceIsolated(registry, workspace)) return undefined
+      const root = workspaceMainDirectory(registry, workspace)
+      return root === '' ? undefined : root
+    }
+
     /**
      * 删除一个会话。
      * @returns 结果对象，含删掉的位置列表。
@@ -537,6 +674,8 @@ export function apply(ctx, config) {
     async function deleteSession(sessionId) {
       const registry = getRegistry()
       const agents = getAgents()
+      // 删工作区记录之前先记下会话的独立文件夹根目录。
+      const isolationRoot = isolationRootOf(sessionId)
       // 运行中的会话拒绝删除：日志被持有，删了会让它崩在半路
       const agent = agents?.get?.(sessionId)
       if (agent !== undefined && agent !== null && agent.status === 'running') {
@@ -569,16 +708,6 @@ export function apply(ctx, config) {
         }
         // 官方删除前先收集这些会话日志里引用过的附件哈希；日志删掉后就来不及了。
         const attachmentHashes = await collectAttachmentHashes(ctx, deletionIds)
-        let isSmallTask = false
-        try {
-          for (const workspace of registry.list()) {
-            if (!workspace.sessionIds.includes(sessionId)) continue
-            if (normalizePath(workspaceMainDirectory(registry, workspace)) === smallTaskNormalized) isSmallTask = true
-            break
-          }
-        } catch {
-          /* 归属判断失败不影响删除 */
-        }
         let deleted
         try {
           deleted = await registry.deleteSession(sessionId)
@@ -588,9 +717,9 @@ export function apply(ctx, config) {
           return { ok: false, reason: 'delete-failed', detail }
         }
         const removedPaths = []
-        if (isSmallTask) {
+        if (isolationRoot !== undefined) {
           try {
-            const folder = await removeSessionFolder(sessionId, smallTaskRoot)
+            const folder = await removeSessionFolder(sessionId, isolationRoot)
             if (folder !== undefined) removedPaths.push(folder)
           } catch (error) {
             console.warn('[workspace-enhance] 删除会话文件夹失败：', error)
@@ -614,7 +743,7 @@ export function apply(ctx, config) {
         return {
           ok: true,
           reason: 'deleted',
-          scopedToFolder: isSmallTask,
+          scopedToFolder: isolationRoot !== undefined,
           hidden: true,
           released,
           descendants: descendants.map((child) => child.id),
@@ -696,23 +825,11 @@ export function apply(ctx, config) {
         return { ok: false, reason: 'log-locked', detail: leftover }
       }
 
-      // 3) 判断是否属于「小任务」工作区。
-      //    归档不动归属，所以这里仍查得到；也绝不再调 unarchiveSession
-      //    （会撤销第 1 步）或 detachSession（摘掉归属后，一旦归档状态失效
-      //    会话就会以「未分组」重新出现 —— 正是之前的症状）。
-      let isSmallTask = false
-      if (registry !== undefined) {
-        for (const workspace of registry.list()) {
-          if (!workspace.sessionIds.includes(sessionId)) continue
-          if (normalizePath(workspaceMainDirectory(registry, workspace)) === smallTaskNormalized) isSmallTask = true
-          break
-        }
-      }
-
-      // 4) 小任务额外删除会话文件夹
-      if (isSmallTask) {
+      // 3) 单独文件夹模式的工作区，额外删除这个会话的文件夹。
+      //    根目录在删除前已经记下（isolationRoot），归档不动归属，这里不用再查。
+      if (isolationRoot !== undefined) {
         try {
-          const folder = await removeSessionFolder(sessionId, smallTaskRoot)
+          const folder = await removeSessionFolder(sessionId, isolationRoot)
           if (folder !== undefined) removed.push(folder)
         } catch (error) {
           console.warn('[workspace-enhance] 删除会话文件夹失败：', error)
@@ -735,7 +852,7 @@ export function apply(ctx, config) {
       return {
         ok: true,
         reason: 'deleted',
-        scopedToFolder: isSmallTask,
+        scopedToFolder: isolationRoot !== undefined,
         hidden,
         descendants: descendants.map((child) => child.id),
         removed,
@@ -752,7 +869,68 @@ export function apply(ctx, config) {
             sendJson(res, 403, { ok: false, reason: 'forbidden-host' })
             return
           }
-          sendJson(res, 200, { ok: true, smallTaskRoot, releaseLiveAgent: true })
+          sendJson(res, 200, {
+            ok: true,
+            smallTaskRoot,
+            releaseLiveAgent: true,
+            isolatedWorkspaceIds: modeState.isolated,
+            sharedWorkspaceIds: modeState.shared,
+          })
+        },
+      })
+      const disposeMode = webServer.register({
+        kind: 'exact',
+        path: MODE_ROUTE,
+        handler: (req, res) => {
+          if (!isLoopbackHost(req.headers?.host)) {
+            sendJson(res, 403, { ok: false, reason: 'forbidden-host' })
+            return
+          }
+          if (req.headers?.['x-dsh-client'] !== '1') {
+            sendJson(res, 400, { ok: false, reason: 'missing-client-header' })
+            return
+          }
+          let workspaceId = ''
+          let mode = ''
+          try {
+            const url = new URL(req.url ?? '/', 'http://localhost')
+            workspaceId = (url.searchParams.get('workspace') ?? '').trim()
+            mode = (url.searchParams.get('mode') ?? '').trim()
+          } catch {
+            /* 忽略 */
+          }
+          if (workspaceId === '' || (mode !== 'isolated' && mode !== 'shared')) {
+            sendJson(res, 400, { ok: false, reason: 'bad-request' })
+            return
+          }
+          const registry = getRegistry()
+          let workspace
+          try {
+            workspace = typeof registry?.get === 'function' ? registry.get(workspaceId) : undefined
+          } catch {
+            workspace = undefined
+          }
+          if (workspace === undefined || workspace === null) {
+            sendJson(res, 404, { ok: false, reason: 'unknown-workspace' })
+            return
+          }
+          const next = setWorkspaceModeState(modeState, workspaceId, mode)
+          try {
+            persistWorkspaceModeState(next)
+          } catch (error) {
+            console.warn('[workspace-enhance] 保存工作区文件夹模式失败：', error)
+            sendJson(res, 500, { ok: false, reason: 'save-failed' })
+            return
+          }
+          modeState = next
+          console.log('[workspace-enhance] 工作区文件夹模式 →', workspaceId, mode)
+          sendJson(res, 200, {
+            ok: true,
+            workspaceId,
+            mode,
+            isolatedWorkspaceIds: next.isolated,
+            sharedWorkspaceIds: next.shared,
+          })
         },
       })
       const dispose = webServer.register({
@@ -786,6 +964,7 @@ export function apply(ctx, config) {
       })
       return () => {
         dispose?.()
+        disposeMode?.()
         disposeConfig?.()
       }
     }, 'workspace-enhance: delete route')

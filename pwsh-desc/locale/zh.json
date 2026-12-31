@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "改写pwsh描述",
-    "description": "改写 pwsh 工具的描述，把读写文件的操作引导到 read/edit/glob/grep 工具上。"
+    "description": "改写命令行的使用说明，提醒助手读写文件用专门的文件工具，不要在命令行里绕来绕去。",
+    "detail": "docs/DETAIL.md"
   }
 }

@@ -591,6 +591,11 @@ window.__ModuleLoader__.load({
                   name: SOURCE,
                   order: 500,
                   codec: {
+                    /** 复制/持久化时用文本投影（0.4 的 ReferenceCodec 也要求这一项）。 */
+                    clipboardText(ref) {
+                      const digits = String(ref).slice(SOURCE.length + 1);
+                      return MARKER_PREFIX + digits + MARKER_SUFFIX;
+                    },
                     /** 把 ref（image-anchor:3）还原成发送用的文本（［图3］）。 */
                     serialize(ref) {
                       const digits = String(ref).slice(SOURCE.length + 1);

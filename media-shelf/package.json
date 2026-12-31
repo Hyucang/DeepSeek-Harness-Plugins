@@ -14,7 +14,8 @@
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
-    "icon.svg"
+    "icon.svg",
+    "docs/DETAIL.md"
   ],
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },

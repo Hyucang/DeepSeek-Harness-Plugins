@@ -78,7 +78,7 @@ const SHARED_NS = 'compaction-zh'
 const SESSION_EVENT_TYPE = 'plugin:compaction-zh/session'
 const SESSION_PROJECTION_KEY = 'compaction-zh-session'
 /** 官方默认值（compaction-basic 的 config.ts），界面显示「默认」时用。 */
-const OFFICIAL_THRESHOLD_RATIO = 0.8
+const OFFICIAL_THRESHOLD_RATIO = 0.9
 const OFFICIAL_RETAIN_RATIO = 0.16
 
 /**
@@ -593,8 +593,16 @@ function pressureOverride(baseConfig, state) {
   let next = null
   if (sessionThreshold) next = { ...base, thresholdRatio: threshold }
   if (sessionRetain) {
-    next = { ...(next ?? base), retainRatio: retain }
-    delete next.retainTokens
+    const current = next ?? base
+    if (current.retainTail === true) {
+      next = { ...current, retainRatio: retain }
+      delete next.retainTokens
+    } else {
+      // 0.4 默认的保留形式是「在检查点里引用最近对话」，由 quoteRatio / quoteTokens 控制；
+      // 会话保留线要落到这两个字段上，并拿掉绝对上限，否则 32K 会把比例卡死。
+      next = { ...current, retainRatio: retain, quoteRatio: retain, quoteTokens: Number.MAX_SAFE_INTEGER }
+      delete next.retainTokens
+    }
   }
   return { next, warnings, thresholdRatio: threshold, retainRatio: retain }
 }

@@ -570,7 +570,8 @@ async function start(ctx, config) {
     ctx.on('system-prompt/assemble', async (assembly, context, next) => {
       const result = await next()
       try {
-        const session = context?.agent?.session
+        // 0.4 的 AssembleContext 正式字段是 session；旧宿主仍可能只把 agent 挂在 context 上。
+        const session = context?.session ?? context?.agent?.session
         const persona = personaFor(session).persona
         if (persona === undefined || persona === null) return result
         let sections = result.sections

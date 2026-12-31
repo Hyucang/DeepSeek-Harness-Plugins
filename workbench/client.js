@@ -532,7 +532,7 @@ window.__ModuleLoader__.load({
 
     const DISK_URL = '/workbench/disk.js';
     /** 盘脚本的版本号：每次改盘都改这里，浏览器就不会拿旧缓存。 */
-    const DISK_REV = '2026-12-30a02';
+    const DISK_REV = '2026-12-30a05';
     let diskApiPromise = null;
 
     /** Load the plain browser script once; it registers `window.DshDisk`. */
@@ -1495,6 +1495,9 @@ window.__ModuleLoader__.load({
         const raw = window.localStorage.getItem('dsh-wb-settings-v1');
         if (!raw) return '';
         const saved = JSON.parse(raw);
+        /* 放在十二支里的是小类工作区，不属于四象区的大类位 */
+        const zhiMap = (saved && saved.zhiWs) || {};
+        if (typeof zhiMap[ws.name] === 'number') return 'none';
         const map = (saved && saved.quad) || {};
         const v = map[ws.name];
         return (v === 'qing' || v === 'zhu' || v === 'su' || v === 'xuan' || v === 'none') ? v : '';
@@ -1849,6 +1852,8 @@ window.__ModuleLoader__.load({
           return;
         }
         if (payload.kind === 'session') {
+          /* 一个卦位坐多条会话时，盘那边自己弹「几条标题」的浮窗，普通提示让位 */
+          if (Array.isArray(payload.ids) && payload.ids.length > 1) { setTip(null); return; }
           const row = byId[payload.id];
           if (!row) { setTip(null); return; }
           setTip({

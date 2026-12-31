@@ -38,6 +38,20 @@ function workbenchDataDir() {
 
 const MAX_LOG_ENTRIES = 120
 
+/** 0.4 起 Workspace 不再带 path，主目录要问它的默认环境；旧版的 path 留作兜底。 */
+function workspaceMainDirectory(registry, workspace) {
+  try {
+    const envs = registry && registry.environments
+    if (workspace && typeof workspace.defaultEnvironmentId === 'string'
+      && envs && typeof envs.mainDirectory === 'function') {
+      return envs.mainDirectory(workspace.defaultEnvironmentId)
+    }
+  } catch {
+    /* 退回旧字段 */
+  }
+  return String((workspace && workspace.path) || '')
+}
+
 function isLoopbackHost(hostHeader) {
   const host = String(hostHeader ?? '').trim().toLowerCase()
   return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host)
@@ -479,7 +493,7 @@ export function applyDispatch(ctx, options = {}) {
     const registry = service('workspaceRegistry')
     if (registry === undefined) return null
     const target = workspacePath.replace(/[\\/]+$/, '').toLowerCase()
-    const samePath = (item) => String((item && item.path) || '').replace(/[\\/]+$/, '').toLowerCase() === target
+    const samePath = (item) => workspaceMainDirectory(registry, item).replace(/[\\/]+$/, '').toLowerCase() === target
     let workspace = null
     try {
       if (typeof registry.resolveByPath === 'function') workspace = await registry.resolveByPath(workspacePath)
@@ -549,7 +563,7 @@ export function applyDispatch(ctx, options = {}) {
       return out
     }
     const target = workspacePath.replace(/[\\/]+$/, '').toLowerCase()
-    const samePath = (item) => String((item && item.path) || '').replace(/[\\/]+$/, '').toLowerCase() === target
+    const samePath = (item) => workspaceMainDirectory(registry, item).replace(/[\\/]+$/, '').toLowerCase() === target
     let workspace = null
     try {
       if (typeof registry.resolveByPath === 'function') workspace = await registry.resolveByPath(workspacePath)

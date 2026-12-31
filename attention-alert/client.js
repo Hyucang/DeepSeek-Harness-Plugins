@@ -417,9 +417,9 @@ window.__ModuleLoader__.load({
           }
         };
 
-        // DSH 0.3 起，读取 uiSession.sessionStatus 前必须在 inject 里同时声明这个子服务，
+        // 读取 uiSession.sessionStatus 前必须在 inject 里同时声明这个子服务；0.4 起关联服务键用冒号。
         // 否则 Cordis 不让读，sessionStatus 取到 undefined，插件会走「未启动」分支、不再提醒。
-        ctx.inject(['uiSession', 'uiSession.sessionStatus'], (scope) => {
+        ctx.inject(['uiSession', 'uiSession:sessionStatus'], (scope) => {
           scope.effect(
             () => watch(scope.get('uiSession'), sessionsOf, reveal, () => userStoppedAt),
             'attention-alert: session status',

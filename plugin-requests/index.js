@@ -690,7 +690,8 @@ async function collectSessions(ctx, dshHome) {
 /** 发给会话的消息头 + 正文。 */
 function buildSendText(item, pluginMap) {
   const heading = `【插件需求箱 #${item.id}】${pluginTitle(item.pluginId, pluginMap)} · ${KIND_LABEL[item.kind]}${item.important ? ' · 重要' : ''}`
-  return `${heading}\n\n${item.content}`
+  const footer = `先复述你对这条需求的理解，等我确认后再动手修改；修改完成后问我是否要提交；等我确认提交并完成后，把插件需求箱里的这条需求（#${item.id}）状态改成已完成。`
+  return `${heading}\n\n${item.content}\n\n${footer}`
 }
 
 function createHandlers(store, ctx, dshHome) {

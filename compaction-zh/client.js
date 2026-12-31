@@ -18,8 +18,6 @@ window.__ModuleLoader__.load({
     const NS = 'settings.compactionZh'
     /** 配置表单的 namespace 是 profile 顶层条目的 id。 */
     const FORM_NS = 'compaction-zh'
-    /** 组合包配置插槽的键是包名。 */
-    const BUNDLE = '@local/compaction-zh'
 
     const zh = {
       title: '压缩模板',
@@ -1218,8 +1216,7 @@ window.__ModuleLoader__.load({
     /**
      * 挂上配置页。
      *
-     * 主入口是「设置」页的 `settings.section`；顺手再挂一份到插件页的
-     * `plugins.bundle.config`，两个入口同一张表单、同一份值。
+     * 主入口是左侧边栏的「压缩模板」面板；插件页的「设置」页签不再重复渲染同一张表单。
      *
      * 不用 `configForms.whileServed` 包住注册：宿主早期还没把 namespace
      * 收进 describe 时，它会让卡片永远不出现；`configForms.get` 对任意 id
@@ -1262,16 +1259,6 @@ window.__ModuleLoader__.load({
         order: 88,
         inject: () => ({ t }),
       }, SessionChip))
-
-      // 插件页里的配置入口（次要入口）。
-      ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
-        name: 'plugins.bundle.config',
-        key: BUNDLE,
-        order: 60,
-        label: () => t('title'),
-        locale: NS,
-        inject: injectProps,
-      }, CompactionCard))
     }
 
     return { apply, inject }

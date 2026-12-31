@@ -463,6 +463,13 @@ try {
   check('发送文本带插件中文名与编号', sentText.includes('【插件需求箱 #1】') && sentText.includes('任务面板') && sentText.includes('界面闪一下'))
   check('发送文本保留换行正文', sentText.includes('界面闪一下\n第二行'))
   check('发送文本带图片标记 ［图1］', sentText.includes('［图1］'))
+  check(
+    '发送文本末尾带默认两步提醒',
+    sentText.includes(
+      '先复述你对这条需求的理解，等我确认后再动手修改；修改完成后问我是否要提交；等我确认提交并完成后，把插件需求箱里的这条需求（#1）状态改成已完成。',
+    ),
+  )
+  check('默认提醒在消息最末尾', sentText.trim().endsWith('状态改成已完成。'))
   const sentImage = sentReq?.content?.find((part) => part.type === 'image')
   check('附图一起发送', sentImage?.mediaType === 'image/png' && sentImage?.data === PNG_BASE64)
   check('发送后自动标成处理中', sendOut.body?.item?.status === 'doing')

@@ -255,6 +255,7 @@ window.__ModuleLoader__.load({
       if (Array.isArray(item.images) && item.images.length > 0) {
         text += `\n\n（此需求带 ${item.images.length} 张图片，请到插件需求箱里查看）`
       }
+      text += `\n\n先复述你对这条需求的理解，等我确认后再动手修改；修改完成后问我是否要提交；等我确认提交并完成后，把插件需求箱里的这条需求（#${item.id}）状态改成已完成。`
       return text
     }
 
@@ -772,19 +773,17 @@ window.__ModuleLoader__.load({
               },
               '发送',
             ),
-            defaultSession
-              ? h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'pr-toggle',
-                    title: '选其他会话 / 新建会话',
-                    disabled: busy,
-                    onClick: () => onPick(item),
-                  },
-                  '▾',
-                )
-              : null,
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'pr-toggle',
+                title: defaultSession ? '换个会话 / 设为默认 / 新建会话' : '选择会话 / 设为默认 / 新建会话',
+                disabled: busy,
+                onClick: () => onPick(item),
+              },
+              '▾',
+            ),
           ),
         ),
         expanded
@@ -883,7 +882,8 @@ window.__ModuleLoader__.load({
         for (const plugin of plugins) map.set(plugin.id, plugin)
         return map
       }, [plugins])
-      const pendingTotal = items.filter((it) => it.status === 'todo' || it.status === 'doing').length
+      const todoTotal = items.filter((it) => it.status === 'todo').length
+      const doingTotal = items.filter((it) => it.status === 'doing').length
       const keyword = search.trim().toLowerCase()
       const sessionLabel = (session) => (session && (session.title || '').trim() !== '' ? session.title : '未命名会话')
       const defaultFor = (pluginId) => (pluginId ? defaultSessions[pluginId] || null : null)
@@ -1099,8 +1099,8 @@ window.__ModuleLoader__.load({
             'div',
             { className: 'pr-sub' },
             selectedInfo === null
-              ? `已装插件 ${plugins.length} 个 · 待处理 ${pendingTotal} 条`
-              : `当前：${selectedInfo.title} · 待处理 ${detailItems.filter((it) => it.status === 'todo' || it.status === 'doing').length} 条 · 共 ${detailItems.length} 条`,
+              ? `已装插件 ${plugins.length} 个 · 待处理 ${todoTotal} 条 · 处理中 ${doingTotal} 条`
+              : `当前：${selectedInfo.title} · 待处理 ${detailItems.filter((it) => it.status === 'todo').length} 条 · 处理中 ${detailItems.filter((it) => it.status === 'doing').length} 条 · 共 ${detailItems.length} 条`,
           ),
         ),
         h(
@@ -1127,7 +1127,16 @@ window.__ModuleLoader__.load({
 
       const buildGroup = (opts) => {
         const groupItems = items.filter((it) => it.pluginId === opts.id)
-        const pending = groupItems.filter((it) => it.status === 'todo' || it.status === 'doing').length
+        const todo = groupItems.filter((it) => it.status === 'todo').length
+        const doing = groupItems.filter((it) => it.status === 'doing').length
+        const countText =
+          doing > 0 && todo > 0
+            ? `处理中 ${doing} 条 · 待处理 ${todo} 条`
+            : doing > 0
+              ? `处理中 ${doing} 条`
+              : todo > 0
+                ? `待处理 ${todo} 条`
+                : `共 ${groupItems.length} 条`
         const hay = `${opts.id} ${opts.title} ${opts.desc || ''}`.toLowerCase()
         if (keyword !== '' && !hay.includes(keyword)) return null
         return h(
@@ -1148,8 +1157,8 @@ window.__ModuleLoader__.load({
           ),
           h(
             'span',
-            { className: 'pr-count' + (pending > 0 ? ' pr-countHot' : '') },
-            pending > 0 ? `待处理 ${pending} 条` : `共 ${groupItems.length} 条`,
+            { className: 'pr-count' + (todo > 0 || doing > 0 ? ' pr-countHot' : '') },
+            countText,
           ),
           h('span', { className: 'pr-chevron' }, svgIcon({}, h('path', { d: 'M9 6l6 6-6 6' }))),
         )

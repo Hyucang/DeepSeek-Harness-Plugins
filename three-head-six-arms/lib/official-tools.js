@@ -10,7 +10,7 @@ export const OFFICIAL_TOOL_NAMES = new Set([
   'apply_patch', 'edit', 'read', 'read_image', 'write',
   'glob', 'grep',
   'bash', 'pwsh',
-  'cordis_inspect_list', 'cordis_inspect_query',
+  'cordis_inspect', 'cordis_inspect_list', 'cordis_inspect_query',
   'create_goal', 'get_goal', 'update_goal',
   'job_kill', 'job_list', 'job_output',
   'lsp', 'present',

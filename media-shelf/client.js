@@ -304,9 +304,9 @@ window.__ModuleLoader__.load({
         }
         // 2) 纯文本兜底。
         const token = ` ${mention} `
-        if (typeof inputActions.insertText === 'function') {
+        if (typeof inputActions.insertText === 'function' && typeof inputActions.captureInsertion === 'function') {
           try {
-            if (inputActions.insertText(token, inputActions) !== false) return
+            if (inputActions.insertText(token, inputActions.captureInsertion()) !== false) return
           } catch {
             // 落到 setDraft 兜底
           }

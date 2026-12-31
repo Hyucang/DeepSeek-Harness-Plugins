@@ -3,7 +3,10 @@ import { mkdtemp, mkdir, writeFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import zlib from 'node:zlib'
-import { collectAttachmentHashes, cleanupDeletedSessionResidue, releaseLiveSessionAgent } from './index.js'
+import {
+  collectAttachmentHashes, cleanupDeletedSessionResidue, releaseLiveSessionAgent,
+  normalizeModeState, workspaceModeOf, setWorkspaceModeState,
+} from './index.js'
 
 async function exists(p) {
   try { await stat(p); return true } catch { return false }
@@ -109,7 +112,22 @@ try {
   assert.equal(running.released, false)
   assert.equal(running.reason, 'running')
   assert.equal(calls.length, 0, '运行中的会话不能偷偷释放')
-  console.log('workspace-enhance cleanup tests passed')
+
+  // 工作区文件夹模式：默认、切换、持久化数据结构
+  const smallTask = 'E:\\DeepSeek工作区\\小任务'
+  const otherRoot = 'D:\\shared-root'
+  const initial = normalizeModeState({ isolated: ['w-a', 'w-a', ''], shared: ['w-a', 'w-b'] })
+  assert.deepEqual(initial, { isolated: ['w-a'], shared: ['w-b'] })
+  assert.equal(workspaceModeOf(initial, 'w-a', otherRoot, smallTask), 'isolated', '明确选过单独文件夹')
+  assert.equal(workspaceModeOf(initial, 'w-b', smallTask, smallTask), 'shared', '明确选过共享文件夹覆盖默认')
+  assert.equal(workspaceModeOf(initial, 'w-c', smallTask, smallTask), 'isolated', '小任务默认单独文件夹')
+  assert.equal(workspaceModeOf(initial, 'w-c', otherRoot, smallTask), 'shared', '其他工作区默认共享文件夹')
+  const switched = setWorkspaceModeState(initial, 'w-c', 'isolated')
+  assert.equal(workspaceModeOf(switched, 'w-c', otherRoot, smallTask), 'isolated', '切到单独文件夹')
+  const back = setWorkspaceModeState(switched, 'w-c', 'shared')
+  assert.equal(workspaceModeOf(back, 'w-c', otherRoot, smallTask), 'shared', '切回共享文件夹')
+  assert.equal(initial.isolated.includes('w-c'), false, '切换不改原状态')
+  console.log('workspace-enhance tests passed')
 } finally {
   await rm(root, { recursive: true, force: true })
 }

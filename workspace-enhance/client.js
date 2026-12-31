@@ -20,16 +20,61 @@ window.__ModuleLoader__.load({
 
     const DELETE_ROUTE = '/workspace-enhance/delete';
     const CONFIG_ROUTE = '/workspace-enhance/config';
+    const MODE_ROUTE = '/workspace-enhance/workspace-mode';
 
     const normalize = (value) => String(value ?? '').replace(/[\\/]+$/, '').toLowerCase();
     /* Host 半把配置好的小任务工作区通过 /config 下发，个人路径不进客户端代码。 */
     let smallTaskRoot = '';
     let smallTaskNormalized = '';
+    /** 用户用右键菜单选过的文件夹模式；没选过时小任务默认「单独文件夹」，其余默认「共享文件夹」。 */
+    let isolatedWorkspaceIds = new Set();
+    let sharedWorkspaceIds = new Set();
+    /** 图标重绘入口，由 uiWorkspace 作用域注册；切模式后调用。 */
+    let paintFolderIcons = () => {};
+
     function setSmallTaskRoot(value) {
       const text = String(value ?? '').trim();
       if (text === '') return;
       smallTaskRoot = text;
       smallTaskNormalized = normalize(text);
+    }
+
+    function setWorkspaceModeState(mode, value) {
+      if (!Array.isArray(value)) return;
+      const ids = new Set(value.map(String));
+      if (mode === 'isolated') isolatedWorkspaceIds = ids;
+      else sharedWorkspaceIds = ids;
+    }
+
+    function workspaceModeOf(workspaceId, path) {
+      const id = String(workspaceId ?? '');
+      if (id !== '' && isolatedWorkspaceIds.has(id)) return 'isolated';
+      if (id !== '' && sharedWorkspaceIds.has(id)) return 'shared';
+      if (smallTaskNormalized !== '' && normalize(path) === smallTaskNormalized) return 'isolated';
+      return 'shared';
+    }
+
+    /** 通过 Host 接口切换一个工作区的文件夹模式，成功后更新本地状态并重绘图标。 */
+    async function setWorkspaceMode(workspaceId, mode) {
+      const id = String(workspaceId ?? '');
+      if (id === '') return;
+      try {
+        const response = await fetch(
+          `${MODE_ROUTE}?workspace=${encodeURIComponent(id)}&mode=${encodeURIComponent(mode)}`,
+          { headers: { 'x-dsh-client': '1' }, cache: 'no-store' },
+        );
+        const result = await response.json();
+        if (!result?.ok) {
+          window.alert(`设置文件夹模式失败：${result?.reason ?? '未知原因'}`);
+          return;
+        }
+        setWorkspaceModeState('isolated', result.isolatedWorkspaceIds);
+        setWorkspaceModeState('shared', result.sharedWorkspaceIds);
+        paintFolderIcons();
+      } catch (error) {
+        console.warn('[workspace-enhance] 切换文件夹模式失败：', error);
+        window.alert('设置文件夹模式失败，请重试。');
+      }
     }
 
     /** 菜单行样式，类名前缀 we-，颜色只走主题 token。工作区图标的染色按 ID 动态生成，见下方。 */
@@ -43,17 +88,16 @@ window.__ModuleLoader__.load({
       '.we-menu-item.we-danger:hover{background:var(--dsw-alias-state-error-bg,#fee4e2)}';
 
     /**
-     * 「小任务」工作区文件夹图标的染色规则。
-     * 只在展开时变红（行上有 aria-expanded），收起时保持宿主原本的灰色。
+     * 工作区文件夹图标的染色规则：单独文件夹 = 红色，共享文件夹 = 蓝色。
      * 用 data-row-key 命中（稳定），不依赖会变的哈希类名；
      * color / fill / stroke 三种都写，兼容描边和填充两种画法。
      */
-    function folderTintCss(workspaceId) {
-      const row = `[data-row-key="workspace:${workspaceId}"][aria-expanded="true"]`;
+    function folderTintCss(workspaceId, color) {
+      const row = `[data-row-key="workspace:${workspaceId}"]`;
       return (
-        `${row} > span:first-child svg{color:#d92d20 !important}` +
+        `${row} > span:first-child svg{color:${color} !important}` +
         `${row} > span:first-child svg path,` +
-        `${row} > span:first-child svg rect{fill:#d92d20 !important;stroke:#d92d20 !important}`
+        `${row} > span:first-child svg rect{fill:${color} !important;stroke:${color} !important}`
       );
     }
 
@@ -101,6 +145,10 @@ window.__ModuleLoader__.load({
           .then((response) => (response.ok ? response.json() : null))
           .then((data) => {
             if (data && typeof data.smallTaskRoot === 'string') setSmallTaskRoot(data.smallTaskRoot);
+            if (data) {
+              setWorkspaceModeState('isolated', data.isolatedWorkspaceIds);
+              setWorkspaceModeState('shared', data.sharedWorkspaceIds);
+            }
           })
           .catch(() => {});
         /**
@@ -358,7 +406,7 @@ window.__ModuleLoader__.load({
             };
           }, 'workspace-enhance: default workspace');
 
-          // 「小任务」的文件夹图标染红：按当前 workspaceId 生成规则，列表变化时重算。
+          // 工作区文件夹图标按模式染色：单独文件夹红色、共享文件夹蓝色；列表或模式变化时重算。
           scope.effect(() => {
             const tag = document.createElement('style');
             tag.dataset.workspaceEnhanceFolder = '';
@@ -367,9 +415,21 @@ window.__ModuleLoader__.load({
             let alive = true;
             const paint = () => {
               if (!alive) return;
-              const id = findSmallTask(uiWorkspace);
-              tag.textContent = id === undefined ? '' : folderTintCss(id);
+              let css = '';
+              try {
+                const items = uiWorkspace.workspaces?.list?.getSnapshot?.()?.items ?? [];
+                for (const item of items) {
+                  const id = item?.workspaceId;
+                  if (id === undefined || id === null) continue;
+                  const color = workspaceModeOf(id, item.path) === 'isolated' ? '#d92d20' : '#1570ef';
+                  css += folderTintCss(id, color);
+                }
+              } catch (error) {
+                /* 拿不到列表时只保留空样式 */
+              }
+              tag.textContent = css;
             };
+            paintFolderIcons = paint;
             paint();
             configReady.then(() => paint());
 
@@ -381,6 +441,7 @@ window.__ModuleLoader__.load({
             }
             return () => {
               alive = false;
+              if (paintFolderIcons === paint) paintFolderIcons = () => {};
               try {
                 unsubscribe?.();
               } catch {
@@ -391,6 +452,33 @@ window.__ModuleLoader__.load({
           }, 'workspace-enhance: folder tint');
         });
 
+        // ── 工作区右键菜单：切换文件夹模式 ────────────────────
+        ctx.inject(['contextMenus'], (scope) => {
+          const contextMenus = typeof scope.get === 'function' ? scope.get('contextMenus') : scope.contextMenus;
+          if (!contextMenus || typeof contextMenus.register !== 'function') {
+            console.warn('[workspace-enhance] contextMenus 不可用，工作区右键菜单未启用');
+            return;
+          }
+          scope.effect(() => contextMenus.register({
+            id: 'workspace-enhance.folder-mode',
+            target: 'workspace',
+            order: 120,
+            resolve: (target) => {
+              const id = String(target?.workspaceId ?? '');
+              if (id === '') return [];
+              const mode = workspaceModeOf(id, target?.path);
+              // 两个模式互斥，菜单只显示「要切过去」的那个：
+              // 当前共享 → 显示「单独文件夹」；当前单独 → 显示「共享文件夹」。
+              const other = mode === 'isolated' ? 'shared' : 'isolated';
+              return [{
+                id: 'folderMode',
+                label: other === 'isolated' ? '单独文件夹' : '共享文件夹',
+                run: () => { void setWorkspaceMode(id, other); },
+              }];
+            },
+          }), 'workspace-enhance: workspace folder mode menu');
+        });
+
         // ── 会话列表 cwd：根 → 该会话真实工作目录 ─────────────
         ctx.inject(['sessions'], (scope) => {
           const list = scope.get('sessions')?.list;
@@ -398,6 +486,26 @@ window.__ModuleLoader__.load({
             console.warn('[workspace-enhance] sessions.list 不可用，cwd 改写未生效');
             return;
           }
+
+          /** row.cwd 是不是某个「单独文件夹」工作区的根目录。 */
+          const isIsolatedRoot = (dir) => {
+            const target = normalize(dir);
+            let items = [];
+            try {
+              const ui = ctx.get('uiWorkspace');
+              items = ui?.workspaces?.list?.getSnapshot?.()?.items ?? [];
+            } catch (error) {
+              items = [];
+            }
+            if (items.length > 0) {
+              for (const item of items) {
+                if (!item?.path) continue;
+                if (workspaceModeOf(item.workspaceId, item.path) === 'isolated' && normalize(item.path) === target) return true;
+              }
+              return false;
+            }
+            return smallTaskNormalized !== '' && target === smallTaskNormalized;
+          };
 
           scope.effect(() => {
             const original = list.set;
@@ -408,7 +516,7 @@ window.__ModuleLoader__.load({
               for (const id of Object.keys(byId)) {
                 const row = byId[id];
                 if (row === undefined || row === null) continue;
-                if (typeof row.cwd !== 'string' || normalize(row.cwd) !== smallTaskNormalized) continue;
+                if (typeof row.cwd !== 'string' || !isIsolatedRoot(row.cwd)) continue;
                 const real = row.projectionValues?.workingDirectory;
                 if (typeof real !== 'string' || real === '') continue;
                 if (!isDirectChild(row.cwd, real)) continue;

@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "Media Shelf",
-    "description": "Adds a Media button to the composer toolbar: browse your own root folders and insert the selected file as an @path reference."
+    "description": "Adds a Media button to the composer toolbar: browse your own root folders and insert the selected file as an @path reference.",
+    "detail": "docs/DETAIL.md"
   }
 }

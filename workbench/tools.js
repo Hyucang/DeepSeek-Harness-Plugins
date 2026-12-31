@@ -23,6 +23,20 @@ import { join } from 'node:path'
 
 import { resolveAttachments, tokenForSession } from './attachments.js'
 
+/** 0.4 起 Workspace 不再带 path，主目录要问它的默认环境；旧版的 path 留作兜底。 */
+function workspaceMainDirectory(registry, workspace) {
+  try {
+    const envs = registry && registry.environments
+    if (workspace && typeof workspace.defaultEnvironmentId === 'string'
+      && envs && typeof envs.mainDirectory === 'function') {
+      return envs.mainDirectory(workspace.defaultEnvironmentId)
+    }
+  } catch {
+    /* 退回旧字段 */
+  }
+  return String((workspace && workspace.path) || '')
+}
+
 export const name = 'workbench-dispatch-tools'
 export const inject = ['tools']
 
@@ -300,7 +314,7 @@ export function apply(ctx, config) {
         }
         rows.push({
           workspace: workspace.title,
-          workspacePath: workspace.path,
+          workspacePath: workspaceMainDirectory(registry, workspace),
           workspaceId: workspace.id,
           sessionId,
           title: titles.get(sessionId) || '',
